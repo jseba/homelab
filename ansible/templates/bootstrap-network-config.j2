@@ -1,0 +1,19 @@
+## Managed by kosmos ansible/bootstrap.yml — nuageinit NoCloud network-config v2.
+## nuageinit ignores Proxmox's generated v1 "network-data", so this custom
+## snippet is the authoritative seed. MAC matches must be lowercase.
+## No gateway4/gateway6: vtnet0's default route comes from DHCP and vtnet1 IS
+## the staging LAN gateway.
+version: 2
+ethernets:
+  vtnet0:
+    match:
+      macaddress: "{{ bootstrap_wan_mac }}"
+    dhcp4: true
+  vtnet1:
+    match:
+      macaddress: "{{ bootstrap_lan_mac }}"
+    addresses:
+      - {{ bootstrap_lan_addr }}
+    nameservers:
+      addresses:
+        - {{ bootstrap_resolver }}

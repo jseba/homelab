@@ -1,0 +1,364 @@
+---
+# Bootstrap the FreeBSD staging router VM for Ansible management using
+# FreeBSD's native nuageinit (NoCloud seed: user-data + network-config v2).
+#
+# Scope guard-rails:
+#   * runs only against the `proxmox` group over SSH + sudo;
+#   * stages snippets on Proxmox snippet storage and refreshes the existing
+#     Proxmox-managed cloudinit drive (`qm cloudinit update`);
+#   * never starts/stops/resets/reboots the VM and never logs into the guest;
+#   * preserves all unrelated VM config fields (pre-existing cicustom
+#     meta=/vendor= overrides are carried over untouched);
+#   * net0/net1 VirtIO queue pinning rewrites only the captured netX value
+#     (replaces an existing queues= in place or appends one; updates fire
+#     only when the extracted queue value differs, so an already-correct
+#     config never triggers qm set); every other property is carried over
+#     byte-for-byte. Queue changes are applied only while the VM is
+#     stopped: qm set against a running VM's NIC can hot-unplug/replug it
+#     immediately, so a pending change with the VM running fails the
+#     playbook up front and the VM must be shut down/started manually
+#     (no power operations are issued here). The new count is active at
+#     the next VM start;
+#   * the vmbr3 staging alias is runtime-only (not persisted); rerun this
+#     playbook after a hypervisor reboot to restore it.
+#
+# The guest consumes the seed at firstboot once nuageinit_enable=YES and
+# /firstboot are present; provisioning those markers and the boot that reads
+# the seed happen outside this playbook.
+#
+# Run: ansible-playbook bootstrap.yml          (from this directory)
+#      or: ansible-playbook -i ansible/inventory.yml ansible/bootstrap.yml
+
+- name: Stage native nuageinit seed for the FreeBSD router VM
+  hosts: proxmox
+  become: true
+  gather_facts: false
+
+  vars:
+    _user_snippet_volid: "{{ bootstrap_snippets_storage }}:snippets/{{ bootstrap_user_snippet }}"
+    _network_snippet_volid: "{{ bootstrap_snippets_storage }}:snippets/{{ bootstrap_network_snippet }}"
+    _cicustom_core: "user={{ _user_snippet_volid }},network={{ _network_snippet_volid }}"
+
+  pre_tasks:
+    - name: Locate controller key pair (private key never leaves the controller)
+      ansible.builtin.stat:
+        path: "{{ bootstrap_private_key_path }}"
+      register: bootstrap_key_stat
+      delegate_to: localhost
+      become: false
+
+    - name: Require usable controller key pair
+      ansible.builtin.assert:
+        that:
+          - bootstrap_key_stat.stat.exists
+          - bootstrap_key_stat.stat.isreg
+        fail_msg: >-
+          Expected {{ bootstrap_private_key_path }} with a sibling .pub on the
+          controller; adjust bootstrap_private_key_path in inventory.yml.
+
+    - name: Read public half of the controller key
+      ansible.builtin.set_fact:
+        bootstrap_pubkey: "{{ lookup('ansible.builtin.file', bootstrap_private_key_path ~ '.pub') | trim }}"
+
+    - name: Validate public key material
+      ansible.builtin.assert:
+        that:
+          - bootstrap_pubkey is match('^(sk-)?(ssh-(ed25519|rsa|dss)|ecdsa-sha2-nistp(256|384|521)) ')
+        fail_msg: "{{ bootstrap_private_key_path }}.pub does not look like an OpenSSH public key."
+
+    - name: Capture current VM configuration (read-only)
+      ansible.builtin.command: qm config {{ bootstrap_vmid }}
+      register: bootstrap_vm_config
+      changed_when: false
+
+    - name: Extract VM facts needed to build the seed
+      ansible.builtin.set_fact:
+        bootstrap_wan_mac: >-
+          {{ bootstrap_vm_config.stdout | regex_findall('net0:\s*virtio=([0-9A-Fa-f:]{17})') | first | default('', true) | lower }}
+        bootstrap_lan_mac: >-
+          {{ bootstrap_vm_config.stdout | regex_findall('net1:\s*virtio=([0-9A-Fa-f:]{17})') | first | default('', true) | lower }}
+        bootstrap_cloudinit_drive: >-
+          {{ bootstrap_vm_config.stdout | regex_findall('ide[0-9]+:\s*\S*cloudinit\S*') | first | default('', true) | trim }}
+        bootstrap_cicustom_before: >-
+          {{ bootstrap_vm_config.stdout | regex_findall('cicustom:\s*(\S.*)') | first | default('', true) | trim }}
+        bootstrap_cpu_before: >-
+          {{ bootstrap_vm_config.stdout | regex_findall('cpu:\s*(\S+)') | first | default('', true) | trim }}
+
+    - name: Assert instance prerequisites
+      ansible.builtin.assert:
+        that:
+          - bootstrap_wan_mac | length == 17
+          - bootstrap_lan_mac | length == 17
+          - bootstrap_cloudinit_drive | length > 0
+        fail_msg: |
+          VM {{ bootstrap_vmid }} prerequisites unmet on {{ inventory_hostname }}:
+            net0 MAC: {{ bootstrap_wan_mac or 'missing' }}
+            net1 MAC: {{ bootstrap_lan_mac or 'missing' }}
+            cloudinit drive: {{ bootstrap_cloudinit_drive or 'none' }}
+          This playbook never creates a cloudinit drive; the existing drive
+          stays Proxmox-managed. Attach one first if absent.
+
+    - name: Extract NIC definitions and CPU topology for queue management
+      ansible.builtin.set_fact:
+        bootstrap_net0_before: >-
+          {{ bootstrap_vm_config.stdout | regex_findall('^net0:\s*(.+)$', multiline=true) | first | default('', true) | trim }}
+        bootstrap_net1_before: >-
+          {{ bootstrap_vm_config.stdout | regex_findall('^net1:\s*(.+)$', multiline=true) | first | default('', true) | trim }}
+        bootstrap_cores_before: >-
+          {{ bootstrap_vm_config.stdout | regex_findall('^cores:\s*(\d+)$', multiline=true) | first | default('', true) | trim }}
+        bootstrap_sockets_before: >-
+          {{ bootstrap_vm_config.stdout | regex_findall('^sockets:\s*(\d+)$', multiline=true) | first | default('', true) | trim }}
+
+    - name: Derive vCPU ceiling from the current cores and sockets
+      ansible.builtin.set_fact:
+        bootstrap_vcpus: "{{ (bootstrap_cores_before | default('0', true) | int) * (bootstrap_sockets_before | default('0', true) | int) }}"
+
+    - name: Assert VirtIO queue prerequisites (config-derived bounds only)
+      ansible.builtin.assert:
+        that:
+          - bootstrap_cores_before | length > 0
+          - bootstrap_sockets_before | length > 0
+          - bootstrap_vcpus | int >= 1
+          - router_virtio_queues | string is match('\d+$')
+          - router_virtio_queues | int >= 1
+          - router_virtio_queues | int <= bootstrap_vcpus | int
+          - bootstrap_net0_before is match('virtio=')
+          - bootstrap_net1_before is match('virtio=')
+        fail_msg: |
+          VirtIO queue prerequisites unmet on VM {{ bootstrap_vmid }}:
+            cores/sockets: {{ bootstrap_cores_before or 'missing' }}/{{ bootstrap_sockets_before or 'missing' }} (vCPUs: {{ bootstrap_vcpus }})
+            requested queues: {{ router_virtio_queues }}
+            net0: {{ bootstrap_net0_before or 'missing' }}
+            net1: {{ bootstrap_net1_before or 'missing' }}
+          queues must be between 1 and cores*sockets as found in the live
+          config, and only virtio NICs are managed (a queues= count on a
+          non-virtio NIC is never attempted). Set bootstrap_set_virtio_queues
+          to false in inventory.yml to skip queue management entirely.
+      when: bootstrap_set_virtio_queues | bool
+
+    - name: Compose queue-pinned NIC definitions (position-preserving, value-gated)
+      ansible.builtin.set_fact:
+        bootstrap_net0_queues_before: "{{ bootstrap_net0_before | regex_search('(?<=,)queues=\\d+(?=,|$)') | default('', true) | regex_replace('^queues=', '') | int }}"
+        bootstrap_net1_queues_before: "{{ bootstrap_net1_before | regex_search('(?<=,)queues=\\d+(?=,|$)') | default('', true) | regex_replace('^queues=', '') | int }}"
+        bootstrap_net0_target: >-
+          {{ (bootstrap_net0_before | regex_replace('(?<=,)queues=\\d+(?=,|$)', 'queues=' ~ (router_virtio_queues | int)))
+             if (bootstrap_net0_before is search('(?<=,)queues=\\d+(?=,|$)'))
+             else (bootstrap_net0_before ~ ',queues=' ~ (router_virtio_queues | int)) }}
+        bootstrap_net1_target: >-
+          {{ (bootstrap_net1_before | regex_replace('(?<=,)queues=\\d+(?=,|$)', 'queues=' ~ (router_virtio_queues | int)))
+             if (bootstrap_net1_before is search('(?<=,)queues=\\d+(?=,|$)'))
+             else (bootstrap_net1_before ~ ',queues=' ~ (router_virtio_queues | int)) }}
+
+    - name: Read VM power state (read-only)
+      ansible.builtin.command: qm status {{ bootstrap_vmid }}
+      register: bootstrap_vm_status
+      changed_when: false
+
+    - name: Extract VM power state
+      ansible.builtin.set_fact:
+        bootstrap_vm_power_state: >-
+          {{ bootstrap_vm_status.stdout | regex_findall('^status:\s*(\S+)$', multiline=true) | first | default('', true) | trim }}
+
+    - name: Require a stopped VM for pending NIC queue changes
+      ansible.builtin.assert:
+        that: bootstrap_vm_power_state == 'stopped'
+        fail_msg: |
+          VM {{ bootstrap_vmid }} on {{ inventory_hostname }} is
+          {{ bootstrap_vm_power_state or 'in an unknown state' }} and a net0/net1
+          queue change is pending (net0 option={{ (bootstrap_net0_queues_before | int) or 'unset' }},
+          net1 option={{ (bootstrap_net1_queues_before | int) or 'unset' }}; target queues={{ router_virtio_queues | int }}).
+          qm set against a running VM's
+          network interface can hot-unplug/replug the NIC immediately, bouncing
+          its link. Stop the VM manually, rerun this playbook, then start it —
+          this playbook never issues power operations. To skip queue management
+          instead, set bootstrap_set_virtio_queues=false in inventory.yml.
+      when: >-
+        bootstrap_set_virtio_queues | bool and
+        (bootstrap_net0_queues_before | int != (router_virtio_queues | int) or
+         bootstrap_net1_queues_before | int != (router_virtio_queues | int))
+
+  tasks:
+    - name: Confirm snippets content type on seed storage (read-only)
+      ansible.builtin.command: pvesm status --content snippets
+      register: bootstrap_storage_status
+      changed_when: false
+
+    - name: Require snippets-capable seed storage
+      ansible.builtin.assert:
+        that:
+          - bootstrap_storage_status.stdout is search('^' ~ bootstrap_snippets_storage ~ '\s', multiline=true)
+        fail_msg: >-
+          Storage {{ bootstrap_snippets_storage }} does not serve the snippets
+          content type. Current snippets-capable storages:
+          {{ bootstrap_storage_status.stdout | trim }}
+          Pick one via bootstrap_snippets_storage in inventory.yml.
+
+    - name: Resolve snippet filesystem paths
+      ansible.builtin.command: pvesm path {{ item }}
+      register: bootstrap_snippet_path
+      changed_when: false
+      loop:
+        - "{{ _user_snippet_volid }}"
+        - "{{ _network_snippet_volid }}"
+
+    - name: Map snippet volids to filesystem paths
+      ansible.builtin.set_fact:
+        bootstrap_snippet_paths: >-
+          {{ bootstrap_snippet_path.results | map(attribute='stdout') | map('trim') | list }}
+
+    - name: Ensure snippet directory exists
+      ansible.builtin.file:
+        path: "{{ bootstrap_snippet_paths[0] | dirname }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: Install nuageinit user-data snippet
+      ansible.builtin.copy:
+        content: "{{ lookup('ansible.builtin.template', 'templates/bootstrap-user-data.j2') }}"
+        dest: "{{ bootstrap_snippet_paths[0] }}"
+        owner: root
+        group: root
+        mode: '0644'
+      register: bootstrap_user_seed
+
+    - name: Install nuageinit network-config snippet
+      ansible.builtin.copy:
+        content: "{{ lookup('ansible.builtin.template', 'templates/bootstrap-network-config.j2') }}"
+        dest: "{{ bootstrap_snippet_paths[1] }}"
+        owner: root
+        group: root
+        mode: '0644'
+      register: bootstrap_network_seed
+
+    - name: Check runtime staging alias on vmbr3 (read-only)
+      ansible.builtin.command: ip -4 address show dev vmbr3
+      register: bootstrap_vmbr3
+      changed_when: false
+      failed_when: false
+      when: bootstrap_manage_vmbr3 | bool
+
+    - name: Require vmbr3 for the staging jump path
+      ansible.builtin.assert:
+        that: bootstrap_vmbr3.rc == 0
+        fail_msg: >-
+          vmbr3 missing on {{ inventory_hostname }}; the {{ bootstrap_vmbr3_addr }}
+          jump alias for {{ router_staging_addr }} needs it. No port-list
+          assertions are made; extra OVS ports on vmbr3 are left alone.
+      when: bootstrap_manage_vmbr3 | bool
+
+    - name: Add runtime staging alias to vmbr3 (not persisted across reboot)
+      ansible.builtin.command: ip address add {{ bootstrap_vmbr3_addr }} dev vmbr3
+      register: bootstrap_vmbr3_add
+      changed_when: bootstrap_vmbr3_add.rc == 0
+      when:
+        - bootstrap_manage_vmbr3 | bool
+        - bootstrap_vmbr3.stdout is not search(bootstrap_vmbr3_addr | regex_escape)
+
+    - name: Preserve any pre-existing meta/vendor cicustom overrides
+      ansible.builtin.set_fact:
+        bootstrap_cicustom_meta: >-
+          {{ bootstrap_cicustom_before | regex_search('meta=[^,\s]+') or '' }}
+        bootstrap_cicustom_vendor: >-
+          {{ bootstrap_cicustom_before | regex_search('vendor=[^,\s]+') or '' }}
+
+    - name: Compose final cicustom declaration
+      ansible.builtin.set_fact:
+        bootstrap_cicustom_target: "{{ ([_cicustom_core, bootstrap_cicustom_meta, bootstrap_cicustom_vendor] | reject('equalto', '') | join(',')) }}"
+
+    - name: Attach the custom nuageinit seed (user + network)
+      ansible.builtin.command:
+        argv:
+          - qm
+          - set
+          - "{{ bootstrap_vmid | string }}"
+          - --cicustom
+          - "{{ bootstrap_cicustom_target }}"
+      register: bootstrap_seed_attachment
+      when: bootstrap_cicustom_before != bootstrap_cicustom_target
+      changed_when: true
+
+    - name: Expose host CPU (nested vmx) for vm-bhyve inside the guest
+      ansible.builtin.command:
+        argv:
+          - qm
+          - set
+          - "{{ bootstrap_vmid | string }}"
+          - --cpu
+          - "{{ router_proxmox_cpu }}"
+      when:
+        - bootstrap_set_cpu | bool
+        - bootstrap_cpu_before != router_proxmox_cpu
+      changed_when: true
+
+    - name: Pin net0 VirtIO queue count (stopped VM only; active at next start)
+      ansible.builtin.command:
+        argv:
+          - qm
+          - set
+          - "{{ bootstrap_vmid | string }}"
+          - --net0
+          - "{{ bootstrap_net0_target }}"
+      when:
+        - bootstrap_set_virtio_queues | bool
+        - bootstrap_net0_queues_before | int != (router_virtio_queues | int)
+      changed_when: true
+
+    - name: Pin net1 VirtIO queue count (stopped VM only; active at next start)
+      ansible.builtin.command:
+        argv:
+          - qm
+          - set
+          - "{{ bootstrap_vmid | string }}"
+          - --net1
+          - "{{ bootstrap_net1_target }}"
+      when:
+        - bootstrap_set_virtio_queues | bool
+        - bootstrap_net1_queues_before | int != (router_virtio_queues | int)
+      changed_when: true
+
+    - name: Regenerate the Proxmox-managed cloudinit seed drive
+      ansible.builtin.command: qm cloudinit update {{ bootstrap_vmid }}
+      when:
+        - bootstrap_apply_cloudinit | bool
+        - bootstrap_user_seed.changed or bootstrap_network_seed.changed or bootstrap_seed_attachment.changed
+
+    - name: Re-read VM configuration
+      ansible.builtin.command: qm config {{ bootstrap_vmid }}
+      register: bootstrap_vm_config_after
+      changed_when: false
+
+    - name: Verify staged seed wiring
+      ansible.builtin.assert:
+        that:
+          - bootstrap_vm_config_after.stdout is search('cicustom:.*' ~ (bootstrap_user_snippet | regex_escape))
+          - bootstrap_vm_config_after.stdout is search('cicustom:.*' ~ (bootstrap_network_snippet | regex_escape))
+          - (not (bootstrap_set_cpu | bool)) or (bootstrap_cpu_before == router_proxmox_cpu) or (bootstrap_vm_config_after.stdout is search('cpu:\s*' ~ (router_proxmox_cpu | regex_escape)))
+          - (not (bootstrap_set_virtio_queues | bool)) or (bootstrap_vm_config_after.stdout is search('^net0:.*queues=' ~ (router_virtio_queues | int) ~ '(,|$)', multiline=true))
+          - (not (bootstrap_set_virtio_queues | bool)) or (bootstrap_vm_config_after.stdout is search('^net1:.*queues=' ~ (router_virtio_queues | int) ~ '(,|$)', multiline=true))
+        fail_msg: VM config does not reflect the staged seed or NIC queue pinning; inspect qm config {{ bootstrap_vmid }}.
+
+    - name: Summarize queue management outcome
+      ansible.builtin.set_fact:
+        bootstrap_queues_note: >-
+          {{ 'updated net0/net1 to queues=' ~ (router_virtio_queues | int) ~ ' (applied while the VM was stopped; NICs attach with the new queue count at the next VM start)'
+             if (bootstrap_set_virtio_queues | bool and (bootstrap_net0_queues_before | int != (router_virtio_queues | int) or bootstrap_net1_queues_before | int != (router_virtio_queues | int)))
+             else ('net0/net1 already queues=' ~ (router_virtio_queues | int) ~ ' (no change)')
+             if (bootstrap_set_virtio_queues | bool)
+             else 'not managed (bootstrap_set_virtio_queues=false)' }}
+
+    - name: Bootstrap staging summary
+      ansible.builtin.debug:
+        msg: |
+          Seed staged for VM {{ bootstrap_vmid }}; no power operations were performed.
+          cicustom: {{ bootstrap_cicustom_target }}
+          snippets: {{ bootstrap_snippet_paths[0] }} | {{ bootstrap_snippet_paths[1] }}
+          CPU: {{ 'set to ' ~ router_proxmox_cpu ~ ' (applied on next VM start)' if (bootstrap_set_cpu | bool and bootstrap_cpu_before != router_proxmox_cpu) else ('already ' ~ router_proxmox_cpu) }}
+          VirtIO queues ({{ bootstrap_vcpus }} vCPUs): {{ bootstrap_queues_note }}
+          vmbr3 alias {{ bootstrap_vmbr3_addr }}: {{ 'present (runtime only, not persisted)' if (bootstrap_manage_vmbr3 | bool) else 'not managed (bootstrap_manage_vmbr3=false)' }};
+          the vmbr3 port list itself is left untouched.
+          Seed consumption: guest firstboot when nuageinit_enable=YES and /firstboot
+          are present. Result: ansible user (wheel, NOPASSWD sudo, python3.11),
+          vtnet0 DHCP4 + accept_rtadv, vtnet1 {{ bootstrap_lan_addr }}, resolver
+          {{ bootstrap_resolver }}, sshd key-only.

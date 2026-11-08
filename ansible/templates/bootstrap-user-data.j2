@@ -1,0 +1,48 @@
+#cloud-config
+## Managed by kosmos ansible/bootstrap.yml — native nuageinit seed (no Python cloud-init).
+## The guest already has user 'ansible' (uid 1001, passwd '*'); nuageinit adduser
+## is a no-op for existing accounts, so wheel/sudo/shell/key ownership are
+## enforced explicitly via runcmd below. No root secrets are provisioned.
+hostname: {{ bootstrap_hostname }}
+disable_root: true
+ssh_pwauth: false
+package_update: true
+packages:
+{% for pkg in bootstrap_packages %}
+  - {{ pkg }}
+{% endfor %}
+users:
+  - name: ansible
+    gecos: ansible management user
+    shell: /bin/sh
+    groups: wheel
+    sudo: "ALL=(ALL) NOPASSWD: ALL"
+    ssh_authorized_keys:
+      - {{ bootstrap_pubkey }}
+runcmd:
+  - >-
+    pw groupmod wheel -m ansible
+  - >-
+    pw usermod ansible -s /bin/sh
+  - >-
+    mkdir -p /home/ansible/.ssh && chmod 700 /home/ansible/.ssh && chown ansible:ansible /home/ansible/.ssh
+  - >-
+    if [ -f /home/ansible/.ssh/authorized_keys ]; then chown ansible:ansible /home/ansible/.ssh/authorized_keys; chmod 600 /home/ansible/.ssh/authorized_keys; fi
+  - >-
+    mkdir -p /usr/local/etc/sudoers.d && printf 'ansible ALL=(ALL) NOPASSWD: ALL\n' > /usr/local/etc/sudoers.d/90-bootstrap-ansible && chmod 0440 /usr/local/etc/sudoers.d/90-bootstrap-ansible
+  - >-
+    grep -Eq '^[[:space:]]*[@#]includedir[[:space:]]+/usr/local/etc/sudoers.d[[:space:]]*$' /usr/local/etc/sudoers 2>/dev/null || printf '@includedir /usr/local/etc/sudoers.d\n' >> /usr/local/etc/sudoers
+  - >-
+    sysrc ifconfig_vtnet0_ipv6="inet6 accept_rtadv"
+  - >-
+    sysrc rtsold_enable=YES
+  - >-
+    ifconfig vtnet0 inet6 -ifdisabled accept_rtadv
+  - >-
+    service rtsold restart
+  - >-
+    mkdir -p /etc/ssh/sshd_config.d && printf 'PermitRootLogin no\nKbdInteractiveAuthentication no\nPasswordAuthentication no\n' > /etc/ssh/sshd_config.d/40-bootstrap-hardening.conf
+  - >-
+    grep -q '^Include /etc/ssh/sshd_config.d' /etc/ssh/sshd_config || printf 'Include /etc/ssh/sshd_config.d/*.conf\n' >> /etc/ssh/sshd_config
+  - >-
+    sshd -t && service sshd restart

@@ -1,0 +1,158 @@
+---
+# freebsd_router — native FreeBSD router VM 4000 (Proxmox guest).
+# Defaults are the migrated production values from
+# migrate/config-router.int.jseba.dev-20261106093429.xml.
+# Staging overrides come via -e @staging.yml; every address is a var — no
+# address is hardcoded in tasks/templates.
+
+# --- system -----------------------------------------------------------------
+router_hostname: router.int.jseba.dev        # source: system hostname+domain
+router_timezone: America/Los_Angeles         # source: system.timezone
+router_timeservers:                          # source: system.timeservers
+  - 0.opnsense.pool.ntp.org
+  - 1.opnsense.pool.ntp.org
+  - 2.opnsense.pool.ntp.org
+  - 3.opnsense.pool.ntp.org
+
+router_packages:
+  - bastille            # sysutils/bastille — jail manager (1.4.x)
+  - dhcpcd              # net/dhcpcd — DHCPv6/RA client ONLY (WAN v4 stays base dhclient)
+  - qemu-guest-agent    # emulators/qemu-guest-agent — Proxmox agent
+  - vm-bhyve            # sysutils/vm-bhyve
+  - bhyve-firmware      # sysutils/bhyve-firmware — UEFI firmware for future guests
+
+# --- interfaces -------------------------------------------------------------
+router_wan_interface: vtnet0                 # DHCPv4 (base dhclient) + DHCPv6/RA (dhcpcd)
+router_lan_interface: vtnet1                 # bridge member, never DHCPs
+router_bridge_interface: bridge0
+
+router_lan_address: 172.16.0.1
+router_lan_prefix: 16
+router_lan_network: 172.16.0.0/16            # explicit network (staging: 192.168.0.0/24)
+router_lan_ipv6: fd26:a8:6010::1
+router_lan_ipv6_prefix: 56
+router_lan_network6: fd26:a8:6010::/56       # explicit network (staging: distinct ULA)
+
+# --- WAN policy (source: wan blockpriv/blockbogons + ICMP echo rule) --------
+router_wan_block_private: true               # staging override: false
+router_wan_block_bogons: true
+router_wan_mgmt_allow: false                 # source: closed WAN SSH; staging: true
+router_wan_mgmt_sources: []                  # staging override: [172.16.0.0/16]; keep [] in prod
+router_wan_dhcp_ipv6_mode: managed           # managed: RA + DHCPv6 ia_na; ra: SLAAC only.
+                                             # WAN IA_PD is NOT removed (only downstream PD was):
+router_wan_dhcp_pd_request: true             # source wan dhcp6-ia-pd-len=8 (/56 hint). dhcpcd
+                                             # `ia_pd 1 -` requests PD, assigns to NOTHING, and a
+                                             # missing PD never blocks ia_na (staging upstream).
+router_bootstrap_nameservers:                # public DNS until Services role finishes
+  - 1.1.1.1
+  - 9.9.9.9
+
+# --- bastille / jails -------------------------------------------------------
+router_services_enabled: true                # isolated deployment default
+router_bastille_root: /usr/local/bastille
+router_jail_release: auto                    # resolves from uname -r (15.1-RELEASE)
+
+router_jail_gateway_ipv4: "{{ router_lan_address }}"
+router_jail_gateway_ipv6: "{{ router_lan_ipv6 }}"
+
+router_jail_dnsmasq_ipv4: 172.16.0.67
+router_jail_dnsmasq_ipv6: fd26:a8:6010::67
+# dnsmasq selects its DHCPv6 pool only when the interface address shares the
+# pool's /64. The served /80 pool (fd26:a8:6010:1::/80) sits one hextet deeper
+# (fifth hextet 1) than the primary ::67/56 alias, so the jail needs a second
+# /64 alias WITHIN that /64 but OUTSIDE the allocatable /80 (fifth hextet 1).
+# This is an interface alias, NOT a changed source pool or lifetime. Staging
+# has no dnsmasq IPv6 pool, so it must emit no extra alias ('').
+router_jail_dnsmasq_pool_ipv6: "{{ '' if (router_staging | default(false) | bool) else (router_lan_ipv6 | regex_replace('::1$', ':1:1::67')) }}"
+router_jail_unbound_ipv4: 172.16.0.54
+router_jail_unbound_ipv6: fd26:a8:6010::54
+router_jail_adguard_ipv4: 172.16.0.53
+router_jail_adguard_ipv6: fd26:a8:6010::53
+router_jail_tailscale_ipv4: 172.16.0.68
+router_jail_tailscale_ipv6: fd26:a8:6010::68
+
+# devfs_ruleset per parent contract: 1001 = [freebsd_router_bpf] (dnsmasq bpf*),
+# 1002 = [freebsd_router_tun] (tailscale tun* ONLY — no pf device; host PF is
+# sole owner of tailnet SNAT), 4 = base devfsrules_jail for unbound/adguard.
+# securelevel: all jails 2 (tun-only tailscaled needs no SL1; no in-jail pf).
+router_devfs_bpf_ruleset: 1001
+router_devfs_tun_ruleset: 1002
+router_jails:
+  - name: dnsmasq
+    ipv4: "{{ router_jail_dnsmasq_ipv4 }}"
+    ipv6: "{{ router_jail_dnsmasq_ipv6 }}"
+    devfs_ruleset: "{{ router_devfs_bpf_ruleset }}"
+    securelevel: 2
+    # dnsmasq enable-ra advertises the DEFAULT ROUTER as the dnsmasq jail
+    # link-local, so the jail must forward IPv6 toward the host default
+    # gateway for clients' IPv6 routing (v4+v6 share this bool).
+    forwarding: true
+  - name: unbound
+    ipv4: "{{ router_jail_unbound_ipv4 }}"
+    ipv6: "{{ router_jail_unbound_ipv6 }}"
+    devfs_ruleset: 4
+    securelevel: 2
+    forwarding: false
+  - name: adguard
+    ipv4: "{{ router_jail_adguard_ipv4 }}"
+    ipv6: "{{ router_jail_adguard_ipv6 }}"
+    devfs_ruleset: 4
+    securelevel: 2
+    forwarding: false
+  - name: tailscale
+    ipv4: "{{ router_jail_tailscale_ipv4 }}"
+    ipv6: "{{ router_jail_tailscale_ipv6 }}"
+    devfs_ruleset: "{{ router_devfs_tun_ruleset }}"
+    securelevel: 2
+    forwarding: true
+
+# --- routes -----------------------------------------------------------------
+router_static_routes:
+  - dest: 10.0.0.0/8
+    via: 172.16.255.1                        # source: staticroutes via gateway LAN_2
+    label: lan2
+router_tailscale_net4: 100.64.0.0/10         # host return routes via tailscale jail
+router_tailscale_net6: fd7a:115c:a1e0::/48   # (FreeBSD tailscale has no automatic SNAT)
+router_tailscale_snat_lan: true              # source: tailscale disableSNAT=0 (SNAT ON);
+                                             # host PF nat on bridge0 tail ranges -> jail IP
+
+# --- pf ---------------------------------------------------------------------
+router_pf_plex_target: 172.16.48.1           # source port forward "Plex Remote Access"
+router_pf_plex_port: 32400
+router_pf_allow_wan_ping: true               # source: pass in quick icmp echoreq on wan, log
+
+# --- kernel network tuning ---------------------------------------------------
+# Runtime bridge PF placement sysctls. Single source of truth for BOTH the
+# persisted /etc/sysctl.conf entries and the live values asserted by
+# templates/apply-network.sh.j2 on every activation — never edit one end's
+# literals. Intent: host PF filters bridged LAN traffic exactly once, on
+# bridge0. pfil_bridge=1 attaches PF to the bridge itself. pfil_member=0
+# keeps PF off member interfaces (vtnet1 and every jail epair a-leg), so a
+# packet is not inspected twice (once per member leg) and jailed service
+# traffic stays under the single bridge-level policy. pfil_local_phys=0 stops
+# members from filtering traffic delivered to the host itself. pfil_onlyip=0
+# lets non-IP frames (ARP, other EtherTypes) traverse the bridge unfiltered.
+router_bridge_pfil_sysctls:
+  - { key: net.link.bridge.pfil_bridge, value: 1 }      # PF sees LAN once, on the bridge
+  - { key: net.link.bridge.pfil_member, value: 0 }      # members (vtnet1 + jail epairs) not filtered
+  - { key: net.link.bridge.pfil_local_phys, value: 0 }  # no member filtering of host-delivered traffic
+  - { key: net.link.bridge.pfil_onlyip, value: 0 }      # non-IP frames cross the bridge unfiltered
+
+# Boot-only network tunables for /boot/loader.conf. Both netisr knobs are
+# CTLFLAG_RDTUN in sys/net/netisr.c (releng/15.1): netisr_init reads them
+# once at boot and they are read-only afterwards — NEVER set them with
+# `sysctl -w` or in /etc/sysctl.conf. maxthreads=-1 resolves to mp_ncpus
+# (one netisr worker per vCPU; values >mp_ncpus are clamped back, 0/<-1 fall
+# back to 1); bindthreads=1 pins each worker to one CPU so a workstream does
+# not migrate between cores. Direct dispatch stays at its stock default
+# (NETISR_DISPATCH_DIRECT); no queue/socket/TCP knobs are touched here.
+# hw.vmm.vmx.use_apic_vid="0" is the pre-existing nested-KVM APIC-V fix,
+# preserved and managed alongside (same ungated task region) — this list
+# must not grow into services-gated scope.
+router_loader_tunables:
+  - { key: hw.vmm.vmx.use_apic_vid, value: "0" }   # nested KVM (bhyve-in-QEMU) APIC-V crash workaround
+  - { key: net.isr.maxthreads, value: -1 }         # -1: one netisr worker per vCPU (stock default 1)
+  - { key: net.isr.bindthreads, value: 1 }         # pin each netisr worker to its CPU (stock default 0)
+
+# --- vm-bhyve ---------------------------------------------------------------
+router_bhyve_dir: /var/vm                    # UFS fallback when / is not ZFS

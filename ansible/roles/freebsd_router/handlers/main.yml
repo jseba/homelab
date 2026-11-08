@@ -1,0 +1,58 @@
+---
+# Handler order matters: jails first (bridge exists on reruns), then the
+# detached network activation, then daemons. The activation script runs via
+# nohup so the management SSH session cannot be severed mid-command; the role
+# polls its status sentinel afterwards.
+
+- name: Compute jails requiring restart
+  ansible.builtin.set_fact:
+    router_restart_jails: >-
+      {{
+        ((router_jail_devfs_results.results | default([]))
+         + (router_jail_sl_results.results | default([]))
+         + (router_jail_netblock_results.results | default([]))
+         + (router_jail_fwd_results.results | default([])))
+        | selectattr('changed') | map(attribute='item.name') | unique | list
+      }}
+  listen: freebsd_router_jails
+
+# netclean results are intentionally excluded above: their item shape differs
+# (item.item.name) and the managed net block always changes on a newly-created
+# jail, so every brand-new jail is already represented by netblock_results.
+- name: Restart each changed jail once
+  ansible.builtin.command: bastille restart {{ item }}
+  loop: "{{ router_restart_jails | default([]) }}"
+  listen: freebsd_router_jails
+
+- name: Run detached network activation
+  ansible.builtin.shell: |
+    nohup /bin/sh /var/db/freebsd_router/apply-network.sh >> /var/log/freebsd_router-network.log 2>&1 &
+    echo "activation pid $!"
+    sleep 1
+  register: router_activation_ran
+  changed_when: true
+  listen: freebsd_router_network
+
+- name: Restart dhcpcd (RA/DHCPv6 only; WAN DHCPv4 untouched)
+  ansible.builtin.service:
+    name: dhcpcd
+    state: restarted
+  listen: freebsd_router_dhcpcd
+
+- name: Restart ntpd
+  ansible.builtin.service:
+    name: ntpd
+    state: restarted
+  listen: freebsd_router_ntpd
+
+- name: Restart sshd (existing sessions unaffected)
+  ansible.builtin.service:
+    name: sshd
+    state: restarted
+  listen: freebsd_router_sshd
+
+- name: Restart qemu guest agent
+  ansible.builtin.service:
+    name: qemu-guest-agent
+    state: restarted
+  listen: freebsd_router_qemu

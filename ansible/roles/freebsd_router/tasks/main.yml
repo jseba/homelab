@@ -1,0 +1,755 @@
+---
+# freebsd_router — host foundation: rc.conf/sysctl, PF, WAN DHCP, LAN bridge,
+# bastille bootstrap + four VNET jails, vm-bhyve, qemu guest agent, SSH safety.
+# Every write is idempotent; live network/service activation is handler-driven
+# through a detached script with a status sentinel (/var/db/freebsd_router/
+# activation.status) so the management SSH session is never severed mid-apply.
+
+- name: Verify target platform
+  ansible.builtin.assert:
+    that: ansible_facts['system'] == 'FreeBSD'
+    fail_msg: "freebsd_router applies only to native FreeBSD hosts"
+  tags: [always]
+
+- name: Read kernel release
+  ansible.builtin.command: uname -r
+  changed_when: false
+  register: router_kernel_release
+
+- name: Resolve bastille release
+  ansible.builtin.set_fact:
+    router_jail_release_resolved: >-
+      {{ router_jail_release if router_jail_release != 'auto'
+         else (router_kernel_release.stdout | trim) }}
+
+- name: Validate bastille release name
+  ansible.builtin.assert:
+    that: router_jail_release_resolved is match('^[0-9]+\.[0-9]+(-RELEASE|-RC[0-9]+|-BETA[0-9]+)$')
+    fail_msg: >-
+      Could not derive a bootstrap release from '{{ router_jail_release_resolved }}'.
+      Set router_jail_release explicitly to a supported X.Y-RELEASE name.
+
+# --- bootstrap resolver (public DNS until the services role finishes) --------
+# Never point host/jail DNS at jailed resolvers before jails+packages exist.
+- name: Seed public bootstrap resolver
+  ansible.builtin.template:
+    src: resolv.conf.j2
+    dest: /etc/resolv.conf
+    mode: "0644"
+
+- name: Keep bootstrap resolver across DHCP lease events (managed copy)
+  ansible.builtin.template:
+    src: resolv.conf.j2
+    dest: /etc/resolv.conf.bootstrap
+    mode: "0644"
+
+- name: Install dhclient exit hook re-asserting bootstrap resolver
+  ansible.builtin.template:
+    src: dhclient-exit-hooks.j2
+    dest: /etc/dhclient-exit-hooks
+    mode: "0755"
+
+- name: Read native FreeBSD mount table
+  ansible.builtin.command: mount -p
+  register: router_mount_table
+  changed_when: false
+
+- name: Resolve root mount from native mount records
+  ansible.builtin.set_fact:
+    router_root_mount_fields: "{{ router_mount_table.stdout_lines | map('split') | selectattr(1, 'equalto', '/') | first }}"
+
+- name: Resolve root filesystem type
+  ansible.builtin.set_fact:
+    router_root_fstype: "{{ router_root_mount_fields[2] }}"
+
+- name: Resolve ZFS pool from root mount
+  ansible.builtin.set_fact:
+    router_zfs_pool: "{{ router_root_mount_fields[0].split('/')[0] }}"
+  when: router_root_fstype == 'zfs'
+
+- name: Resolve vm-bhyve storage target
+  ansible.builtin.set_fact:
+    router_vm_dir: "{{ 'zfs:' ~ router_zfs_pool ~ '/vm' if router_root_fstype == 'zfs' else router_bhyve_dir }}"
+
+# --- packages ---------------------------------------------------------------
+
+- name: Check for pkg
+  ansible.builtin.stat:
+    path: /usr/local/sbin/pkg
+  register: router_pkg_stat
+
+- name: Bootstrap pkg
+  ansible.builtin.command:
+    argv: [env, ASSUME_ALWAYS_YES=yes, pkg, bootstrap]
+  when: not router_pkg_stat.stat.exists
+  changed_when: true
+
+- name: Install router packages
+  community.general.pkgng:
+    name: "{{ router_packages }}"
+    state: present
+
+# --- rc.conf / sysctl (managed keys, shared-file safe) ----------------------
+
+- name: Read current kld_list
+  ansible.builtin.command: grep -E '^kld_list=' /etc/rc.conf
+  failed_when: false
+  changed_when: false
+  register: router_rc_kld_list
+
+- name: Compute merged kld_list
+  ansible.builtin.set_fact:
+    router_kld_list_merged: >-
+      {{ (((router_rc_kld_list.stdout | default(''))
+           | regex_replace('^kld_list=', '') | regex_replace('"', '')
+           | trim | split | reject('equalto', '') | list)
+          + ['vmm', 'virtio_console', 'if_bridge', 'if_epair', 'if_tun', 'pf']) | unique | join(' ') }}
+
+- name: Build managed rc.conf entries
+  ansible.builtin.set_fact:
+    router_rc_conf_entries:
+      - key: hostname
+        value: "{{ router_hostname }}"
+      - key: "ifconfig_{{ router_wan_interface }}"
+        value: "SYNCDHCP -rxcsum -txcsum -rxcsum6 -txcsum6 -tso -lro -vlanhwtag -vlanhwfilter -vlanhwtso"
+      - key: "ifconfig_{{ router_lan_interface }}"
+        value: "up -rxcsum -txcsum -rxcsum6 -txcsum6 -tso -lro -vlanhwtag -vlanhwfilter -vlanhwtso"
+      - key: cloned_interfaces
+        value: "{{ router_bridge_interface }}"
+      - key: "ifconfig_{{ router_bridge_interface }}"
+        value: "addm {{ router_lan_interface }} up"
+      - key: "ifconfig_{{ router_bridge_interface }}_alias0"
+        value: "inet {{ router_lan_address }}/{{ router_lan_prefix }}"
+      # Routed IPv6 needs the interface up (not IFDISABLED) with a kernel-
+      # generated MAC-derived link-local address so the bridge can answer
+      # neighbor solicitations sourced from router-jail link-locals (cold
+      # NDP cache). No fixed fe80 address is used (could collide).
+      - key: "ifconfig_{{ router_bridge_interface }}_ipv6"
+        value: "inet6 auto_linklocal -ifdisabled {{ router_lan_ipv6 }} prefixlen {{ router_lan_ipv6_prefix }}"
+      - key: gateway_enable
+        value: "YES"
+      - key: ipv6_gateway_enable
+        value: "YES"
+      - key: pf_enable
+        value: "YES"
+      - key: pf_rules
+        value: /etc/pf.conf
+      - key: pflog_enable
+        value: "YES"
+      - key: kld_list
+        value: "{{ router_kld_list_merged }}"
+      - key: static_routes
+        value: "{{ ((router_static_routes | map(attribute='label') | list) + ['ts4']) | join(' ') }}"
+      - key: route_ts4
+        value: "-net {{ router_tailscale_net4 }} {{ router_jail_tailscale_ipv4 }}"
+      - key: ipv6_static_routes
+        value: ts6
+      - key: ipv6_route_ts6
+        value: "-net {{ router_tailscale_net6 }} {{ router_jail_tailscale_ipv6 }}"
+      - key: bastille_enable
+        value: "YES"
+      - key: vm_enable
+        value: "YES"
+      - key: vm_dir
+        value: "{{ router_vm_dir }}"
+      # First-boot cloud (nuageinit) seed already consumed; Ansible is now the
+      # source of truth, so the native bootstrap must not run again on reboot.
+      - key: nuageinit_enable
+        value: "NO"
+      # dhcpcd is the sole WAN IPv6 RA/DHCPv6 client; disable the native rtsold
+      # (duplicate manager, see "Ensure rtsold is stopped" at convergence).
+      - key: rtsold_enable
+        value: "NO"
+
+- name: Apply managed rc.conf entries
+  ansible.builtin.lineinfile:
+    path: /etc/rc.conf
+    regexp: "^{{ item.key | regex_escape }}="
+    line: '{{ item.key }}="{{ item.value }}"'
+    create: true
+  loop: "{{ router_rc_conf_entries }}"
+  notify: freebsd_router_network
+
+# First-boot cloud (nuageinit) wrote higher-precedence rc.conf.d fragments that
+# override the managed central rc.conf keys (network/hostname/routing). They
+# are obsolete cloud-bootstrap-owned files, now superseded by Ansible-managed
+# entries; delete them so the central rc.conf is the single source of truth and
+# they are not recreated on reboot.
+- name: Hand native cloud bootstrap configuration over to Ansible
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/rc.conf.d/network
+    - /etc/rc.conf.d/hostname
+    - /etc/rc.conf.d/routing
+  notify: freebsd_router_network
+
+# Legacy cloud-image default key (ifconfig_DEFAULT='DHCP inet6 accept_rtadv')
+# is superseded by the explicit managed WAN/LAN/bridge keys; drop it so only
+# the intended interfaces are configured.
+- name: Remove obsolete ifconfig_DEFAULT from rc.conf
+  ansible.builtin.lineinfile:
+    path: /etc/rc.conf
+    regexp: '^ifconfig_DEFAULT='
+    state: absent
+  notify: freebsd_router_network
+
+- name: Apply static route definitions
+  ansible.builtin.lineinfile:
+    path: /etc/rc.conf
+    regexp: "^route_{{ item.label }}="
+    line: 'route_{{ item.label }}="-net {{ item.dest }} {{ item.via }}"'
+    create: true
+  loop: "{{ router_static_routes }}"
+  notify: freebsd_router_network
+
+# Bridge PF placement is data-driven from router_bridge_pfil_sysctls
+# (defaults/main.yml) — the same list apply-network.sh asserts live on every
+# activation, so persisted and running placement can never drift.
+# Persisted to /etc/sysctl.conf for boot; live re-assertion covers boot
+# ordering where the bridge stack is not yet initialised when rc.d/sysctl
+# runs (no ordering guarantee between module load, bridge creation and
+# rc.d/sysctl). Host IPv4/IPv6 forwarding needs NO sysctl.conf entry:
+# gateway_enable=YES and ipv6_gateway_enable=YES in the managed rc.conf
+# entries above persist it via rc.d/routing; apply-network.sh asserts the
+# sysctls live on every activation. In-jail forwarding is persisted into
+# each forwarding jail's own /etc/sysctl.conf by the bastille blockinfile.
+- name: Apply bridge filtering sysctls (PF sees LAN once, on the bridge)
+  ansible.builtin.lineinfile:
+    path: /etc/sysctl.conf
+    regexp: "^{{ item.key | regex_escape }}="
+    line: "{{ item.key }}={{ item.value }}"
+    create: true
+  loop: "{{ router_bridge_pfil_sysctls }}"
+  notify: freebsd_router_network
+  tags: [network_tuning]
+
+- name: Enable sshd
+  ansible.builtin.lineinfile:
+    path: /etc/rc.conf
+    regexp: "^sshd_enable="
+    line: 'sshd_enable="YES"'
+    create: true
+  notify: freebsd_router_sshd
+
+- name: Enable qemu guest agent
+  ansible.builtin.lineinfile:
+    path: /etc/rc.conf
+    regexp: "^qemu_guest_agent_enable="
+    line: 'qemu_guest_agent_enable="YES"'
+    create: true
+  notify: freebsd_router_qemu
+
+- name: Enable dhcpcd (RA/DHCPv6 client; never touches WAN DHCPv4)
+  ansible.builtin.lineinfile:
+    path: /etc/rc.conf
+    regexp: "^dhcpcd_enable="
+    line: 'dhcpcd_enable="YES"'
+    create: true
+  notify: freebsd_router_dhcpcd
+
+- name: Enable ntpd
+  ansible.builtin.lineinfile:
+    path: /etc/rc.conf
+    regexp: "^ntpd_enable="
+    line: 'ntpd_enable="YES"'
+    create: true
+  notify: freebsd_router_ntpd
+
+# --- system files -----------------------------------------------------------
+
+- name: Set timezone (symlinked zoneinfo)
+  ansible.builtin.file:
+    src: "/usr/share/zoneinfo/{{ router_timezone }}"
+    dest: /etc/localtime
+    state: link
+
+- name: Configure ntpd
+  ansible.builtin.template:
+    src: ntp.conf.j2
+    dest: /etc/ntp.conf
+    mode: "0644"
+  notify: freebsd_router_ntpd
+
+- name: Install pf ruleset (migrated source rules, FreeBSD old-fork syntax)
+  ansible.builtin.template:
+    src: pf.conf.j2
+    dest: /etc/pf.conf
+    mode: "0644"
+  notify: freebsd_router_network
+
+- name: Check required pf/network kernel modules are present
+  ansible.builtin.command: kldstat -q -m {{ item }}
+  failed_when: false
+  changed_when: false
+  register: router_prereq_kldstat
+  loop:
+    - if_bridge
+    - if_epair
+    - if_tun
+    - pf
+
+- name: Load missing kernel modules needed for pf validation
+  ansible.builtin.command: kldload -n {{ item.item }}
+  loop: "{{ router_prereq_kldstat.results }}"
+  when: item.rc != 0
+  changed_when: true
+
+- name: Validate pf ruleset before any activation (fails play early)
+  ansible.builtin.command: pfctl -n -f /etc/pf.conf
+  changed_when: false
+
+- name: Keep SSH key-only and disable direct root login
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: "{{ item.regexp }}"
+    line: "{{ item.line }}"
+    validate: sshd -t -f %s
+  loop:
+    - { regexp: '^\s*#?\s*PermitRootLogin\s+', line: "PermitRootLogin no" }
+    - { regexp: '^\s*#?\s*PasswordAuthentication\s+', line: "PasswordAuthentication no" }
+    - { regexp: '^\s*#?\s*PubkeyAuthentication\s+', line: "PubkeyAuthentication yes" }
+  notify: freebsd_router_sshd
+
+- name: Configure dhcpcd (v6-only on WAN; bridge/members denied)
+  ansible.builtin.template:
+    src: dhcpcd.conf.j2
+    dest: /usr/local/etc/dhcpcd.conf
+    mode: "0644"
+  notify: freebsd_router_dhcpcd
+
+- name: Ensure activation state dir
+  ansible.builtin.file:
+    path: /var/db/freebsd_router
+    state: directory
+    mode: "0755"
+  tags: [network_tuning]
+
+- name: Install detached network activation script
+  ansible.builtin.template:
+    src: apply-network.sh.j2
+    dest: /var/db/freebsd_router/apply-network.sh
+    mode: "0755"
+  notify: freebsd_router_network
+  tags: [network_tuning]
+
+# --- vm-bhyve ---------------------------------------------------------------
+
+- name: Configure mounted bhyve ZFS dataset
+  community.general.zfs:
+    name: "{{ router_zfs_pool }}/vm"
+    state: present
+    extra_zfs_properties:
+      mountpoint: "{{ router_bhyve_dir }}"
+      canmount: "on"
+  when: router_root_fstype == 'zfs'
+
+- name: Ensure bhyve directory (UFS fallback)
+  ansible.builtin.file:
+    path: "{{ router_bhyve_dir }}"
+    state: directory
+    mode: "0755"
+  when: router_root_fstype != 'zfs'
+
+# --- boot loader tunables (/boot/loader.conf; outside services-gated scope) --
+# net.isr.* knobs are CTLFLAG_RDTUN in sys/net/netisr.c (releng/15.1):
+# netisr_init consumes them once at boot and they are read-only afterwards,
+# so `sysctl -w` and /etc/sysctl.conf are both wrong for them. Keys are
+# managed here — alongside the pre-existing nested-KVM setting and NOT inside
+# the router_services_enabled-gated blocks — so they apply on every run
+# regardless of jail provisioning. Values live in router_loader_tunables
+# (defaults/main.yml).
+- name: Persist boot loader tunables
+  # hw.vmm.vmx.use_apic_vid="0": nested KVM (bhyve guest on this VM hosting
+  # QEMU VMs) faults on the APIC-V / virtual interrupt delivery opcode unless
+  # this tunable is set.
+  # See upstream QEMU issue: https://gitlab.com/qemu-project/qemu/-/work_items/337
+  ansible.builtin.lineinfile:
+    path: /boot/loader.conf
+    regexp: '^{{ item.key | regex_escape }}='
+    line: '{{ item.key }}="{{ item.value }}"'
+    create: true
+    mode: "0644"
+  loop: "{{ router_loader_tunables }}"
+  register: router_loader_tunables_applied
+  tags: [network_tuning]
+
+- name: Read live effective netisr values from the running kernel
+  # hw.ncpu is read live via sysctl: FreeBSD facts do not reliably expose a
+  # Linux-style processor_vcpus (ansible_processor_count arrives as a bare
+  # string), and hw.ncpu is the authoritative count netisr clamps against.
+  ansible.builtin.command: sysctl -n net.isr.maxthreads net.isr.bindthreads net.isr.numthreads hw.ncpu
+  changed_when: false
+  register: router_netisr_live
+  tags: [network_tuning]
+
+- name: Map live netisr values and configured loader settings
+  ansible.builtin.set_fact:
+    router_netisr_live_values: >-
+      {{ dict(['net.isr.maxthreads', 'net.isr.bindthreads', 'net.isr.numthreads', 'hw.ncpu']
+              | zip(router_netisr_live.stdout_lines)) }}
+    router_netisr_maxthreads_configured: >-
+      {{ (router_loader_tunables
+          | selectattr('key', 'equalto', 'net.isr.maxthreads')
+          | map(attribute='value') | first) | int }}
+    router_netisr_bindthreads_configured: >-
+      {{ (router_loader_tunables
+          | selectattr('key', 'equalto', 'net.isr.bindthreads')
+          | map(attribute='value') | first) | int }}
+  tags: [network_tuning]
+
+- name: Resolve desired effective netisr workers from vCPU count
+  # Mirrors netisr_init (sys/net/netisr.c) exactly: 0 or < -1 normalise to 1,
+  # -1 resolves to mp_ncpus (= hw.ncpu on this VM), anything larger is clamped
+  # back to it; the kernel writes the resolved number back to the variable,
+  # so a booted host reports the effective count directly via
+  # net.isr.maxthreads (net.isr.numthreads shows actual worker threads).
+  ansible.builtin.set_fact:
+    router_netisr_desired_maxthreads: >-
+      {{ (router_netisr_live_values['hw.ncpu'] | int)
+         if (router_netisr_maxthreads_configured | int) == -1
+         else (1 if (router_netisr_maxthreads_configured | int) <= 0
+               else [(router_netisr_maxthreads_configured | int),
+                     (router_netisr_live_values['hw.ncpu'] | int)] | min) }}
+  tags: [network_tuning]
+
+- name: Determine whether a netisr reboot is still pending
+  # Own task on purpose: values in a single set_fact task all evaluate against
+  # pre-task vars, so this must not share the task above that defines
+  # router_netisr_desired_maxthreads.
+  ansible.builtin.set_fact:
+    router_netisr_reboot_pending: >-
+      {{ (router_netisr_live_values['net.isr.maxthreads'] | int) != (router_netisr_desired_maxthreads | int)
+         or (router_netisr_live_values['net.isr.bindthreads'] | int) != (router_netisr_bindthreads_configured | int) }}
+  tags: [network_tuning]
+
+- name: Report pending netisr reboot (boot-only tunables; no auto reboot)
+  ansible.builtin.debug:
+    msg: >-
+      REBOOT PENDING: /boot/loader.conf sets net.isr.maxthreads={{
+      router_netisr_maxthreads_configured }} (resolves to
+      {{ router_netisr_desired_maxthreads }} netisr workers on
+      {{ router_netisr_live_values['hw.ncpu'] }} vCPUs) and
+      net.isr.bindthreads={{ router_netisr_bindthreads_configured }}, but the
+      running kernel still reports maxthreads={{
+      router_netisr_live_values['net.isr.maxthreads'] }},
+      numthreads={{ router_netisr_live_values['net.isr.numthreads'] }},
+      bindthreads={{ router_netisr_live_values['net.isr.bindthreads'] }}.
+      Both knobs are boot-only (CTLFLAG_RDTUN in sys/net/netisr.c) and must
+      not be written at runtime; the playbook never reboots automatically.
+      Reboot at the next staging window for them to take effect.
+  when: router_netisr_reboot_pending | bool
+  tags: [network_tuning]
+
+- name: Report loader change for nested VMX, if any
+  ansible.builtin.debug:
+    msg: 'Loader configuration changed; reboot before starting nested bhyve guests. KVM nested APIC virtual interrupt delivery must be disabled.'
+  when: >-
+    router_loader_tunables_applied.results
+    | selectattr('item.key', 'equalto', 'hw.vmm.vmx.use_apic_vid')
+    | map(attribute='changed') | select('equalto', true) | list | length > 0
+  tags: [network_tuning]
+
+- name: Initialize vm-bhyve (modules, .templates; non-destructive on rerun)
+  ansible.builtin.command: vm init
+  args:
+    creates: "{{ router_bhyve_dir }}/.templates"
+  register: router_vm_init
+  failed_when: >-
+    router_vm_init.rc != 0
+    and ('vmm' not in (router_vm_init.stderr | default('')))
+    and ('vmm' not in (router_vm_init.stdout | default('')))
+
+- name: Probe nested virtualization support (vmm)
+  ansible.builtin.command: kldload vmm
+  failed_when: false
+  changed_when: router_vmm_probe.rc == 0
+  register: router_vmm_probe
+
+- name: Confirm vmm module loaded
+  ansible.builtin.command: kldstat -n vmm
+  failed_when: false
+  changed_when: false
+  register: router_vmm_kldstat
+
+- name: Record vmm module load status
+  ansible.builtin.set_fact:
+    router_bhyve_supported: "{{ router_vmm_kldstat.rc == 0 }}"
+
+- name: Report vmm module load status
+  ansible.builtin.debug:
+    msg: >-
+      {{ 'vmm module loaded'
+         if router_bhyve_supported
+         else 'vmm module failed to load on this CPU;
+               vm-bhyve is installed and configured but cannot run guests; role continues' }}
+
+- name: Check guest agent virtio channel (FreeBSD /dev/vtcon)
+  ansible.builtin.stat:
+    path: /dev/vtcon/org.qemu.guest_agent.0
+  register: router_ga_channel
+
+- name: Report missing guest agent channel
+  ansible.builtin.debug:
+    msg: >-
+      virtio serial channel org.qemu.guest_agent.0 not present at
+      /dev/vtcon/org.qemu.guest_agent.0 — enable the QEMU guest agent option
+      on the Proxmox VM; agent service will still be enabled but cannot
+      communicate until the channel exists.
+  when: not router_ga_channel.stat.exists
+
+# --- bastille ----------------------------------------------------------------
+
+- name: Bastille release provisioning
+  when: router_services_enabled | bool
+  block:
+    - name: Configure Bastille storage and authenticated release downloads
+      ansible.builtin.lineinfile:
+        path: /usr/local/etc/bastille/bastille.conf
+        regexp: "^{{ item.key }}="
+        line: '{{ item.key }}="{{ item.value }}"'
+        create: true
+        mode: "0644"
+      loop:
+        - { key: bastille_prefix, value: "{{ router_bastille_root }}" }
+        - { key: bastille_zfs_enable, value: "{{ 'YES' if router_root_fstype == 'zfs' else 'NO' }}" }
+        - { key: bastille_zfs_zpool, value: "{{ router_zfs_pool | default('') }}" }
+        - { key: bastille_zfs_prefix, value: bastille }
+        - { key: bastille_url_freebsd, value: "https://download.freebsd.org/releases/" }
+
+    - name: Check devfs.rules existence
+      ansible.builtin.stat:
+        path: /etc/devfs.rules
+      register: router_devfs_rules_stat
+
+    - name: Check bastille vnet ruleset presence
+      ansible.builtin.command: grep -q '^\[bastille_vnet=13\]' /etc/devfs.rules
+      failed_when: false
+      changed_when: false
+      register: router_devfs_bastille_check
+
+    - name: Prepare bastille VNET support (devfs ruleset 13 + jib)
+      ansible.builtin.command: bastille setup vnet
+      when: (not router_devfs_rules_stat.stat.exists) or (router_devfs_bastille_check.rc != 0)
+      changed_when: true
+
+    - name: Add scoped devfs rulesets (1001 bpf for dnsmasq, 1002 tun-only for tailscale)
+      ansible.builtin.blockinfile:
+        path: /etc/devfs.rules
+        create: true
+        marker: "# {mark} freebsd_router jail devfs rulesets (managed)"
+        block: |
+          [freebsd_router_bpf={{ router_devfs_bpf_ruleset }}]
+          add include $devfsrules_hide_all
+          add include $devfsrules_unhide_basic
+          add include $devfsrules_unhide_login
+          add include $devfsrules_jail
+          add path 'bpf*' unhide
+
+          [freebsd_router_tun={{ router_devfs_tun_ruleset }}]
+          add include $devfsrules_hide_all
+          add include $devfsrules_unhide_basic
+          add include $devfsrules_unhide_login
+          add include $devfsrules_jail
+          add path 'tun*' unhide
+      register: router_devfs_rules_result
+
+    - name: Reload devfs to pick up 1001/1002 rulesets before jail creation
+      ansible.builtin.service:
+        name: devfs
+        state: restarted
+      when: router_devfs_rules_result.changed
+
+    - name: Bootstrap jail release (downloads base.txz; idempotent)
+      ansible.builtin.command: "bastille bootstrap {{ router_jail_release_resolved }}"
+      args:
+        creates: "{{ router_bastille_root }}/releases/{{ router_jail_release_resolved }}/"
+
+# Prime pass: bring bridge0 up synchronously BEFORE jail creation, because
+# `bastille create -B` starts the jail once and attaches the epair to bridge0.
+# --prepare-only skips jail starts (no jails exist yet on first deploy); the
+# full activation runs via the network handler after flush.
+- name: Prime network activation (idempotent, synchronous, prepare-only)
+  ansible.builtin.command: /bin/sh /var/db/freebsd_router/apply-network.sh --prepare-only
+  changed_when: false
+
+- name: Provision bastille VNET jails
+  when: router_services_enabled | bool
+  block:
+    - name: Create bastille VNET jails (never recreates existing)
+      ansible.builtin.command:
+        argv:
+          - bastille
+          - create
+          - -B
+          - "{{ item.name }}"
+          - "{{ router_jail_release_resolved }}"
+          - "{{ item.ipv4 }}/{{ router_lan_prefix }} {{ item.ipv6 }}/{{ router_lan_ipv6_prefix }}"
+          - "{{ router_bridge_interface }}"
+      args:
+        creates: "{{ router_bastille_root }}/jails/{{ item.name }}/jail.conf"
+      loop: "{{ router_jails }}"
+      register: router_jail_created
+
+    - name: Set per-jail devfs ruleset
+      ansible.builtin.lineinfile:
+        path: "{{ router_bastille_root }}/jails/{{ item.name }}/jail.conf"
+        regexp: '^\s*devfs_ruleset\s*=.*;'
+        line: "  devfs_ruleset = {{ item.devfs_ruleset }};"
+      loop: "{{ router_jails }}"
+      register: router_jail_devfs_results
+      notify: freebsd_router_jails
+
+    - name: Set per-jail securelevel
+      ansible.builtin.lineinfile:
+        path: "{{ router_bastille_root }}/jails/{{ item.name }}/jail.conf"
+        regexp: '^\s*securelevel\s*=.*;'
+        line: "  securelevel = {{ item.securelevel }};"
+      loop: "{{ router_jails }}"
+      register: router_jail_sl_results
+      notify: freebsd_router_jails
+
+    - name: Remove bastille-created network keys from jail rc.conf
+      ansible.builtin.lineinfile:
+        path: "{{ router_bastille_root }}/jails/{{ item.item.name }}/root/etc/rc.conf"
+        regexp: '^(ifconfig_vnet0|ifconfig_vnet0_ipv6|defaultrouter|ipv6_defaultrouter)='
+        state: absent
+      loop: "{{ router_jail_created.results }}"
+      when: item.changed
+      register: router_jail_netclean_results
+      notify: freebsd_router_jails
+
+    - name: Apply managed jail network block
+      ansible.builtin.blockinfile:
+        path: "{{ router_bastille_root }}/jails/{{ item.name }}/root/etc/rc.conf"
+        marker: "# {mark} freebsd_router managed network"
+        block: |
+          ifconfig_vnet0="inet {{ item.ipv4 }}/{{ router_lan_prefix }}"
+          ifconfig_vnet0_ipv6="inet6 {{ item.ipv6 }}/{{ router_lan_ipv6_prefix }}"
+          {% if item.name == 'dnsmasq' and (router_jail_dnsmasq_pool_ipv6 | default('') | length > 0) %}
+          ifconfig_vnet0_alias0="inet6 {{ router_jail_dnsmasq_pool_ipv6 }}/64"
+          {% endif %}
+          defaultrouter="{{ router_jail_gateway_ipv4 }}"
+          ipv6_defaultrouter="{{ router_jail_gateway_ipv6 }}"
+      loop: "{{ router_jails }}"
+      register: router_jail_netblock_results
+      notify: freebsd_router_jails
+
+    # Jails with forwarding: true (dnsmasq: RA advertises the jail link-local
+    # as the client default route; tailscale: exit-node/subnet-router) must
+    # forward both families toward the host gateway. Persisted inside each
+    # jail's own /etc/sysctl.conf here, and re-asserted live by
+    # apply-network.sh after every start pass — same two-surface pattern as
+    # the host bridge placement sysctls.
+    - name: Enable in-jail forwarding (subnet router / exit node)
+      ansible.builtin.blockinfile:
+        path: "{{ router_bastille_root }}/jails/{{ item.name }}/root/etc/sysctl.conf"
+        create: true
+        marker: "# {mark} freebsd_router forwarding"
+        block: |
+          net.inet.ip.forwarding=1
+          net.inet6.ip6.forwarding=1
+      loop: "{{ router_jails }}"
+      when: item.forwarding | bool
+      register: router_jail_fwd_results
+      notify: freebsd_router_jails
+
+# --- convergence: ensure jails actually running ----------------------------
+# Reruns may find rc files unchanged, so per-jail restarts and the network
+# handler don't fire; the stopped jails must still be started here. Running
+# jails are left untouched (no restart).
+
+- name: Query jail runtime status
+  ansible.builtin.command: jls -j {{ item.name }} jid
+  changed_when: false
+  failed_when: router_jail_running_checks.rc not in [0, 1]
+  loop: "{{ router_jails }}"
+  when: router_services_enabled | bool
+  register: router_jail_running_checks
+
+- name: Start stopped jails
+  ansible.builtin.command: bastille start {{ item.item.name }}
+  loop: "{{ router_jail_running_checks.results }}"
+  when:
+    - not (item.skipped | default(false))
+    - item.rc == 1
+
+# --- activation completion ---------------------------------------------------
+
+- name: Flush handlers (detached network activation + jail/daemon restarts)
+  ansible.builtin.meta: flush_handlers
+  tags: [network_tuning]
+
+- name: Wait for network activation to complete (sentinel, in-band)
+  ansible.builtin.command: cat /var/db/freebsd_router/activation.status
+  register: router_activation_status
+  until: >-
+    ('done' in router_activation_status.stdout)
+    or ('failed' in router_activation_status.stdout)
+  retries: 90
+  delay: 3
+  changed_when: false
+  when: router_activation_ran.changed | default(false)
+  tags: [network_tuning]
+
+- name: Read activation log tail on failure
+  ansible.builtin.command: tail -n 40 /var/log/freebsd_router-network.log
+  changed_when: false
+  register: router_activation_log
+  when: >-
+    (router_activation_ran.changed | default(false))
+    and ('failed' in (router_activation_status.stdout | default('')))
+  tags: [network_tuning]
+
+- name: Fail on network activation failure
+  ansible.builtin.fail:
+    msg: >-
+      Network activation failed on the host:
+      {{ router_activation_log.stdout | default('no log captured') }}.
+      The host stays reachable (vtnet0 DHCPv4 path untouched); inspect
+      /var/log/freebsd_router-network.log and rerun the playbook.
+  when: >-
+    (router_activation_ran.changed | default(false))
+    and ('failed' in (router_activation_status.stdout | default('')))
+  tags: [network_tuning]
+
+- name: Confirm management reconnect after activation
+  ansible.builtin.wait_for_connection:
+    timeout: 120
+    delay: 5
+  when: router_activation_ran.changed | default(false)
+  tags: [network_tuning]
+
+# Convergence: ensure the native rtsold (which rc.conf now persistently
+# disables via rtsold_enable=NO) is not running; dhcpcd is the sole WAN IPv6
+# RA/DHCPv6 client. Done before host services are started.
+- name: Ensure rtsold is stopped
+  ansible.builtin.service:
+    name: rtsold
+    state: stopped
+
+# Convergence: enable flags in rc.conf may already be persisted, so the
+# restart-on-change handlers don't fire on reruns; still ensure the host
+# daemons are actually running after any previous interruption.
+- name: Ensure host services are running
+  ansible.builtin.service:
+    name: "{{ item }}"
+    state: started
+  loop:
+    - dhcpcd
+    - ntpd
+    - qemu-guest-agent
+
+- name: Deployment summary
+  ansible.builtin.debug:
+    msg:
+      - "bastille release: {{ router_jail_release_resolved }}"
+      - "vm_dir: {{ router_vm_dir }} (root fs: {{ router_root_fstype }})"
+      - "vmm module loaded: {{ router_bhyve_supported | default('unknown') }}"
+      - >-
+        jails: {{ router_jails | map(attribute='name') | join(', ') }}
+        on {{ router_bridge_interface }} via {{ router_lan_interface }}
+        ({{ router_lan_address }}/{{ router_lan_prefix }},
+        {{ router_lan_ipv6 }}/{{ router_lan_ipv6_prefix }})
+      - "services jailed+started: {{ router_services_enabled | bool }}"

@@ -1,0 +1,26 @@
+# {{ ansible_managed }}
+# DHCPv6/RA client ONLY. WAN IPv4 stays with base dhclient (SYNCDHCP) —
+# no duplicate DHCPv4 clients, no DNS overwrites (nohook below).
+# Jails/bridge never see dhcpcd.
+denyinterfaces {{ router_lan_interface }} {{ router_bridge_interface }} epair* e0a_* e0b_*
+
+# Routing Solicitation is disabled globally and re-enabled per-interface, as
+# required when requesting prefix delegation (dhcpcd.conf(5)).
+noipv6rs
+
+interface {{ router_wan_interface }}
+ipv6rs
+noipv4
+nohook resolv.conf
+{% if router_wan_dhcp_ipv6_mode == 'managed' %}
+# stateful address (ia_na); SLAAC from RA still applies.
+ia_na
+{% endif %}
+{% if router_wan_dhcp_pd_request | bool %}
+# Request WAN prefix delegation but assign it to NOTHING (`-` = invalid
+# interface): preserves the source WAN IA_PD request (dhcp6-ia-pd-len=8 -> /56
+# hint; actual length server-assigned) without auto-configuring any LAN
+# prefix. dhcpcd installs a reject route for the unused delegated prefix.
+# A missing PD (staging upstream has none) does not block ia_na.
+ia_pd 1 -
+{% endif %}

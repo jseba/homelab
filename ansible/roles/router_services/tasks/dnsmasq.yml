@@ -1,0 +1,22 @@
+---
+# dnsmasq: DHCPv4/v6, RA, local-zone DNS authority jail.
+
+- name: Render dnsmasq configuration into jail
+  ansible.builtin.template:
+    src: dnsmasq.conf.j2
+    dest: "{{ router_bastille_root }}/jails/dnsmasq/root{{ router_services_dnsmasq_config }}"
+    owner: root
+    group: wheel
+    mode: "0644"
+  notify: Restart dnsmasq
+
+- name: Validate dnsmasq configuration
+  ansible.builtin.command:
+    cmd: "bastille cmd dnsmasq /usr/local/sbin/dnsmasq --test"
+  changed_when: false
+
+- name: Ensure dnsmasq service is started
+  ansible.builtin.shell:
+    cmd: "bastille cmd dnsmasq service dnsmasq status || bastille cmd dnsmasq service dnsmasq start"
+  changed_when: "'dnsmasq is not running' in router_services_dnsmasq_status.stdout"
+  register: router_services_dnsmasq_status

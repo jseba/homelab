@@ -1,0 +1,9 @@
+; Managed by Ansible (roles/router_services). Jail resolver points at the
+; unbound jail (recursive resolver; local zones are stubbed back to dnsmasq).
+{% if item == 'unbound' %}
+nameserver 127.0.0.1
+{% else %}
+nameserver {{ router_jail_unbound_ipv4 }}
+nameserver {{ router_jail_unbound_ipv6 }}
+{% endif %}
+search int.jseba.dev

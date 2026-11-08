@@ -1,0 +1,22 @@
+---
+# Unbound recursive resolver jail.
+
+- name: Render unbound configuration into jail
+  ansible.builtin.template:
+    src: unbound.conf.j2
+    dest: "{{ router_bastille_root }}/jails/unbound/root{{ router_services_unbound_config }}"
+    owner: root
+    group: wheel
+    mode: "0644"
+  notify: Restart unbound
+
+- name: Validate unbound configuration
+  ansible.builtin.command:
+    cmd: "bastille cmd unbound /usr/local/sbin/unbound-checkconf {{ router_services_unbound_config }}"
+  changed_when: false
+
+- name: Ensure unbound service is started
+  ansible.builtin.shell:
+    cmd: "bastille cmd unbound service unbound status || bastille cmd unbound service unbound start"
+  changed_when: "'unbound is not running' in router_services_unbound_status.stdout"
+  register: router_services_unbound_status

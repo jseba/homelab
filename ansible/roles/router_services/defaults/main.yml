@@ -1,0 +1,38 @@
+---
+# roles/router_services — defaults. Contract vars (router_lan_*, router_jail_*,
+# router_staging, router_services_enabled) come from host_vars/router.yml and
+# roles/freebsd_router defaults; everything here is overridable via play vars.
+
+# Bastille layout (jail rootfs paths are managed directly through this prefix)
+router_bastille_root: /usr/local/bastille
+router_services_jail_interface: vnet0
+
+# Mode-resolved values used by templates/tasks -------------------------------
+router_services_active_dhcp_v4_pool_start: "{{ (router_staging | bool) | ternary(router_services_staging_dhcp_v4_pool_start, router_services_dhcp_v4_pool_start) }}"
+router_services_active_dhcp_v4_pool_end: "{{ (router_staging | bool) | ternary(router_services_staging_dhcp_v4_pool_end, router_services_dhcp_v4_pool_end) }}"
+router_services_active_dhcp_v4_netmask: "{{ (router_staging | bool) | ternary(router_services_staging_dhcp_v4_netmask, router_services_dhcp_v4_netmask) }}"
+
+# AdGuard Home upstream split derived from jail address contract
+router_services_adguard_bind_hosts:
+  - "{{ router_jail_adguard_ipv4 }}"
+  - "{{ router_jail_adguard_ipv6 }}"
+router_services_adguard_zone_upstreams: "{{ router_services_adguard_upstream_zones | map('regex_replace', '^', '[/') | map('regex_replace', '$', '/]' ~ router_jail_dnsmasq_ipv4) | list }}"
+router_services_adguard_upstream_dns: "{{ router_services_adguard_zone_upstreams + [router_jail_unbound_ipv4] }}"
+
+# Public resolver for wildcard local zones: bare-apex recursion must bypass the
+# Unbound<->dnsmasq forward cycle, so dnsmasq forwards public names directly to an
+# external upstream (default: first bootstrap / export default external DNS).
+router_services_wildcard_public_resolver: "{{ router_bootstrap_nameservers[0] }}"
+
+# Installed service packages (one per jail)
+router_services_packages:
+  dnsmasq: dnsmasq
+  unbound: unbound
+  adguard: adguardhome
+  tailscale: tailscale
+
+# Paths inside the jails (FreeBSD port locations)
+router_services_dnsmasq_config: /usr/local/etc/dnsmasq.conf
+router_services_unbound_config: /usr/local/etc/unbound/unbound.conf
+router_services_adguard_config: /usr/local/etc/adguardhome/AdGuardHome.yaml
+router_services_adguard_binary: /usr/local/bin/adguardhome

@@ -1,0 +1,76 @@
+---
+# Jail prerequisites. Ordering matters: packages bootstrap and install while
+# each jail still uses the host-seeded public resolver (1.1.1.1); only after
+# packages are in place does jail resolv.conf point at the unbound jail.
+
+- name: Bootstrap pkg inside each jail when missing
+  ansible.builtin.command:
+    cmd: jexec {{ item }} env ASSUME_ALWAYS_YES=yes pkg bootstrap
+    creates: "{{ router_bastille_root }}/jails/{{ item }}/root/usr/local/sbin/pkg"
+  loop:
+    - dnsmasq
+    - unbound
+    - adguard
+    - tailscale
+
+- name: Install dnsmasq package in its jail
+  ansible.builtin.command:
+    cmd: bastille pkg dnsmasq install -y {{ router_services_packages.dnsmasq }}
+  register: router_services_pkg_dnsmasq
+  changed_when: "'affected' in router_services_pkg_dnsmasq.stdout"
+
+- name: Install unbound package in its jail
+  ansible.builtin.command:
+    cmd: bastille pkg unbound install -y {{ router_services_packages.unbound }}
+  register: router_services_pkg_unbound
+  changed_when: "'affected' in router_services_pkg_unbound.stdout"
+
+- name: Install adguardhome package in its jail
+  ansible.builtin.command:
+    cmd: bastille pkg adguard install -y {{ router_services_packages.adguard }}
+  register: router_services_pkg_adguard
+  changed_when: "'affected' in router_services_pkg_adguard.stdout"
+
+- name: Install tailscale package in its jail
+  ansible.builtin.command:
+    cmd: bastille pkg tailscale install -y {{ router_services_packages.tailscale }}
+  register: router_services_pkg_tailscale
+  changed_when: "'affected' in router_services_pkg_tailscale.stdout"
+
+- name: Verify service binaries exist in jails
+  ansible.builtin.command:
+    cmd: "bastille cmd {{ item.jail }} test -x {{ item.path }}"
+  loop:
+    - { jail: dnsmasq, path: /usr/local/sbin/dnsmasq }
+    - { jail: unbound, path: /usr/local/sbin/unbound }
+    - { jail: adguard, path: "{{ router_services_adguard_binary }}" }
+    - { jail: tailscale, path: /usr/local/bin/tailscaled }
+  changed_when: false
+
+- name: Point each jail resolver at the unbound jail (after packages are in)
+  ansible.builtin.template:
+    src: resolv.conf.j2
+    dest: "{{ router_bastille_root }}/jails/{{ item }}/root/etc/resolv.conf"
+    owner: root
+    group: wheel
+    mode: "0644"
+  loop:
+    - dnsmasq
+    - unbound
+    - adguard
+    - tailscale
+
+- name: Enable rc services in jail rc.conf
+  ansible.builtin.lineinfile:
+    path: "{{ router_bastille_root }}/jails/{{ item.jail }}/root/etc/rc.conf"
+    regexp: "^{{ item.key }}="
+    line: '{{ item.key }}="{{ item.value }}"'
+    create: true
+  loop:
+    - { jail: dnsmasq, key: dnsmasq_enable, value: YES }
+    - { jail: unbound, key: unbound_enable, value: YES }
+    - { jail: adguard, key: adguardhome_enable, value: YES }
+    - { jail: adguard, key: adguardhome_user, value: root }
+    - { jail: adguard, key: adguardhome_group, value: wheel }
+    - { jail: tailscale, key: tailscaled_enable, value: YES }
+    - { jail: tailscale, key: tailscaled_port, value: "{{ router_services_tailscale_port }}" }

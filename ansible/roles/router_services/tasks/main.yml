@@ -1,0 +1,34 @@
+---
+# roles/router_services — service dispatch. Requires jails (dnsmasq, unbound,
+# adguard, tailscale) created by roles/freebsd_router, including devfs rulesets
+# 1001 (bpf) for dnsmasq and 1002 (tun) for tailscale.
+
+- name: Verify service jails exist and are running
+  ansible.builtin.command:
+    cmd: bastille list jails
+  changed_when: false
+  register: router_services_bastille_jails
+  failed_when: >-
+    'dnsmasq' not in router_services_bastille_jails.stdout
+    or 'unbound' not in router_services_bastille_jails.stdout
+    or 'adguard' not in router_services_bastille_jails.stdout
+    or 'tailscale' not in router_services_bastille_jails.stdout
+
+- import_tasks: prereqs.yml
+  when: router_services_enabled | default(false) | bool
+
+- import_tasks: unbound.yml
+  when: router_services_enabled | default(false) | bool
+
+- import_tasks: dnsmasq.yml
+  when: router_services_enabled | default(false) | bool
+
+# Flush configuration restarts before the tailscale section so a login
+# problem there can never drop pending service restarts.
+- ansible.builtin.meta: flush_handlers
+
+- import_tasks: adguard.yml
+  when: router_services_enabled | default(false) | bool
+
+- import_tasks: tailscale.yml
+  when: router_services_enabled | default(false) | bool

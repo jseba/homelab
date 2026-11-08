@@ -1,0 +1,274 @@
+---
+# host_vars/router.yml — router service and source-migration variables.
+# Owner: roles/router_services. Production values are the source-cutover defaults;
+# ansible/staging.yml (play vars) overrides them for the isolated stage.
+
+# ---------------------------------------------------------------------------
+# Mode
+# ---------------------------------------------------------------------------
+# false = production cutover values below are active.
+# true  = staging overrides apply (isolated vmbr3 LAN, no production DHCP
+#         addresses, no Tailscale subnet/exit advertisement).
+router_staging: false
+router_services_enabled: true
+
+# ---------------------------------------------------------------------------
+# Core router interfaces / addressing (shared contract; staging play vars
+# override these to 192.168.0.1/24 + fd26:a8:4000::1/64)
+# ---------------------------------------------------------------------------
+router_wan_interface: vtnet0
+router_lan_interface: vtnet1
+router_bridge_interface: bridge0
+router_lan_address: 172.16.0.1
+router_lan_prefix: 16
+router_lan_ipv6: fd26:a8:6010::1
+router_lan_ipv6_prefix: 56
+
+# ---------------------------------------------------------------------------
+# Service jails (bastille names owned by freebsd_router; jail IP contract is
+# router_jail_<svc>_ipv4/_ipv6 and defaults live in roles/freebsd_router —
+# router_services only references them)
+#   adguard 172.16.0.53  unbound 172.16.0.54  dnsmasq 172.16.0.67  tailscale 172.16.0.68
+#   + ULA fd26:a8:6010::{53,54,67,68}/56 (staging: fd26:a8:4000::x, 192.168.0.x)
+# ---------------------------------------------------------------------------
+router_services_jail_interface: vnet0
+router_services_bastille_prefix: /usr/local/bastille
+
+# ---------------------------------------------------------------------------
+# dnsmasq — DHCPv4 + address-only DHCPv6 + RA + hostname DNS
+# ---------------------------------------------------------------------------
+router_services_dhcp_domain: int.jseba.dev
+# Router self identity (source noregrecords=0 registered the router's own
+# hostname; A + AAAA + PTR via dnsmasq host-record).
+router_services_router_hostname: "{{ router_hostname }}"
+router_services_dhcp_v4_lease_time: 2h          # OPNsense ISC default 7200s
+router_services_dhcp_v6_lease_time: "4000"      # Source Kea valid_lifetime.
+
+# Production pool = source dhcpd/lan/range (from OPNsense export).
+router_services_dhcp_v4_pool_start: 172.16.1.1
+router_services_dhcp_v4_pool_end: 172.16.15.255
+router_services_dhcp_v4_netmask: 255.255.0.0
+# Stage pool (overrides active when router_staging=true).
+router_services_staging_dhcp_v4_pool_start: 192.168.0.100
+router_services_staging_dhcp_v4_pool_end: 192.168.0.199
+router_services_staging_dhcp_v4_netmask: 255.255.255.0
+
+# DHCPv6 is address-only: the stateful pool is mode-branched.
+# Production preserves the active Kea pool fd26:a8:6010:1::/80 (computed from
+# the ULA: <ula>:1::1 up to fd26:a8:6010:1:0:ffff:ffff:ffff).
+# Staging pools INSIDE the staging LAN /64 (fd26:a8:4000::/64):
+# <ula>::1:1 - <ula>::ffff:ffff, so pool addresses are on-link.
+# RA/SLAAC prefix is the /64 of the LAN ULA in both modes.
+router_services_active_dhcp_v6_pool_start: "{{ (router_staging | bool) | ternary(router_lan_ipv6 | regex_replace('::1$', '::1:1'), router_lan_ipv6 | regex_replace('::1$', ':1::1')) }}"
+router_services_active_dhcp_v6_pool_end: "{{ (router_staging | bool) | ternary(router_lan_ipv6 | regex_replace('::1$', '::ffff:ffff'), router_lan_ipv6 | regex_replace('::1$', ':1:0:ffff:ffff:ffff')) }}"
+router_services_active_ra_prefix: "{{ router_lan_ipv6 | regex_replace('::1$', '::') }}"
+# dnsmasq does not delegate downstream prefixes.
+
+# Source static DHCP reservations (parsed from OPNsense config.xml dhcpd/lan/
+# staticmap — 29 entries). Applied in BOTH modes: production mode pins the
+# source IP; staging mode registers MAC+hostname only (name resolves from the
+# dynamically assigned lease, no production addresses on the stage LAN).
+# Approved fix applied: ldap moved 172.16.48.5 -> 172.16.48.6 (collision with access).
+router_services_dhcp_static_maps:
+  - mac: 78:a6:e1:01:eb:7c
+    hostname: switch1
+    ipaddr: 172.16.0.2
+    description: Brocade ICX7250-48P
+  - mac: 50:c7:bf:00:33:c4
+    hostname: switch2
+    ipaddr: 172.16.0.3
+    description: T1700G-28TQ
+  - mac: ac:1f:6b:a0:8b:32
+    hostname: disk
+    ipaddr: 172.16.28.7
+    description: 'Bulk Storage [X11SSL-CF]'
+  - mac: ac:1f:6b:7b:87:bf
+    hostname: ipmi1
+    ipaddr: 172.16.30.1
+    description: 'VM Host [H11DSI-NT] - IPMI'
+  - mac: ac:1f:6b:a1:d3:b0
+    hostname: ipmi7
+    ipaddr: 172.16.30.7
+    description: Bulk Storage - IPMI
+  - mac: c0:74:ad:8c:2f:e4
+    hostname: wlan1
+    ipaddr: 172.16.31.1
+    description: Garage AP
+  - mac: f0:a7:31:f1:fa:22
+    hostname: wlan2
+    ipaddr: 172.16.31.2
+    description: Upstairs AP
+  - mac: f0:a7:31:f1:f6:6c
+    hostname: wlan3
+    ipaddr: 172.16.31.3
+    description: Basement AP
+  - mac: 98:25:4a:f7:9a:20
+    hostname: wlan4
+    ipaddr: 172.16.31.4
+    description: Utility AP
+  - mac: bc:24:11:8d:8f:58
+    hostname: salt
+    ipaddr: 172.16.32.1
+    description: Salt Master
+  - mac: bc:24:11:c6:88:51
+    hostname: proxy
+    ipaddr: 172.16.32.2
+    description: App Proxy
+  - mac: bc:24:11:2c:8a:1f
+    hostname: plex
+    ipaddr: 172.16.48.1
+    description: Plex
+  - mac: bc:24:11:e1:23:c1
+    hostname: omada
+    ipaddr: 172.16.48.2
+    description: Omada Controller
+  - mac: bc:24:11:67:11:14
+    hostname: pbs
+    ipaddr: 172.16.48.3
+    description: Proxmox Backup Server
+  - mac: bc:24:11:61:27:22
+    hostname: auth
+    ipaddr: 172.16.48.4
+    description: Keycloak
+  - mac: bc:24:11:9b:22:48
+    hostname: access
+    ipaddr: 172.16.48.5
+    description: Cloudflared Tunnel
+  - mac: bc:24:11:9d:2d:d3
+    hostname: ldap
+    ipaddr: 172.16.48.6
+    description: 'LDAP Server [LDAP IP fix: moved from 172.16.48.5 to resolve collision with access]'
+  - mac: bc:24:11:52:21:97
+    hostname: kc1
+    ipaddr: 172.16.64.1
+    description: Kubernetes Control Plane 1
+  - mac: bc:24:11:02:54:7d
+    hostname: kc2
+    ipaddr: 172.16.64.2
+    description: Kubernetes Control Plane 2
+  - mac: bc:24:11:f4:4f:a6
+    hostname: kc3
+    ipaddr: 172.16.64.3
+    description: Kubernetes Control Plane 3
+  - mac: bc:24:11:99:26:8a
+    hostname: k1
+    ipaddr: 172.16.64.16
+    description: 'Kubernetes Worker 1 [Standard]'
+  - mac: bc:24:11:1c:05:c6
+    hostname: k2
+    ipaddr: 172.16.64.17
+    description: 'Kubernetes Worker 2 [Standard]'
+  - mac: bc:24:11:e8:3f:1f
+    hostname: k3
+    ipaddr: 172.16.64.18
+    description: 'Kubernetes Worker 3 [Standard]'
+  - mac: bc:24:11:c2:0a:df
+    hostname: k4
+    ipaddr: 172.16.64.19
+    description: 'Kubernetes Worker 4 [Standard]'
+  - mac: bc:24:11:d7:e9:c4
+    hostname: k5
+    ipaddr: 172.16.64.20
+    description: 'Kubernetes Worker 5 [Standard]'
+  - mac: bc:24:11:cc:27:be
+    hostname: k6
+    ipaddr: 172.16.64.21
+    description: 'Kubernetes Worker 6 [Large]'
+  - mac: bc:24:11:32:d2:9f
+    hostname: k7
+    ipaddr: 172.16.64.22
+    description: 'Kubernetes Worker 7 [Large]'
+  - mac: bc:24:11:46:0d:11
+    hostname: k8
+    ipaddr: 172.16.64.23
+    description: 'Kubernetes Worker 8 [Large]'
+  - mac: 98:b7:85:21:68:87
+    hostname: storage-1
+    ipaddr: 172.16.228.7
+    description: Bulk Storage
+
+# ---------------------------------------------------------------------------
+# DNS static host overrides — enabled unbound overrides parsed from
+# OPNsense/unboundplus/hosts (7 of 9; the two disabled *.ops.jseba.dev records
+# stay disabled and are intentionally not migrated).
+# Rendered into the dnsmasq local zones (authority for all local names):
+#   hostname '*'   -> address=/*.domain/ip (wildcard: subdomains, excludes bare apex)
+#   hostname other -> host-record=fqdn,ip (exact A/AAAA + PTR)
+# ---------------------------------------------------------------------------
+router_services_dns_static_hosts:
+  - hostname: vm1
+    domain: int.jseba.dev
+    rr: A
+    server: 172.16.228.1
+  - hostname: vm2
+    domain: int.jseba.dev
+    rr: A
+    server: 172.16.228.2
+  - hostname: vm3
+    domain: int.jseba.dev
+    rr: A
+    server: 172.16.228.3
+  - hostname: vm4
+    domain: int.jseba.dev
+    rr: A
+    server: 172.16.228.4
+  - hostname: vm5
+    domain: int.jseba.dev
+    rr: A
+    server: 172.16.228.5
+  - hostname: idp
+    domain: jseba.dev
+    rr: A
+    server: 10.0.0.12
+  - hostname: '*'
+    domain: jseba-auth.dev
+    rr: A
+    server: 10.0.0.12
+
+# Local zones dnsmasq answers authoritatively (never forwarded upstream) and
+# unbound stub-forwards back to dnsmasq. Reverse zones are mode-specific.
+router_services_local_zones:
+  - int.jseba.dev
+  - jseba-auth.dev
+  - idp.jseba.dev
+router_services_reverse_v4_zone: 16.172.in-addr.arpa            # 172.16.0.0/16
+router_services_staging_reverse_v4_zone: 0.168.192.in-addr.arpa # 192.168.0.0/24
+# fd26:a8:6010::/56 nibble-reverse (computed from ULA /56)
+router_services_reverse_v6_zone: 0.0.0.1.0.6.8.a.0.0.6.2.d.f.ip6.arpa
+# fd26:a8:4000::/64 (staging ULA)
+router_services_staging_reverse_v6_zone: 0.0.0.0.0.0.0.4.8.a.0.0.6.2.d.f.ip6.arpa
+router_services_active_reverse_v4_zone: "{{ (router_staging | bool) | ternary(router_services_staging_reverse_v4_zone, router_services_reverse_v4_zone) }}"
+router_services_active_reverse_v6_zone: "{{ (router_staging | bool) | ternary(router_services_staging_reverse_v6_zone, router_services_reverse_v6_zone) }}"
+
+# ---------------------------------------------------------------------------
+# AdGuard Home — full exported configuration is transformed at deploy time
+# from the source artifact (no duplication of filtering state in git).
+# Only bind_hosts and upstream_dns are rewritten:
+#   bind_hosts     -> adguard jail IPv4/IPv6
+#   local zones    -> dnsmasq jail (preserved source split ops/int/idp +
+#                     jseba-auth.dev so the *.jseba-auth.dev wildcard resolves)
+#   default        -> unbound jail (recursive resolver, replaces 1.1.1.1)
+# users/bcrypt stay in the artifact and are loaded at runtime.
+# ---------------------------------------------------------------------------
+router_services_adguard_source_path: "{{ playbook_dir }}/../migrate/config-AdGuardHome-20261106.yaml"
+router_services_adguard_upstream_zones:
+  - ops.jseba.dev
+  - int.jseba.dev
+  - idp.jseba.dev
+  - jseba-auth.dev
+
+# ---------------------------------------------------------------------------
+# Tailscale — production desired state below. Stage mode (router_staging=true)
+# forces advertise_routes='' and advertise_exit_node=false so the isolated
+# stage node can never grab production auto-approved routes.
+# Authentication: provide TS_AUTHKEY at runtime or use the interactive login
+# URL. The pre-auth key in the OPNsense export is not carried over.
+# ---------------------------------------------------------------------------
+router_services_tailscale_port: 41641
+router_services_tailscale_advertise_routes: 172.16.0.0/12
+router_services_tailscale_advertise_exit_node: true
+router_services_tailscale_accept_routes: false
+router_services_tailscale_hostname: "{{ router_hostname.split('.')[0] }}"
+router_services_tailscale_auth_key: "{{ lookup('ansible.builtin.env', 'TS_AUTHKEY') }}"
+router_services_active_tailscale_advertise_routes: "{{ (router_staging | bool) | ternary('', router_services_tailscale_advertise_routes) }}"
+router_services_active_tailscale_advertise_exit_node: "{{ (router_staging | bool) | ternary(false, router_services_tailscale_advertise_exit_node) }}"

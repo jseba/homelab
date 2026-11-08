@@ -1,0 +1,21 @@
+---
+- name: Configure the native FreeBSD router
+  hosts: routers
+  gather_facts: true
+  become: true
+  pre_tasks:
+    - name: Require an explicit production cutover decision
+      ansible.builtin.assert:
+        that:
+          - ansible_facts['system'] == 'FreeBSD'
+          - router_staging | default(false) | bool or router_cutover_confirmed | default(false) | bool
+          - not (router_staging | default(false) | bool) or router_lan_address != '172.16.0.1'
+          - router_wan_interface == 'vtnet0'
+          - router_lan_interface == 'vtnet1'
+        fail_msg: >-
+          Production deployment requires router_cutover_confirmed=true.
+          Keep the LAN bridge isolated until the old gateway and DHCP server are disconnected.
+      tags: [always]
+  roles:
+    - freebsd_router
+    - router_services

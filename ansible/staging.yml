@@ -1,0 +1,23 @@
+---
+# This file must accompany every deployment before production cutover.
+router_staging: true
+router_hostname: router-staging.int.jseba.dev
+router_lan_network: 192.168.0.0/24
+router_lan_network6: fd26:a8:4000::/64
+router_lan_address: 192.168.0.1
+router_lan_prefix: 24
+router_lan_ipv6: fd26:a8:4000::1
+router_lan_ipv6_prefix: 64
+router_jail_dnsmasq_ipv4: 192.168.0.67
+router_jail_dnsmasq_ipv6: fd26:a8:4000::67
+router_jail_unbound_ipv4: 192.168.0.54
+router_jail_unbound_ipv6: fd26:a8:4000::54
+router_jail_adguard_ipv4: 192.168.0.53
+router_jail_adguard_ipv6: fd26:a8:4000::53
+router_jail_tailscale_ipv4: 192.168.0.68
+router_jail_tailscale_ipv6: fd26:a8:4000::68
+router_wan_block_private: false
+router_wan_block_bogons: false
+router_wan_mgmt_allow: true
+router_wan_mgmt_sources:
+  - 172.16.0.0/16

@@ -502,6 +502,39 @@ ssh -i /home/josh/.ssh/ansible@ops.jseba.dev -N -L 18080:192.168.0.53:8080 ansib
 Then open `http://127.0.0.1:18080` in a browser and log in with the original
 AdGuardHome password. SSH root login is not allowed.
 
+## PXE Network Boot
+
+PXE and TFTP are disabled by default. To enable them, supply an x86_64 UEFI
+loader and set `router_services_pxe_enabled: true`. Set
+`router_services_pxe_bootfile` to its path relative to
+`router_services_pxe_tftp_root` (default `/usr/local/share/tftp`).
+The bootfile must be a regular file. The root must be an absolute path other
+than `/`. Neither path can contain a `..` component, comma, or newline.
+
+The host path for the loader is
+`<router_bastille_root>/jails/dnsmasq/root<tftp-root>/<bootfile>`.
+Give the dnsmasq runtime user read permission for the loader and traversal
+permission for its parent directories. The role creates the TFTP root as
+`root:wheel` with mode `0755`. It does not manage or delete boot assets.
+Missing assets stop the play before the dnsmasq configuration is rendered.
+
+For iPXE without an embedded script, set
+`router_services_pxe_ipxe_boot_url` to an existing script on an independently
+managed HTTP(S) service. The URL cannot contain commas or newlines. With the
+default empty URL, iPXE receives no boot filename, which prevents a
+chainload loop. The role does not provide a web server or Talos assets.
+
+Clients that report architecture 7 or 9 receive the UEFI loader. Other
+architectures and clients without option 93 retain normal DHCP without a
+boot filename. The dnsmasq jail address is the next-server address.
+Disabling PXE again removes the TFTP listener and boot advertisement after
+the configuration restart, but leaves the assets in place.
+Use `staging.yml` for the isolated staging deployment. Production cutover
+still requires separate approval.
+
+Real UEFI execution and Talos bootstrap require externally supplied assets.
+The loader must satisfy the target firmware's security policy.
+
 ## Verification and Limits
 
 Observed stage checks, from an isolated Linux client:

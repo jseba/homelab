@@ -78,6 +78,25 @@ dhcp-host={{ m.mac }},{{ m.hostname }}
 {% endfor %}
 {% endif %}
 
+{% if router_services_pxe_enabled | bool %}
+# --- PXE / TFTP network boot (x86_64 UEFI only; operator-supplied assets) ---
+enable-tftp={{ router_services_jail_interface }}
+tftp-root={{ router_services_pxe_tftp_root }}
+# option:client-arch (RFC 4578 option 93): 7 is the current IANA x86_64 UEFI
+# assignment; 9 is the historical x86-64 EFI mapping that some firmware sends.
+dhcp-match=set:uefi-x86_64,option:client-arch,7
+dhcp-match=set:uefi-x86_64,option:client-arch,9
+# Tag iPXE clients so they never receive the EFI loader again (chainload loop).
+dhcp-userclass=set:ipxe,iPXE
+dhcp-boot=tag:uefi-x86_64,tag:!ipxe,{{ router_services_pxe_bootfile }},,{{ router_jail_dnsmasq_ipv4 }}
+{% if router_services_pxe_ipxe_boot_url | length > 0 %}
+dhcp-boot=tag:uefi-x86_64,tag:ipxe,{{ router_services_pxe_ipxe_boot_url }}
+{% else %}
+# No script URL configured: iPXE requests get no boot filename, avoiding a
+# chainload loop until router_services_pxe_ipxe_boot_url is supplied.
+{% endif %}
+{% endif %}
+
 # --- DHCPv6 (address-only, no prefix delegation) + Router Advertisements ---
 enable-ra
 # RA: SLAAC prefix (A bit) + DNS names for dual-stack SLAAC hosts.

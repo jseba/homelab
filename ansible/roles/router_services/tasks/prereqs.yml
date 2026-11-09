@@ -12,6 +12,7 @@
     - unbound
     - adguard
     - tailscale
+    - omada
 
 - name: Install dnsmasq package in its jail
   ansible.builtin.command:
@@ -37,6 +38,12 @@
   register: router_services_pkg_tailscale
   changed_when: "'affected' in router_services_pkg_tailscale.stdout"
 
+- name: Install omada5 package in its jail
+  ansible.builtin.command:
+    cmd: bastille pkg omada install -y {{ router_services_packages.omada }}
+  register: router_services_pkg_omada
+  changed_when: "'affected' in router_services_pkg_omada.stdout"
+
 - name: Verify service binaries exist in jails
   ansible.builtin.command:
     cmd: "bastille cmd {{ item.jail }} test -x {{ item.path }}"
@@ -45,6 +52,8 @@
     - { jail: unbound, path: /usr/local/sbin/unbound }
     - { jail: adguard, path: "{{ router_services_adguard_binary }}" }
     - { jail: tailscale, path: /usr/local/bin/tailscaled }
+    - { jail: omada, path: /usr/local/etc/rc.d/omada }
+    - { jail: omada, path: /usr/local/bin/mongod }
   changed_when: false
 
 - name: Point each jail resolver at the unbound jail (after packages are in)
@@ -59,6 +68,7 @@
     - unbound
     - adguard
     - tailscale
+    - omada
 
 - name: Enable rc services in jail rc.conf
   ansible.builtin.lineinfile:
@@ -74,3 +84,5 @@
     - { jail: adguard, key: adguardhome_group, value: wheel }
     - { jail: tailscale, key: tailscaled_enable, value: YES }
     - { jail: tailscale, key: tailscaled_port, value: "{{ router_services_tailscale_port }}" }
+    - { jail: omada, key: mongod_enable, value: YES }
+    - { jail: omada, key: omada_enable, value: YES }

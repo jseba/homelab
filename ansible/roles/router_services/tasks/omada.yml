@@ -1,0 +1,202 @@
+---
+# Omada SDN Controller jail: native omada5 package with its packaged OpenJDK
+# and MongoDB dependencies. Persistent controller state stays in the jail
+# filesystem under /usr/local/share/java/omada/{data,properties,logs}; MongoDB
+# state stays in /var/db/mongodb. Both services converge to running on every
+# play; unchanged reruns restart neither and preserve all state.
+#
+# On failure, check from the router host:
+#   jexec omada service mongod onestatus
+#   jexec omada service omada onestatus
+# and read the jail logs at /var/db/mongodb/mongod.log and
+# /usr/local/share/java/omada/logs (controller server.log).
+
+- name: Resolve Omada jail file paths
+  ansible.builtin.set_fact:
+    router_services_omada_jail_root: "{{ router_bastille_root }}/jails/omada/root"
+    router_services_omada_properties: /usr/local/share/java/omada/properties/omada.properties
+    router_services_omada_properties_sample: /usr/local/share/java/omada/properties/omada.properties.sample
+    router_services_omada_mongodb_conf: /usr/local/etc/mongodb.conf
+
+# Host-side file operations cannot resolve a jail-only account by name, so
+# resolve the numeric omada UID once and use it for controller file ownership.
+- name: Resolve the jailed omada account UID
+  ansible.builtin.command:
+    cmd: jexec omada id -u omada
+  register: router_services_omada_uid_query
+  changed_when: false
+
+- name: Record the jailed omada UID
+  ansible.builtin.set_fact:
+    router_services_omada_uid: "{{ router_services_omada_uid_query.stdout | trim }}"
+
+- name: Check for existing Omada controller properties
+  ansible.builtin.stat:
+    path: "{{ router_services_omada_jail_root }}{{ router_services_omada_properties }}"
+  register: router_services_omada_properties_stat
+
+- name: Check for the packaged Omada properties sample
+  ansible.builtin.stat:
+    path: "{{ router_services_omada_jail_root }}{{ router_services_omada_properties_sample }}"
+  register: router_services_omada_properties_sample_stat
+  when: not router_services_omada_properties_stat.stat.exists
+
+- name: Fail when neither the properties file nor its sample exists
+  ansible.builtin.fail:
+    msg: >-
+      Neither {{ router_services_omada_properties }} nor
+      {{ router_services_omada_properties_sample }} exists in jail omada.
+      The omada5 package is incomplete; reinstall it with
+      'bastille pkg omada install -y {{ router_services_packages.omada }}'
+      and rerun.
+  when: >-
+    not (router_services_omada_properties_stat.stat.exists
+         or router_services_omada_properties_sample_stat.stat.exists)
+
+- name: Seed Omada controller properties from the packaged sample when absent
+  ansible.builtin.copy:
+    src: "{{ router_services_omada_jail_root }}{{ router_services_omada_properties_sample }}"
+    dest: "{{ router_services_omada_jail_root }}{{ router_services_omada_properties }}"
+    remote_src: true
+    force: false
+    owner: "{{ router_services_omada_uid }}"
+    group: wheel
+    mode: "0644"
+  when: not router_services_omada_properties_stat.stat.exists
+
+- name: Enforce Omada controller properties ownership and mode
+  ansible.builtin.file:
+    path: "{{ router_services_omada_jail_root }}{{ router_services_omada_properties }}"
+    state: file
+    owner: "{{ router_services_omada_uid }}"
+    group: wheel
+    mode: "0644"
+
+# Only these two keys are managed; every other property line is preserved.
+- name: Point the controller at its external MongoDB instance
+  ansible.builtin.lineinfile:
+    path: "{{ router_services_omada_jail_root }}{{ router_services_omada_properties }}"
+    regexp: '^(#\s*)?mongo\.external\s*='
+    line: mongo.external=true
+    owner: "{{ router_services_omada_uid }}"
+    group: wheel
+    mode: "0644"
+  register: router_services_omada_mongo_external
+
+- name: Set the controller MongoDB URI to the jail-local instance
+  ansible.builtin.lineinfile:
+    path: "{{ router_services_omada_jail_root }}{{ router_services_omada_properties }}"
+    regexp: '^(#\s*)?eap\.mongod\.uri\s*='
+    line: eap.mongod.uri=mongodb://127.0.0.1:27017/omada
+    owner: "{{ router_services_omada_uid }}"
+    group: wheel
+    mode: "0644"
+  register: router_services_omada_mongo_uri
+
+- name: Install MongoDB jail-local configuration
+  ansible.builtin.copy:
+    dest: "{{ router_services_omada_jail_root }}{{ router_services_omada_mongodb_conf }}"
+    content: |
+      systemLog:
+        destination: file
+        path: /var/db/mongodb/mongod.log
+        logAppend: true
+      storage:
+        dbPath: /var/db/mongodb
+      net:
+        bindIp: 127.0.0.1
+        port: 27017
+    owner: root
+    group: wheel
+    mode: "0644"
+  register: router_services_omada_mongo_conf
+
+- name: Derive Omada restart requirements from package and configuration changes
+  ansible.builtin.set_fact:
+    # A package upgrade must not leave the old database or JVM process active.
+    router_services_omada_mongo_restart_required: >-
+      {{ router_services_omada_mongo_conf.changed or router_services_pkg_omada.changed }}
+    router_services_omada_restart_required: >-
+      {{ router_services_omada_mongo_external.changed
+         or router_services_omada_mongo_uri.changed
+         or router_services_pkg_omada.changed }}
+
+- name: Inspect mongod status (accept only rc 0 running / rc 1 stopped)
+  ansible.builtin.command:
+    cmd: jexec omada service mongod onestatus
+  register: router_services_omada_mongod_status
+  changed_when: false
+  failed_when: router_services_omada_mongod_status.rc not in [0, 1]
+
+- name: Inspect Omada status (accept only rc 0 running / rc 1 stopped)
+  ansible.builtin.command:
+    cmd: jexec omada service omada onestatus
+  register: router_services_omada_status
+  changed_when: false
+  failed_when: router_services_omada_status.rc not in [0, 1]
+
+- name: Stop Omada before the required MongoDB restart
+  ansible.builtin.command:
+    cmd: jexec omada service omada onestop
+  register: router_services_omada_pre_mongo_stop
+  when:
+    - router_services_omada_mongo_restart_required | bool
+    - router_services_omada_status.rc == 0
+
+- name: Restart mongod after configuration or package change
+  ansible.builtin.command:
+    cmd: jexec omada service mongod restart
+  when:
+    - router_services_omada_mongo_restart_required | bool
+    - router_services_omada_mongod_status.rc == 0
+
+- name: Start mongod when stopped
+  # The packaged pre-start command creates /var/db/mongodb with the mongodb
+  # account; this task fails visibly if mongod cannot start.
+  ansible.builtin.command:
+    cmd: jexec omada service mongod start
+  when:
+    - router_services_omada_mongod_status.rc == 1
+
+
+- name: Wait for the MongoDB loopback listener inside the jail
+  # A router-host localhost check cannot verify the jail's loopback listener.
+  ansible.builtin.command:
+    cmd: jexec omada nc -z -w 2 127.0.0.1 27017
+  register: router_services_omada_mongo_port
+  until: router_services_omada_mongo_port.rc == 0
+  retries: 30
+  delay: 2
+  changed_when: false
+
+- name: Restart Omada for property or package changes it did not stop for
+  ansible.builtin.command:
+    cmd: jexec omada service omada restart
+  when:
+    - router_services_omada_restart_required | bool
+    - router_services_omada_status.rc == 0
+    - router_services_omada_pre_mongo_stop is skipped
+
+- name: Start Omada when it was stopped or halted for the MongoDB restart
+  ansible.builtin.command:
+    cmd: jexec omada service omada start
+  when: >-
+    router_services_omada_status.rc == 1
+    or router_services_omada_pre_mongo_stop.changed | bool
+
+- name: Wait for the Omada HTTPS setup endpoint
+  # Self-signed default certificate; 200/302 proves the listener, not setup.
+  # On timeout inspect `jexec omada service omada onestatus` and
+  # /usr/local/share/java/omada/logs.
+  ansible.builtin.uri:
+    url: "https://{{ router_jail_omada_ipv4 }}:8043/"
+    validate_certs: false
+    follow_redirects: none
+    status_code:
+      - 200
+      - 302
+  register: router_services_omada_http
+  until: router_services_omada_http.status in [200, 302]
+  retries: 60
+  delay: 5
+  changed_when: false

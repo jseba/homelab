@@ -19,6 +19,8 @@
     # Secret management; credentials are supplied separately at runtime.
     sops
     age
+    age-plugin-yubikey
+    passage
 
     # Runbook utilities.
     jq

@@ -1,0 +1,12 @@
+---
+galaxy_info:
+  author: kosmos ansible
+  description: unbound service jail
+  license: MIT
+  min_ansible_version: "2.15"
+  platforms:
+    - name: FreeBSD
+      versions:
+        - "15.1"
+
+dependencies: []

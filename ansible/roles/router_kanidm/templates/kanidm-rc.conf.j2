@@ -1,0 +1,22 @@
+# Managed by Ansible (roles/router_kanidm/templates/kanidm-rc.conf.j2).
+# Do not edit; rerun the router playbook instead. Installed at 0600
+# root:wheel, and only after the production certificate validated and
+# 'kanidmd configtest' succeeded.
+
+kanidmd_enable="YES"
+kanidmd_config="{{ router_services_kanidm_config }}"
+start_precmd="kanidm_prepare_runtime"
+
+kanidm_prepare_runtime()
+{
+	umask 077
+	ulimit -c 0 || return 1
+	# Recreate the runtime directory so no stale socket or root-owned
+	# leftover survives a restart; the daemon account owns it exclusively.
+	# Any failure here aborts the rc start: /var/run/kanidmd must exist as
+	# daemon-owned 0700 before the daemon can bind its admin socket.
+	if [ -e /var/run/kanidmd ] || [ -L /var/run/kanidmd ]; then
+		/bin/rm -rf /var/run/kanidmd || return 1
+	fi
+	/usr/bin/install -d -o kanidmd -g kanidmd -m 0700 /var/run/kanidmd || return 1
+}

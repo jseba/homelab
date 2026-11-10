@@ -1,0 +1,109 @@
+# Managed by Ansible (roles/router_dnsmasq). Do not edit.
+# dnsmasq: DHCPv4 + address-only DHCPv6 + RA + local-zone DNS authority.
+# Upstream recursion goes to the unbound jail; local zones and private
+# reverse ranges are never forwarded (loop safety) so unbound may stub them
+# back here.
+
+# DNS listener: jail VNET interface only.
+interface={{ router_services_jail_interface }}
+domain-needed
+domain={{ router_services_dhcp_domain }}
+bogus-priv
+no-resolv
+{% set wildcard_domains = router_services_dns_static_hosts | selectattr('hostname', 'equalto', '*') | map(attribute='domain') | list %}
+{% for z in router_services_local_zones if z not in wildcard_domains %}
+local=/{{ z }}/
+{% endfor %}
+{% if not (router_staging | bool) %}
+local=/{{ router_services_reverse_v4_zone }}/
+local=/{{ router_services_reverse_v6_zone }}/
+{% else %}
+local=/{{ router_services_staging_reverse_v4_zone }}/
+local=/{{ router_services_staging_reverse_v6_zone }}/
+{% endif %}
+
+# Upstream recursion (non-local names only, see local= / bogus-priv above)
+server={{ router_jail_unbound_ipv4 }}
+server={{ router_jail_unbound_ipv6 }}
+
+# Local TTL so unbound/caches may hold answers briefly
+local-ttl=300
+no-hosts
+
+# --- Static host overrides (migrated from unbound overrides; enabled only) ---
+{% for h in router_services_dns_static_hosts %}
+{% if h.hostname == '*' %}
+# Wildcard subdomains answered locally; bare apex recursed via public resolver.
+local=/*.{{ h.domain }}/
+address=/*.{{ h.domain }}/{{ h.server }}
+server=/{{ h.domain }}/{{ router_services_wildcard_public_resolver }}
+{% else %}
+host-record={{ h.hostname }}.{{ h.domain }},{{ h.server }}
+{% endif %}
+{% endfor %}
+
+{% if not (router_staging | bool) %}
+# Permanent DNS for DHCP reservations (source regdhcpstatic=1).
+{% for m in router_services_dhcp_static_maps %}
+host-record={{ m.hostname }}.{{ router_services_dhcp_domain }},{{ m.ipaddr }}
+{% endfor %}
+{% endif %}
+
+# --- Router self identity (source noregrecords=0 registered the router's own
+# hostname; separate lines so both A and AAAA carry PTR) ---
+host-record={{ router_services_router_hostname }},{{ router_lan_address }}
+host-record={{ router_services_router_hostname }},{{ router_lan_ipv6 }}
+
+# --- DHCPv4 (replaces ISC dhcpd from OPNsense) ---
+dhcp-authoritative
+dhcp-leasefile=/var/db/dnsmasq.leases
+dhcp-range={{ router_services_active_dhcp_v4_pool_start }},{{ router_services_active_dhcp_v4_pool_end }},{{ router_services_active_dhcp_v4_netmask }},{{ router_services_dhcp_v4_lease_time }}
+# Gateway and DNS are the host gateway address; the host redirects :53 to the
+# AdGuard Home jail (filtering preserved).
+dhcp-option=option:router,{{ router_lan_address }}
+dhcp-option=option:dns-server,{{ router_lan_address }}
+dhcp-option=option:domain-name,{{ router_services_dhcp_domain }}
+dhcp-option=option:domain-search,{{ router_services_dhcp_domain }}
+{% if not (router_staging | bool) %}
+# Production static reservations (source dhcpd/lan/staticmap, ldap IP fix applied)
+{% for m in router_services_dhcp_static_maps %}
+# {{ m.description }}
+dhcp-host={{ m.mac }},{{ m.hostname }},{{ m.ipaddr }}
+{% endfor %}
+{% else %}
+# Staging: reservations register names only (no production IPs on stage LAN)
+{% for m in router_services_dhcp_static_maps %}
+# {{ m.description }}
+dhcp-host={{ m.mac }},{{ m.hostname }}
+{% endfor %}
+{% endif %}
+
+{% if router_services_pxe_enabled | bool %}
+# --- PXE / TFTP network boot (x86_64 UEFI only; operator-supplied assets) ---
+enable-tftp={{ router_services_jail_interface }}
+tftp-root={{ router_services_pxe_tftp_root }}
+# option:client-arch (RFC 4578 option 93): 7 is the current IANA x86_64 UEFI
+# assignment; 9 is the historical x86-64 EFI mapping that some firmware sends.
+dhcp-match=set:uefi-x86_64,option:client-arch,7
+dhcp-match=set:uefi-x86_64,option:client-arch,9
+# Tag iPXE clients so they never receive the EFI loader again (chainload loop).
+dhcp-userclass=set:ipxe,iPXE
+dhcp-boot=tag:uefi-x86_64,tag:!ipxe,{{ router_services_pxe_bootfile }},,{{ router_jail_dnsmasq_ipv4 }}
+{% if router_services_pxe_ipxe_boot_url | length > 0 %}
+dhcp-boot=tag:uefi-x86_64,tag:ipxe,{{ router_services_pxe_ipxe_boot_url }}
+{% else %}
+# No script URL configured: iPXE requests get no boot filename, avoiding a
+# chainload loop until router_services_pxe_ipxe_boot_url is supplied.
+{% endif %}
+{% endif %}
+
+# --- DHCPv6 (address-only, no prefix delegation) + Router Advertisements ---
+enable-ra
+# RA: SLAAC prefix (A bit) + DNS names for dual-stack SLAAC hosts.
+dhcp-range={{ router_services_active_ra_prefix }},slaac,ra-names
+# Stateful DHCPv6 address pool preserves the active Kea pool <ula>:1::/80.
+dhcp-range={{ router_services_active_dhcp_v6_pool_start }},{{ router_services_active_dhcp_v6_pool_end }},{{ router_services_dhcp_v6_lease_time }}
+# Advertise the gateway as resolver (RDNSS/DHCPv6), not dnsmasq itself; the
+# host redirects gateway :53 to AdGuard Home.
+dhcp-option=option6:dns-server,[{{ router_lan_ipv6 }}]
+dhcp-option=option6:domain-search,{{ router_services_dhcp_domain }}

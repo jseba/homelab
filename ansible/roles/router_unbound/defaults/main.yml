@@ -1,0 +1,5 @@
+---
+router_unbound_packages:
+  - unbound
+
+router_services_unbound_config: /usr/local/etc/unbound/unbound.conf

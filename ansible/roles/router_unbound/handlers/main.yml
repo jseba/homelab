@@ -1,0 +1,4 @@
+---
+- name: Restart unbound
+  ansible.builtin.command:
+    cmd: bastille cmd unbound service unbound restart

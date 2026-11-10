@@ -1,0 +1,307 @@
+---
+- name: Prepare tailscale jail
+  ansible.builtin.include_role:
+    name: bastille
+    tasks_from: service
+    public: false
+    apply:
+      tags:
+        - router_tailscale
+  vars:
+    bastille_service_name: tailscale
+    bastille_service_packages: "{{ router_tailscale_packages }}"
+    bastille_service_binaries:
+      - "/usr/local/bin/tailscaled"
+    bastille_service_rc_entries:
+      - { key: tailscaled_enable, value: "YES" }
+      - { key: tailscaled_port, value: "{{ router_services_tailscale_port }}" }
+    bastille_service_nameservers:
+      - "{{ router_jail_unbound_ipv4 }}"
+      - "{{ router_jail_unbound_ipv6 }}"
+
+# Tailscale subnet router / exit node jail. Stage mode advertises nothing
+# (advertise_routes='' and advertise_exit_node=false) so the isolated stage
+# node can never grab production auto-approved routes; production mode
+# advertises router_services_tailscale_advertise_routes (172.16.0.0/12) and
+# the exit node. Authentication uses a runtime secret
+# (router_services_tailscale_auth_key, staged as a 0600 file, never a direct
+# secret argv) or surfaces a bounded interactive login URL for the operator;
+# the stale pre-auth key from the OPNsense export is never used.
+
+# The global default accept-dns=true here relies on the jail resolver pointing
+# at the unbound jail (source 1 from inside the jail is the only safe DNS
+# source); jail /etc/resolv.conf is owned by the Bastille service helper.
+#
+# Host-side PF/return-routes NAT ownership (roles/router_network) covers tailnet
+# return traffic; this role does NOT configure any in-jail packet filter,
+# template, pfctl, or devfs access.
+
+# ---------------------------------------------------------------------------
+# Daemon lifecycle
+# ---------------------------------------------------------------------------
+- name: Check tailscaled daemon state in tailscale jail
+  ansible.builtin.command:
+    argv:
+      - jexec
+      - tailscale
+      - service
+      - tailscaled
+      - onestatus
+  register: router_services_ts_daemon
+  changed_when: false
+  # rc 0 = running, rc 1 = stopped; any other rc is a daemon fault.
+  failed_when: "router_services_ts_daemon.rc not in [0, 1]"
+
+- name: Start tailscaled daemon when stopped
+  ansible.builtin.command:
+    argv:
+      - jexec
+      - tailscale
+      - service
+      - tailscaled
+      - onestart
+  when: router_services_ts_daemon.rc == 1
+  register: router_services_ts_daemon_start
+
+- name: Query tailscale backend JSON state (poll until settled)
+  ansible.builtin.command:
+    argv:
+      - jexec
+      - tailscale
+      - /usr/local/bin/tailscale
+      - status
+      - --json
+  register: router_services_ts_status
+  changed_when: false
+  # Precise gates (no blanket ignore): only Running/NeedsLogin are terminal.
+  # rc 0 with transient Starting/Stopping is tolerated only while polling;
+  # rc 1 is valid ONLY when the payload is JSON with BackendState=NeedsLogin.
+  failed_when: >-
+    not (
+      router_services_ts_status.rc == 0
+      and (router_services_ts_status.stdout | trim | length > 0)
+      and (router_services_ts_status.stdout | from_json).BackendState in ['Running', 'NeedsLogin', 'Starting', 'Stopping']
+    )
+    and not (
+      router_services_ts_status.rc == 1
+      and (router_services_ts_status.stdout | trim | length > 0)
+      and (router_services_ts_status.stdout | from_json).BackendState == 'NeedsLogin'
+    )
+  until: >-
+    (router_services_ts_status.rc == 0
+     and (router_services_ts_status.stdout | trim | length > 0)
+     and (router_services_ts_status.stdout | from_json).BackendState in ['Running', 'NeedsLogin'])
+    or (router_services_ts_status.rc == 1
+        and (router_services_ts_status.stdout | trim | length > 0)
+        and (router_services_ts_status.stdout | from_json).BackendState == 'NeedsLogin')
+  retries: 30
+  delay: 1
+
+- name: Derive tailscale backend state flags
+  ansible.builtin.set_fact:
+    router_services_ts_backend_state: "{{ (router_services_ts_status.stdout | from_json).BackendState }}"
+    router_services_ts_needs_login: "{{ (router_services_ts_status.stdout | from_json).BackendState == 'NeedsLogin' }}"
+    router_services_ts_existing_auth_url: "{{ (router_services_ts_status.stdout | from_json).AuthURL | default('', true) }}"
+    router_services_ts_auth_key_provided: "{{ (router_services_tailscale_auth_key | default('')) | length > 0 }}"
+
+# ---------------------------------------------------------------------------
+# Reconcile node preferences (idempotent, both Running and NeedsLogin):
+# debug prefs is available before login too; no_log protects the embedded
+# Persist private key. `set` runs only on detected drift, never on match.
+# ---------------------------------------------------------------------------
+- name: Reconcile tailscale node preferences
+  block:
+    - name: Read current tailscale preferences (JSON)
+      ansible.builtin.command:
+        argv:
+          - jexec
+          - tailscale
+          - /usr/local/bin/tailscale
+          - debug
+          - prefs
+      register: router_services_ts_prefs_raw
+      changed_when: false
+      no_log: true
+
+    - name: Parse current tailscale preferences
+      ansible.builtin.set_fact:
+        router_services_ts_prefs_json: "{{ router_services_ts_prefs_raw.stdout | from_json }}"
+      no_log: true
+
+    - name: Compose desired advertise-routes (exit node implies 0/0 routes)
+      ansible.builtin.set_fact:
+        router_services_ts_desired_advertise_routes: >-
+          {{
+            ([] + ([router_services_active_tailscale_advertise_routes]
+                   if (router_services_active_tailscale_advertise_routes | default('')) | length > 0
+                   else []))
+            + (['0.0.0.0/0', '::/0']
+               if router_services_active_tailscale_advertise_exit_node | bool else [])
+          }}
+      no_log: true
+
+    - name: Detect tailscale preference drift
+      ansible.builtin.set_fact:
+        router_services_ts_prefs_drift: >-
+          {{
+            (router_services_ts_prefs_json.Hostname | lower)
+              != (router_services_tailscale_hostname | lower)
+            or router_services_ts_prefs_json.RouteAll
+              != (router_services_tailscale_accept_routes | bool)
+            or router_services_ts_prefs_json.CorpDNS != true
+            or (router_services_ts_prefs_json.AdvertiseRoutes | default([], true) | sort)
+              != (router_services_ts_desired_advertise_routes | sort)
+          }}
+      no_log: true
+
+    - name: Reconcile tailscale node preferences
+      # Explicit argv, all flags always passed: empty advertise-routes and
+      # advertise-exit-node=false are intentional (withdraw stage/pre-login
+      # state); only applied when an actual difference was detected above.
+      ansible.builtin.command:
+        argv:
+          - jexec
+          - tailscale
+          - /usr/local/bin/tailscale
+          - set
+          - "--hostname={{ router_services_tailscale_hostname }}"
+          - "--accept-routes={{ 'true' if router_services_tailscale_accept_routes | bool else 'false' }}"
+          - --accept-dns=true
+          - "--advertise-exit-node={{ 'true' if router_services_active_tailscale_advertise_exit_node | bool else 'false' }}"
+          - "--advertise-routes={{ router_services_active_tailscale_advertise_routes | default('') }}"
+      when: router_services_ts_prefs_drift | bool
+      register: router_services_ts_set
+
+# ---------------------------------------------------------------------------
+# NeedsLogin: authenticate with a runtime key or surface a bounded login URL.
+# ---------------------------------------------------------------------------
+- name: Authenticate tailscale with runtime auth key
+  block:
+    - name: Stage tailscale auth key as 0600 file in jail
+      ansible.builtin.copy:
+        content: "{{ router_services_tailscale_auth_key }}"
+        dest: "{{ router_bastille_root }}/jails/tailscale/root/tmp/ansible-ts-authkey"
+        owner: root
+        group: wheel
+        mode: "0600"
+      no_log: true
+
+    - name: Login tailscale node with staged auth key
+      ansible.builtin.command:
+        argv:
+          - jexec
+          - tailscale
+          - /usr/local/bin/tailscale
+          - up
+          - "--hostname={{ router_services_tailscale_hostname }}"
+          - "--accept-routes={{ 'true' if router_services_tailscale_accept_routes | bool else 'false' }}"
+          - --accept-dns=true
+          - "--advertise-exit-node={{ 'true' if router_services_active_tailscale_advertise_exit_node | bool else 'false' }}"
+          - "--advertise-routes={{ router_services_active_tailscale_advertise_routes | default('') }}"
+          - --auth-key=file:/tmp/ansible-ts-authkey
+      no_log: true
+      register: router_services_ts_key_up
+  always:
+    - name: Remove staged tailscale auth key
+      ansible.builtin.file:
+        path: "{{ router_bastille_root }}/jails/tailscale/root/tmp/ansible-ts-authkey"
+        state: absent
+      changed_when: false
+  when:
+    - router_services_ts_needs_login | bool
+    - router_services_ts_auth_key_provided | bool
+
+- name: Authenticate tailscale interactively (bounded login URL)
+  ansible.builtin.command:
+    argv:
+      - jexec
+      - tailscale
+      - /usr/local/bin/tailscale
+      - up
+      - "--hostname={{ router_services_tailscale_hostname }}"
+      - "--accept-routes={{ 'true' if router_services_tailscale_accept_routes | bool else 'false' }}"
+      - --accept-dns=true
+      - "--advertise-exit-node={{ 'true' if router_services_active_tailscale_advertise_exit_node | bool else 'false' }}"
+      - "--advertise-routes={{ router_services_active_tailscale_advertise_routes | default('') }}"
+      - --timeout=15s
+  register: router_services_ts_interactive_up
+  changed_when: true
+  # A pending browser login exits 1 after the bounded wait and prints its URL.
+  # All other failures remain errors; final JSON state verifies authentication.
+  failed_when: >-
+    router_services_ts_interactive_up.rc != 0
+    and not (
+      router_services_ts_interactive_up.rc == 1
+      and 'timeout waiting for Tailscale service to enter a Running state' in router_services_ts_interactive_up.stderr
+      and ((router_services_ts_interactive_up.stdout ~ router_services_ts_interactive_up.stderr)
+           | regex_findall('https://login\.tailscale\.com/[^\s]+') | length > 0)
+    )
+  when:
+    - router_services_ts_needs_login | bool
+    - not router_services_ts_auth_key_provided | bool
+    - (router_services_ts_existing_auth_url | default('', true)) | length == 0
+
+- name: Capture effective tailscale login URL
+  ansible.builtin.set_fact:
+    router_services_ts_login_url: >-
+      {{ router_services_ts_existing_auth_url | default('', true)
+         if (router_services_ts_existing_auth_url | default('', true)) | length > 0
+         else ((router_services_ts_interactive_up.stdout | default(''))
+               ~ (router_services_ts_interactive_up.stderr | default('')))
+               | regex_findall('https://login\.tailscale\.com/[^\s]+')
+               | first
+               | default('') }}
+
+- name: Report interactive tailscale login URL
+  ansible.builtin.debug:
+    msg: >-
+      Tailscale needs operator authentication. Open in a browser:
+      {{ router_services_ts_login_url | default('') }}
+      (or pass router_services_tailscale_auth_key, approve in the admin
+      console, then re-run this role.)
+  when: >-
+    router_services_ts_needs_login | bool
+    and not router_services_ts_auth_key_provided | bool
+    and (router_services_ts_login_url | default('')) | length > 0
+
+# ---------------------------------------------------------------------------
+# Final state verification: precise (no blanket ignore), actionable failures.
+# ---------------------------------------------------------------------------
+- name: Query final tailscale backend state
+  ansible.builtin.command:
+    argv:
+      - jexec
+      - tailscale
+      - /usr/local/bin/tailscale
+      - status
+      - --json
+  register: router_services_ts_final
+  changed_when: false
+  failed_when: >-
+    not (
+      router_services_ts_final.rc == 0
+      and (router_services_ts_final.stdout | trim | length > 0)
+      and (router_services_ts_final.stdout | from_json).BackendState in ['Running', 'NeedsLogin']
+    )
+    and not (
+      router_services_ts_final.rc == 1
+      and (router_services_ts_final.stdout | trim | length > 0)
+      and (router_services_ts_final.stdout | from_json).BackendState == 'NeedsLogin'
+    )
+
+- name: Confirm tailscale node authenticated
+  ansible.builtin.debug:
+    msg: >-
+      Tailscale node is authenticated (BackendState=Running) with
+      advertise-exit-node={{ router_services_active_tailscale_advertise_exit_node | bool | lower }}
+      and advertise-routes='{{ router_services_active_tailscale_advertise_routes | default('') }}'.
+  when: (router_services_ts_final.stdout | from_json).BackendState == 'Running'
+
+- name: Report pending tailscale operator authentication
+  ansible.builtin.debug:
+    msg: >-
+      Tailscale authentication is still pending (BackendState=NeedsLogin) —
+      normal for staging without a runtime auth key. Open
+      {{ router_services_ts_login_url | default('the printed login URL') }}
+      or pass router_services_tailscale_auth_key, then re-run this role.
+  when: (router_services_ts_final.stdout | from_json).BackendState == 'NeedsLogin'

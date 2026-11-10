@@ -1,0 +1,4 @@
+---
+router_tailscale_packages:
+  - tailscale
+

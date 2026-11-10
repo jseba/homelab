@@ -1,0 +1,28 @@
+---
+router_dnsmasq_packages:
+  - dnsmasq
+
+router_services_jail_interface: vnet0
+# Mode-resolved values used by templates/tasks -------------------------------
+router_services_active_dhcp_v4_pool_start: "{{ (router_staging | bool) | ternary(router_services_staging_dhcp_v4_pool_start, router_services_dhcp_v4_pool_start) }}"
+router_services_active_dhcp_v4_pool_end: "{{ (router_staging | bool) | ternary(router_services_staging_dhcp_v4_pool_end, router_services_dhcp_v4_pool_end) }}"
+router_services_active_dhcp_v4_netmask: "{{ (router_staging | bool) | ternary(router_services_staging_dhcp_v4_netmask, router_services_dhcp_v4_netmask) }}"
+
+# Public resolver for wildcard local zones: bare-apex recursion must bypass the
+# Unbound<->dnsmasq forward cycle, so dnsmasq forwards public names directly to an
+# external upstream (default: first bootstrap / export default external DNS).
+router_services_wildcard_public_resolver: "{{ router_bootstrap_nameservers[0] }}"
+
+router_services_dnsmasq_config: /usr/local/etc/dnsmasq.conf
+
+# PXE network boot for x86_64 UEFI targets (disabled until an operator
+# supplies boot assets and overrides router_services_pxe_enabled).
+# router_services_pxe_bootfile is a filename relative to
+# router_services_pxe_tftp_root identifying an externally supplied EFI loader.
+# router_services_pxe_ipxe_boot_url optionally points iPXE clients at a
+# second-stage script on an externally managed HTTP(S) service; empty means
+# iPXE requests get no boot filename (avoids a chainload loop).
+router_services_pxe_enabled: false
+router_services_pxe_tftp_root: /usr/local/share/tftp
+router_services_pxe_bootfile: ""
+router_services_pxe_ipxe_boot_url: ""

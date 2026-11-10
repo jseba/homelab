@@ -1,0 +1,92 @@
+# {{ ansible_managed }}
+# Migrated from OPNsense config-router.int.jseba.dev (nat + filter sections).
+# FreeBSD pf(5) old-fork syntax only: nat on ... -> , rdr on ... -> .
+# Sources preserved: automatic outbound NAT, "Plex Remote Access" forward,
+# WAN icmp echoreq pass (log), default allow LAN to any (v4+v6),
+# wan blockpriv/blockbogons.
+
+ext_if      = "{{ router_wan_interface }}"
+lan_if      = "{{ router_bridge_interface }}"
+lan_net     = "{{ router_lan_network }}"
+lan_net6    = "{{ router_lan_network6 }}"
+dns_v4      = "{{ router_jail_adguard_ipv4 }}"
+dns_v6      = "{{ router_jail_adguard_ipv6 }}"
+plex_target = "{{ router_pf_plex_target }}"
+kanidm_v4   = "{{ router_jail_kanidm_ipv4 }}"
+kanidm_v6   = "{{ router_jail_kanidm_ipv6 }}"
+{% if router_wan_mgmt_allow | bool and (router_wan_mgmt_sources | length > 0) %}
+mgmt_sources = "{ {{ router_wan_mgmt_sources | join(', ') }} }"
+{% endif %}
+
+# OPNsense-equivalent private/bogon tables
+table <privatenets> const { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, \
+    169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, fe80::/10, fc00::/7 }
+table <bogonnets> const { 224.0.0.0/4, 240.0.0.0/4, ::/8, ::1/128, 2001:db8::/32, 3ffe::/16 }
+
+set skip on lo0
+# A bridged VNET hop must not reuse its pre-NAT state on WAN egress.
+set state-policy if-bound
+
+# --- NAT (tailscale ranges cover exit-node egress regardless of jail SNAT) --
+nat on $ext_if inet  from $lan_net  to any -> ($ext_if:0)
+nat on $ext_if inet6 from $lan_net6 to any -> ($ext_if:0)
+nat on $ext_if inet  from {{ router_tailscale_net4 }} to any -> ($ext_if:0)
+nat on $ext_if inet6 from {{ router_tailscale_net6 }} to any -> ($ext_if:0)
+{% if router_tailscale_snat_lan | bool %}
+# Source-faithful SNAT: tailnet clients reaching LAN appear as the tailscale
+# jail IP (mirrors OPNsense tailscale plugin SNAT, disableSNAT=0).
+nat on $lan_if inet  from {{ router_tailscale_net4 }} to $lan_net  -> {{ router_jail_tailscale_ipv4 }}
+nat on $lan_if inet6 from {{ router_tailscale_net6 }} to $lan_net6 -> {{ router_jail_tailscale_ipv6 }}
+{% endif %}
+
+# --- redirects ---------------------------------------------------------------
+# "Plex Remote Access" (source-listed rdr; the matching WAN filter pass lives
+# in the WAN policy section so it can be ordered after the blocks).
+rdr on $ext_if inet proto tcp from any to ($ext_if) port {{ router_pf_plex_port }} -> $plex_target port {{ router_pf_plex_port }}
+
+# LAN and tailnet clients pointing DNS at the gateway use AdGuardHome.
+rdr pass on $lan_if inet  proto { udp, tcp } from { $lan_net, {{ router_tailscale_net4 }} } to ($lan_if) port 53 -> $dns_v4 port 53
+rdr pass on $lan_if inet6 proto { udp, tcp } from { $lan_net6, {{ router_tailscale_net6 }} } to ($lan_if) port 53 -> $dns_v6 port 53
+
+# Kanidm SSO (sso.jseba-auth.dev): the jail daemon terminates TLS itself on
+# the kanidm HTTPS port; LAN + tailnet bridge-ingress 443 translates to it.
+# The unchanged canonical origin stays on 443 — clients never see 8443, and
+# no privileged-port exemption is granted. Host-local probes connect to the
+# backend port directly (they do not traverse bridge ingress, so no rdr).
+# No WAN redirect or pass, no port 80, no LDAP/replication listener.
+rdr on $lan_if inet proto tcp from { $lan_net, {{ router_tailscale_net4 }} } to $kanidm_v4 port 443 -> $kanidm_v4 port {{ router_jail_kanidm_https_port }}
+rdr on $lan_if inet6 proto tcp from { $lan_net6, {{ router_tailscale_net6 }} } to $kanidm_v6 port 443 -> $kanidm_v6 port {{ router_jail_kanidm_https_port }}
+
+# --- WAN policy (mandatory control passes first, then blocks) ----------------
+# Dynamic DHCP clients and the ICMPv6 control plane must always pass; these are
+# evaluated before the private/bogon blocks so they can never be dropped.
+pass in quick on $ext_if inet  proto udp from any port 67 to any port 68
+pass in quick on $ext_if inet6 proto udp from any port 547 to any port 546
+pass in quick on $ext_if inet6 proto icmp6 all icmp6-type { 1, 2, 3, 4, 133, 134, 135, 136 }
+
+{% if router_wan_block_private | bool %}
+block in log quick on $ext_if from <privatenets> to any
+{% endif %}
+{% if router_wan_block_bogons | bool %}
+block in log quick on $ext_if from <bogonnets> to any
+{% endif %}
+
+# Plex Remote Access target port — explicitly allowed after the blocks.
+pass in quick on $ext_if inet proto tcp from any to $plex_target port {{ router_pf_plex_port }} keep state
+
+{% if router_pf_allow_wan_ping | bool %}
+# source: pass in quick log on wan icmp echoreq
+pass in log quick on $ext_if inet proto icmp all icmp-type echoreq keep state
+{% endif %}
+{% if router_wan_mgmt_allow | bool and (router_wan_mgmt_sources | length > 0) %}
+# staging-only management SSH; production default is closed (allow=false, no sources)
+pass in quick on $ext_if proto tcp from $mgmt_sources to ($ext_if) port 22 keep state
+{% endif %}
+block in log on $ext_if all
+
+# --- LAN (source: default allow LAN to any, v4 + v6; jails ride the bridge) --
+pass in  on $lan_if all
+pass out on $lan_if all
+
+# --- host + forwarded egress -------------------------------------------------
+pass out on $ext_if all keep state

@@ -1,0 +1,15 @@
+---
+- name: Restart ntpd
+  ansible.builtin.service:
+    name: ntpd
+    state: restarted
+
+- name: Restart sshd (existing sessions unaffected)
+  ansible.builtin.service:
+    name: sshd
+    state: restarted
+
+- name: Restart qemu guest agent
+  ansible.builtin.service:
+    name: qemu-guest-agent
+    state: restarted

@@ -1,0 +1,297 @@
+---
+- name: Install network packages
+  ansible.builtin.include_role:
+    name: freebsd_system
+    tasks_from: packages
+    public: false
+    apply:
+      tags: [router_network]
+  vars:
+    freebsd_packages: "{{ router_network_packages }}"
+
+- name: Persist network kernel modules
+  community.general.sysrc:
+    name: kld_list
+    value: "{{ item }}"
+    state: value_present
+  loop:
+    - if_bridge
+    - pf
+
+- name: Build managed rc.conf entries
+  ansible.builtin.set_fact:
+    router_rc_conf_entries:
+      - key: "ifconfig_{{ router_wan_interface }}"
+        value: "SYNCDHCP -rxcsum -txcsum -rxcsum6 -txcsum6 -tso -lro -vlanhwtag -vlanhwfilter -vlanhwtso"
+      - key: "ifconfig_{{ router_lan_interface }}"
+        value: "up -rxcsum -txcsum -rxcsum6 -txcsum6 -tso -lro -vlanhwtag -vlanhwfilter -vlanhwtso"
+      - key: cloned_interfaces
+        value: "{{ router_bridge_interface }}"
+      - key: "ifconfig_{{ router_bridge_interface }}"
+        value: "addm {{ router_lan_interface }} up"
+      - key: "ifconfig_{{ router_bridge_interface }}_alias0"
+        value: "inet {{ router_lan_address }}/{{ router_lan_prefix }}"
+      # Routed IPv6 needs the interface up (not IFDISABLED) with a kernel-
+      # generated MAC-derived link-local address so the bridge can answer
+      # neighbor solicitations sourced from router-jail link-locals (cold
+      # NDP cache). No fixed fe80 address is used (could collide).
+      - key: "ifconfig_{{ router_bridge_interface }}_ipv6"
+        value: "inet6 auto_linklocal -ifdisabled {{ router_lan_ipv6 }} prefixlen {{ router_lan_ipv6_prefix }}"
+      - key: gateway_enable
+        value: "YES"
+      - key: ipv6_gateway_enable
+        value: "YES"
+      - key: pf_enable
+        value: "YES"
+      - key: pf_rules
+        value: /etc/pf.conf
+      - key: pflog_enable
+        value: "YES"
+      - key: static_routes
+        value: "{{ ((router_static_routes | map(attribute='label') | list) + ['ts4']) | join(' ') }}"
+      - key: route_ts4
+        value: "-net {{ router_tailscale_net4 }} {{ router_jail_tailscale_ipv4 }}"
+      - key: ipv6_static_routes
+        value: ts6
+      - key: ipv6_route_ts6
+        value: "-net {{ router_tailscale_net6 }} {{ router_jail_tailscale_ipv6 }}"
+      # dhcpcd is the sole WAN IPv6 RA/DHCPv6 client; disable the native rtsold
+      # (duplicate manager, see "Ensure rtsold is stopped" at convergence).
+      - key: rtsold_enable
+        value: "NO"
+
+- name: Apply managed rc.conf entries
+  ansible.builtin.lineinfile:
+    path: /etc/rc.conf
+    regexp: "^{{ item.key | regex_escape }}="
+    line: '{{ item.key }}="{{ item.value }}"'
+    create: true
+  loop: "{{ router_rc_conf_entries }}"
+
+- name: Hand native cloud bootstrap configuration over to Ansible
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/rc.conf.d/network
+    - /etc/rc.conf.d/routing
+
+# Legacy cloud-image default key (ifconfig_DEFAULT='DHCP inet6 accept_rtadv')
+# is superseded by the explicit managed WAN/LAN/bridge keys; drop it so only
+# the intended interfaces are configured.
+- name: Remove obsolete ifconfig_DEFAULT from rc.conf
+  ansible.builtin.lineinfile:
+    path: /etc/rc.conf
+    regexp: '^ifconfig_DEFAULT='
+    state: absent
+- name: Apply static route definitions
+  ansible.builtin.lineinfile:
+    path: /etc/rc.conf
+    regexp: "^route_{{ item.label }}="
+    line: 'route_{{ item.label }}="-net {{ item.dest }} {{ item.via }}"'
+    create: true
+  loop: "{{ router_static_routes }}"
+- name: Apply bridge filtering sysctls (PF sees LAN once, on the bridge)
+  ansible.builtin.lineinfile:
+    path: /etc/sysctl.conf
+    regexp: "^{{ item.key | regex_escape }}="
+    line: "{{ item.key }}={{ item.value }}"
+    create: true
+  loop: "{{ router_bridge_pfil_sysctls }}"
+  tags: [network_tuning]
+- name: Enable dhcpcd (RA/DHCPv6 client; never touches WAN DHCPv4)
+  ansible.builtin.lineinfile:
+    path: /etc/rc.conf
+    regexp: "^dhcpcd_enable="
+    line: 'dhcpcd_enable="YES"'
+    create: true
+  notify: "router_network : Restart dhcpcd (RA/DHCPv6 only; WAN DHCPv4 untouched)"
+- name: Install pf ruleset (migrated source rules, FreeBSD old-fork syntax)
+  ansible.builtin.template:
+    src: pf.conf.j2
+    dest: /etc/pf.conf
+    mode: "0644"
+
+- name: Check required pf/network kernel modules are present
+  ansible.builtin.command: kldstat -q -m {{ item }}
+  failed_when: false
+  changed_when: false
+  register: router_prereq_kldstat
+  loop:
+    - if_bridge
+    - pf
+
+- name: Load missing kernel modules needed for pf validation
+  ansible.builtin.command: kldload -n {{ item.item }}
+  loop: "{{ router_prereq_kldstat.results }}"
+  when: item.rc != 0
+  changed_when: true
+
+- name: Validate pf ruleset before any activation (fails play early)
+  ansible.builtin.command: pfctl -n -f /etc/pf.conf
+  changed_when: false
+- name: Configure dhcpcd (v6-only on WAN; bridge/members denied)
+  ansible.builtin.template:
+    src: dhcpcd.conf.j2
+    dest: /usr/local/etc/dhcpcd.conf
+    mode: "0644"
+  notify: "router_network : Restart dhcpcd (RA/DHCPv6 only; WAN DHCPv4 untouched)"
+
+- name: Ensure activation state dir
+  ansible.builtin.file:
+    path: /var/db/freebsd_router
+    state: directory
+    mode: "0755"
+  tags: [network_tuning]
+
+- name: Install detached network activation script
+  ansible.builtin.template:
+    src: apply-network.sh.j2
+    dest: /var/db/freebsd_router/apply-network.sh
+    mode: "0755"
+  tags: [network_tuning]
+- name: Persist boot loader tunables
+  ansible.builtin.lineinfile:
+    path: /boot/loader.conf
+    regexp: '^{{ item.key | regex_escape }}='
+    line: '{{ item.key }}="{{ item.value }}"'
+    create: true
+    mode: "0644"
+  loop: "{{ router_network_loader_tunables }}"
+  register: router_network_loader_tunables_applied
+  tags: [network_tuning]
+
+- name: Read live effective netisr values from the running kernel
+  # hw.ncpu is read live via sysctl: FreeBSD facts do not reliably expose a
+  # Linux-style processor_vcpus (ansible_processor_count arrives as a bare
+  # string), and hw.ncpu is the authoritative count netisr clamps against.
+  ansible.builtin.command: sysctl -n net.isr.maxthreads net.isr.bindthreads net.isr.numthreads hw.ncpu
+  changed_when: false
+  register: router_netisr_live
+  tags: [network_tuning]
+
+- name: Map live netisr values and configured loader settings
+  ansible.builtin.set_fact:
+    router_netisr_live_values: >-
+      {{ dict(['net.isr.maxthreads', 'net.isr.bindthreads', 'net.isr.numthreads', 'hw.ncpu']
+              | zip(router_netisr_live.stdout_lines)) }}
+    router_netisr_maxthreads_configured: >-
+      {{ (router_network_loader_tunables
+          | selectattr('key', 'equalto', 'net.isr.maxthreads')
+          | map(attribute='value') | first) | int }}
+    router_netisr_bindthreads_configured: >-
+      {{ (router_network_loader_tunables
+          | selectattr('key', 'equalto', 'net.isr.bindthreads')
+          | map(attribute='value') | first) | int }}
+  tags: [network_tuning]
+
+- name: Resolve desired effective netisr workers from vCPU count
+  # Mirrors netisr_init (sys/net/netisr.c) exactly: 0 or < -1 normalise to 1,
+  # -1 resolves to mp_ncpus (= hw.ncpu on this VM), anything larger is clamped
+  # back to it; the kernel writes the resolved number back to the variable,
+  # so a booted host reports the effective count directly via
+  # net.isr.maxthreads (net.isr.numthreads shows actual worker threads).
+  ansible.builtin.set_fact:
+    router_netisr_desired_maxthreads: >-
+      {{ (router_netisr_live_values['hw.ncpu'] | int)
+         if (router_netisr_maxthreads_configured | int) == -1
+         else (1 if (router_netisr_maxthreads_configured | int) <= 0
+               else [(router_netisr_maxthreads_configured | int),
+                     (router_netisr_live_values['hw.ncpu'] | int)] | min) }}
+  tags: [network_tuning]
+
+- name: Determine whether a netisr reboot is still pending
+  # Own task on purpose: values in a single set_fact task all evaluate against
+  # pre-task vars, so this must not share the task above that defines
+  # router_netisr_desired_maxthreads.
+  ansible.builtin.set_fact:
+    router_netisr_reboot_pending: >-
+      {{ (router_netisr_live_values['net.isr.maxthreads'] | int) != (router_netisr_desired_maxthreads | int)
+         or (router_netisr_live_values['net.isr.bindthreads'] | int) != (router_netisr_bindthreads_configured | int) }}
+  tags: [network_tuning]
+
+- name: Report pending netisr reboot (boot-only tunables; no auto reboot)
+  ansible.builtin.debug:
+    msg: >-
+      REBOOT PENDING: /boot/loader.conf sets net.isr.maxthreads={{
+      router_netisr_maxthreads_configured }} (resolves to
+      {{ router_netisr_desired_maxthreads }} netisr workers on
+      {{ router_netisr_live_values['hw.ncpu'] }} vCPUs) and
+      net.isr.bindthreads={{ router_netisr_bindthreads_configured }}, but the
+      running kernel still reports maxthreads={{
+      router_netisr_live_values['net.isr.maxthreads'] }},
+      numthreads={{ router_netisr_live_values['net.isr.numthreads'] }},
+      bindthreads={{ router_netisr_live_values['net.isr.bindthreads'] }}.
+      Both knobs are boot-only (CTLFLAG_RDTUN in sys/net/netisr.c) and must
+      not be written at runtime; the playbook never reboots automatically.
+      Reboot at the next staging window for them to take effect.
+  when: router_netisr_reboot_pending | bool
+  tags: [network_tuning]
+
+- name: Mark network activation running
+  ansible.builtin.copy:
+    dest: /var/db/freebsd_router/activation.status
+    content: "running\n"
+    mode: "0644"
+  changed_when: false
+  tags: [network_tuning]
+
+- name: Run detached network activation
+  ansible.builtin.shell: |
+    nohup /bin/sh /var/db/freebsd_router/apply-network.sh >> /var/log/freebsd_router-network.log 2>&1 &
+    echo "activation pid $!"
+    sleep 1
+  changed_when: false
+  tags: [network_tuning]
+
+- name: Wait for network activation to complete (sentinel, in-band)
+  ansible.builtin.command: cat /var/db/freebsd_router/activation.status
+  register: router_activation_status
+  until: >-
+    ('done' in router_activation_status.stdout)
+    or ('failed' in router_activation_status.stdout)
+  retries: 90
+  delay: 3
+  changed_when: false
+  tags: [network_tuning]
+
+- name: Read activation log tail on failure
+  ansible.builtin.command: tail -n 40 /var/log/freebsd_router-network.log
+  changed_when: false
+  register: router_activation_log
+  when: "'failed' in (router_activation_status.stdout | default(''))"
+  tags: [network_tuning]
+
+- name: Confirm management reconnect after activation
+  ansible.builtin.wait_for_connection:
+    timeout: 120
+    delay: 5
+  tags: [network_tuning]
+
+- name: Fail on network activation failure
+  ansible.builtin.fail:
+    msg: >-
+      Network activation failed on the host:
+      {{ router_activation_log.stdout | default('no log captured') }}.
+      The host stays reachable (vtnet0 DHCPv4 path untouched); inspect
+      /var/log/freebsd_router-network.log and rerun the playbook.
+  when: "'failed' in (router_activation_status.stdout | default(''))"
+  tags: [network_tuning]
+
+- name: Flush network daemon handlers
+  ansible.builtin.meta: flush_handlers
+  tags: [network_tuning]
+
+- name: Ensure rtsold is stopped
+  ansible.builtin.service:
+    name: rtsold
+    state: stopped
+
+- name: Ensure dhcpcd is running
+  ansible.builtin.service:
+    name: dhcpcd
+    state: started
+
+- name: Network deployment summary
+  ansible.builtin.debug:
+    msg: "{{ router_bridge_interface }} via {{ router_lan_interface }} ({{ router_lan_address }}/{{ router_lan_prefix }}, {{ router_lan_ipv6 }}/{{ router_lan_ipv6_prefix }})"

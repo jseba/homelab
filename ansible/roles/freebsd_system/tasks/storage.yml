@@ -1,0 +1,18 @@
+---
+- name: Read native FreeBSD mount table
+  ansible.builtin.command: mount -p
+  register: router_mount_table
+  changed_when: false
+
+- name: Resolve root mount from native mount records
+  ansible.builtin.set_fact:
+    router_root_mount_fields: "{{ router_mount_table.stdout_lines | map('split') | selectattr(1, 'equalto', '/') | first }}"
+
+- name: Resolve root filesystem type
+  ansible.builtin.set_fact:
+    router_root_fstype: "{{ router_root_mount_fields[2] }}"
+
+- name: Resolve ZFS pool from root mount
+  ansible.builtin.set_fact:
+    router_zfs_pool: "{{ router_root_mount_fields[0].split('/')[0] }}"
+  when: router_root_fstype == 'zfs'

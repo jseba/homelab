@@ -1,0 +1,10 @@
+---
+router_timezone: America/Los_Angeles         # source: system.timezone
+router_timeservers:                          # source: system.timeservers
+  - 0.opnsense.pool.ntp.org
+  - 1.opnsense.pool.ntp.org
+  - 2.opnsense.pool.ntp.org
+  - 3.opnsense.pool.ntp.org
+
+router_system_packages:
+  - qemu-guest-agent

@@ -1,0 +1,142 @@
+#!/bin/sh
+# {{ ansible_managed }}
+# freebsd_router idempotent network activation. Runs detached (nohup) from the
+# Ansible task so the management SSH session cannot be severed mid-apply.
+# Status sentinel for the playbook: /var/db/freebsd_router/activation.status
+#   running ... / done rc=0 ... / failed: <step> ...
+# Managed surfaces: bridge0 + member + addresses (incl. stale-address cleanup
+# for staging<->production transitions), bridge filter sysctls, static routes,
+# pf load and pflog.
+
+WAN_IF="{{ router_wan_interface }}"
+LAN_IF="{{ router_lan_interface }}"
+BRIDGE_IF="{{ router_bridge_interface }}"
+LAN_V4="{{ router_lan_address }}"
+LAN_V4_LEN="{{ router_lan_prefix }}"
+LAN_V6="{{ router_lan_ipv6 }}"
+LAN_V6_LEN="{{ router_lan_ipv6_prefix }}"
+ROUTES4="{% for r in router_static_routes %}{{ r.dest }}|{{ r.via }} {% endfor %}{{ router_tailscale_net4 }}|{{ router_jail_tailscale_ipv4 }}"
+ROUTE6="{{ router_tailscale_net6 }}|{{ router_jail_tailscale_ipv6 }}"
+STATUS_DIR="/var/db/freebsd_router"
+STATUS="$STATUS_DIR/activation.status"
+LOG="/var/log/freebsd_router-network.log"
+
+step() {
+    desc="$1"; shift
+    if "$@" >> "$LOG" 2>&1; then
+        echo "ok: $desc"
+    else
+        rc=$?
+        echo "FAILED: $desc (rc=$rc)"
+        echo "failed: $desc rc=$rc ($(date))" > "$STATUS"
+        exit 1
+    fi
+}
+
+mkdir -p "$STATUS_DIR"
+echo "running ($(date))" > "$STATUS"
+
+# --- bridge ------------------------------------------------------------------
+if ! ifconfig "$BRIDGE_IF" >/dev/null 2>&1; then
+    step "create $BRIDGE_IF" ifconfig "$BRIDGE_IF" create
+fi
+if ! ifconfig "$BRIDGE_IF" 2>/dev/null | grep -q "member: $LAN_IF"; then
+    step "add member $LAN_IF" ifconfig "$BRIDGE_IF" addm "$LAN_IF"
+fi
+step "bring $LAN_IF up" ifconfig "$LAN_IF" up
+step "bring $BRIDGE_IF up" ifconfig "$BRIDGE_IF" up
+
+# Hardware offload disabled at runtime too (boot rc.conf already carries the
+# same flags). Needed every run because a re-initialised interface comes up
+# with defaults.
+step "disable WAN offload" ifconfig "$WAN_IF" -rxcsum -txcsum -rxcsum6 -txcsum6 -tso -lro -vlanhwtag -vlanhwfilter -vlanhwtso
+step "disable LAN offload" ifconfig "$LAN_IF" -rxcsum -txcsum -rxcsum6 -txcsum6 -tso -lro -vlanhwtag -vlanhwfilter -vlanhwtso
+
+# Managed addresses must live on the bridge, not the physical member — a
+# seeded/stale member address keeps the connected route off-bridge and breaks
+# jail routing. Remove the managed address from the physical member FIRST so
+# the connected route lands on the bridge; unrelated aliases are preserved.
+# The step is short and deterministic, and the whole script already runs
+# detached from the management session, so the move can never strand the
+# connected route on the member.
+if ifconfig "$LAN_IF" 2>/dev/null | grep -q "inet $LAN_V4 "; then
+    step "move $LAN_V4 off $LAN_IF" ifconfig "$LAN_IF" inet "$LAN_V4/$LAN_V4_LEN" -alias
+fi
+if ifconfig "$LAN_IF" 2>/dev/null | grep -q "inet6 $LAN_V6 "; then
+    step "move $LAN_V6 off $LAN_IF" ifconfig "$LAN_IF" inet6 "$LAN_V6/$LAN_V6_LEN" -alias
+fi
+
+if ! ifconfig "$BRIDGE_IF" | grep -q "inet $LAN_V4 "; then
+    step "address $LAN_V4/$LAN_V4_LEN" ifconfig "$BRIDGE_IF" inet "$LAN_V4/$LAN_V4_LEN" alias
+fi
+# Routed IPv6 requires the bridge to be IPv6-enabled (auto_linklocal,
+# IFDISABLED cleared) with a kernel-generated link-local so it can answer
+# neighbor solicitations sourced from router-jail link-locals even with a cold
+# NDP cache. Must land before the global IPv6 alias. No fixed fe80 address.
+step "bridge_ipv6_linklocal" ifconfig "$BRIDGE_IF" inet6 auto_linklocal -ifdisabled
+if ! ifconfig "$BRIDGE_IF" | grep -q "inet6 $LAN_V6 "; then
+    step "address $LAN_V6/$LAN_V6_LEN" ifconfig "$BRIDGE_IF" inet6 "$LAN_V6/$LAN_V6_LEN" alias
+fi
+
+# stale managed-address cleanup (staging <-> production transitions)
+for addr in $(ifconfig "$BRIDGE_IF" | awk '/inet / {print $2}'); do
+    if [ "$addr" != "$LAN_V4" ]; then
+        step "remove stale v4 $addr" ifconfig "$BRIDGE_IF" inet "$addr" -alias
+    fi
+done
+for addr in $(ifconfig "$BRIDGE_IF" | awk '/inet6 / {print $2}' | grep -v '^fe80:'); do
+    if [ "$addr" != "$LAN_V6" ]; then
+        step "remove stale v6 $addr" ifconfig "$BRIDGE_IF" inet6 "$addr" -alias
+    fi
+done
+
+# --- bridge filter placement (host PF sees LAN once, on the bridge) ----------
+# Values come from router_bridge_pfil_sysctls — the same list persisted to
+# /etc/sysctl.conf — so live and boot-time placement can never drift.
+# Re-asserted on every activation because the bridge stack can be
+# (re-)initialised after boot already applied them.
+{% for s in router_bridge_pfil_sysctls %}
+step "sysctl {{ s.key }}" sysctl "{{ s.key }}={{ s.value }}"
+{% endfor %}
+
+# --- routing -----------------------------------------------------------------
+# Host forwards between interfaces (net.inet.ip.forwarding,
+# net.inet6.ip6.forwarding). Persistence is rc.conf semantics, not sysctl:
+# gateway_enable=YES / ipv6_gateway_enable=YES make rc.d/routing set both at
+# boot; this re-asserts them explicitly on every activation.
+step "sysctl v4 forwarding" sysctl net.inet.ip.forwarding=1
+step "sysctl v6 forwarding" sysctl net.inet6.ip6.forwarding=1
+
+# --- routes ------------------------------------------------------------------
+ensure_route4() {
+    dest="${1%%|*}"; via="${1#*|}"
+    cur="$(route -n get -net "$dest" 2>/dev/null | awk '/gateway:/ {print $2}')"
+    if [ "$cur" != "$via" ]; then
+        route delete -net "$dest" >/dev/null 2>&1 || true
+        step "route $dest via $via" route add -net "$dest" "$via"
+    fi
+}
+ensure_route6() {
+    dest="${1%%|*}"; via="${1#*|}"
+    cur="$(route -n -inet6 get "$dest" 2>/dev/null | awk '/gateway:/ {print $2}')"
+    if [ "$cur" != "$via" ]; then
+        route delete -inet6 "$dest" >/dev/null 2>&1 || true
+        step "route $dest via $via" route add -inet6 "$dest" "$via"
+    fi
+}
+for r in $ROUTES4; do ensure_route4 "$r"; done
+ensure_route6 "$ROUTE6"
+
+# --- packet filter -----------------------------------------------------------
+# if_bridge/pf modules are loaded by the playbook task before
+# pf validation; enable pf here only if it is actually disabled, surfacing any
+# real error instead of suppressing it.
+step "load pf ruleset" pfctl -f /etc/pf.conf
+if ! pfctl -s info 2>&1 | grep -q '^Status: Enabled'; then
+    step "enable pf" pfctl -e
+fi
+if ! service pflog status >/dev/null 2>&1; then
+    step "start pflog" service pflog start
+fi
+
+echo "done rc=0 ($(date))" > "$STATUS"

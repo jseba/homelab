@@ -1,0 +1,74 @@
+---
+- name: Enable sshd
+  ansible.builtin.lineinfile:
+    path: /etc/rc.conf
+    regexp: "^sshd_enable="
+    line: 'sshd_enable="YES"'
+    create: true
+  notify: "freebsd_system : Restart sshd (existing sessions unaffected)"
+
+- name: Enable qemu guest agent
+  ansible.builtin.lineinfile:
+    path: /etc/rc.conf
+    regexp: "^qemu_guest_agent_enable="
+    line: 'qemu_guest_agent_enable="YES"'
+    create: true
+  notify: "freebsd_system : Restart qemu guest agent"
+
+- name: Enable ntpd
+  ansible.builtin.lineinfile:
+    path: /etc/rc.conf
+    regexp: "^ntpd_enable="
+    line: 'ntpd_enable="YES"'
+    create: true
+  notify: "freebsd_system : Restart ntpd"
+
+# --- system files -----------------------------------------------------------
+
+- name: Set timezone (symlinked zoneinfo)
+  ansible.builtin.file:
+    src: "/usr/share/zoneinfo/{{ router_timezone }}"
+    dest: /etc/localtime
+    state: link
+
+- name: Configure ntpd
+  ansible.builtin.template:
+    src: ntp.conf.j2
+    dest: /etc/ntp.conf
+    mode: "0644"
+  notify: "freebsd_system : Restart ntpd"
+- name: Keep SSH key-only and disable direct root login
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: "{{ item.regexp }}"
+    line: "{{ item.line }}"
+    validate: sshd -t -f %s
+  loop:
+    - { regexp: '^\s*#?\s*PermitRootLogin\s+', line: "PermitRootLogin no" }
+    - { regexp: '^\s*#?\s*PasswordAuthentication\s+', line: "PasswordAuthentication no" }
+    - { regexp: '^\s*#?\s*PubkeyAuthentication\s+', line: "PubkeyAuthentication yes" }
+  notify: "freebsd_system : Restart sshd (existing sessions unaffected)"
+- name: Check guest agent virtio channel (FreeBSD /dev/vtcon)
+  ansible.builtin.stat:
+    path: /dev/vtcon/org.qemu.guest_agent.0
+  register: router_ga_channel
+
+- name: Report missing guest agent channel
+  ansible.builtin.debug:
+    msg: >-
+      virtio serial channel org.qemu.guest_agent.0 not present at
+      /dev/vtcon/org.qemu.guest_agent.0 — enable the QEMU guest agent option
+      on the Proxmox VM; agent service will still be enabled but cannot
+      communicate until the channel exists.
+  when: not router_ga_channel.stat.exists
+
+- name: Flush system service handlers
+  ansible.builtin.meta: flush_handlers
+
+- name: Ensure system services are running
+  ansible.builtin.service:
+    name: "{{ item }}"
+    state: started
+  loop:
+    - ntpd
+    - qemu-guest-agent

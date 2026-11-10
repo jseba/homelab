@@ -1,0 +1,22 @@
+---
+- name: Verify target platform for package installation
+  ansible.builtin.assert:
+    that: ansible_facts['system'] == 'FreeBSD'
+    fail_msg: These tasks apply only to native FreeBSD hosts
+
+- name: Check for pkg
+  ansible.builtin.stat:
+    path: /usr/local/sbin/pkg
+  register: router_pkg_stat
+
+- name: Bootstrap pkg
+  ansible.builtin.command:
+    argv: [env, ASSUME_ALWAYS_YES=yes, pkg, bootstrap]
+  when: not router_pkg_stat.stat.exists
+  changed_when: true
+
+- name: Install router packages
+  community.general.pkgng:
+    name: "{{ freebsd_packages }}"
+    state: present
+  when: freebsd_packages | length > 0

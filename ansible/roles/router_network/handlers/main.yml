@@ -1,0 +1,5 @@
+---
+- name: Restart dhcpcd (RA/DHCPv6 only; WAN DHCPv4 untouched)
+  ansible.builtin.service:
+    name: dhcpcd
+    state: restarted

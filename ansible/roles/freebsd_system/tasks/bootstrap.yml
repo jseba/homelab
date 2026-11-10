@@ -1,0 +1,68 @@
+---
+- name: Verify target platform
+  ansible.builtin.assert:
+    that: ansible_facts['system'] == 'FreeBSD'
+    fail_msg: "These tasks apply only to native FreeBSD hosts"
+  tags: [always]
+
+# --- bootstrap resolver (public DNS until the services role finishes) --------
+# Never point host/jail DNS at jailed resolvers before jails+packages exist.
+- name: Seed public bootstrap resolver
+  ansible.builtin.template:
+    src: resolv.conf.j2
+    dest: /etc/resolv.conf
+    mode: "0644"
+
+- name: Keep bootstrap resolver across DHCP lease events (managed copy)
+  ansible.builtin.template:
+    src: resolv.conf.j2
+    dest: /etc/resolv.conf.bootstrap
+    mode: "0644"
+
+- name: Install dhclient exit hook re-asserting bootstrap resolver
+  ansible.builtin.template:
+    src: dhclient-exit-hooks.j2
+    dest: /etc/dhclient-exit-hooks
+    mode: "0755"
+
+- name: Install system packages
+  ansible.builtin.include_role:
+    name: freebsd_system
+    tasks_from: packages
+    public: false
+    apply:
+      tags: [freebsd_system]
+  vars:
+    freebsd_packages: "{{ router_system_packages }}"
+
+- name: Persist system kernel modules
+  community.general.sysrc:
+    name: kld_list
+    value: "{{ item }}"
+    state: value_present
+  loop:
+    - virtio_console
+
+- name: Persist host identity and disable cloud bootstrap
+  ansible.builtin.lineinfile:
+    path: /etc/rc.conf
+    regexp: "^{{ item.key | regex_escape }}="
+    line: '{{ item.key }}="{{ item.value }}"'
+    create: true
+  loop:
+    - { key: hostname, value: "{{ router_hostname }}" }
+    - { key: nuageinit_enable, value: "NO" }
+
+- name: Remove cloud hostname fragment
+  ansible.builtin.file:
+    path: /etc/rc.conf.d/hostname
+    state: absent
+
+- name: Read live hostname
+  ansible.builtin.command: hostname
+  changed_when: false
+  register: router_live_hostname
+
+- name: Converge live hostname
+  ansible.builtin.command: hostname {{ router_hostname }}
+  when: router_live_hostname.stdout | trim != router_hostname

@@ -1,0 +1,28 @@
+set working-directory := "ansible"
+set positional-arguments
+
+export SOPS_AGE_KEY_CMD := env("SOPS_AGE_KEY_CMD", "age-plugin-yubikey --identity")
+
+# List available commands.
+default:
+    @just --list
+
+# Run an ad-hoc Ansible command.
+ansible *args:
+    @ansible "$@"
+
+# Run an Ansible playbook.
+ansible-playbook *args:
+    @ansible-playbook "$@"
+
+# Inspect the Ansible inventory. Output can contain decrypted secrets.
+ansible-inventory *args:
+    @ansible-inventory "$@"
+
+# Manage Ansible collections.
+ansible-galaxy *args:
+    @ansible-galaxy "$@"
+
+# Create or edit encrypted files with the same age identity command.
+sops *args:
+    @sops "$@"

@@ -26,8 +26,7 @@
 # /firstboot are present; provisioning those markers and the boot that reads
 # the seed happen outside this playbook.
 #
-# Run: ansible-playbook bootstrap.yml          (from this directory)
-#      or: ansible-playbook -i ansible/inventory.yml ansible/bootstrap.yml
+# Run: just ansible-playbook bootstrap.yml (from the repository root or ansible/)
 
 - name: Stage native nuageinit seed for the FreeBSD router VM
   hosts: proxmox

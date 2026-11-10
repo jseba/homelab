@@ -10,6 +10,7 @@
 
     # Infrastructure tools.
     ansible
+    just
 
     # Development tools.
     bun

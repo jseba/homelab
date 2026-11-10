@@ -1,8 +1,0 @@
-#!/bin/sh
-# {{ ansible_managed }}
-# DHCP lease events overwrite /etc/resolv.conf with lease-provided DNS.
-# Re-assert the public bootstrap resolver so package installs and the
-# bastille release bootstrap always have working name resolution.
-if [ -f /etc/resolv.conf.bootstrap ]; then
-    cat /etc/resolv.conf.bootstrap > /etc/resolv.conf
-fi

@@ -55,10 +55,12 @@ Service jails run under Bastille and use these addresses:
 | kanidm | `192.168.0.70` | `fd26:a8:4000::70` |
 
 The LAN address is `192.168.0.1/24`, IPv6 `fd26:a8:4000::1/64`. This is the
-staging override. Production network defaults (WAN and LAN interfaces,
-addresses, pools) live in `roles/freebsd_router/defaults/main.yml`.
-Migrated service data (static reservations, DNS overrides, the AdGuard
-source path, Tailscale state) lives in `host_vars/router.yml`.
+staging override. Production topology defaults (WAN and LAN interfaces,
+addresses, pools, and jail addresses) live in `group_vars/routers.yml`.
+Network policy, system settings, and service application defaults live in
+their owning role defaults; migrated service data (static reservations, DNS
+overrides, the AdGuard source path, Tailscale state) remains in
+`host_vars/router.yml`.
 
 Production adds a dnsmasq DHCPv6 alias at `fd26:a8:6010:1:1::67/64`. The
 alias sits on the pool's `/64` but outside the served `/80` pool. The role
@@ -387,16 +389,17 @@ prerequisite is one completed full run of the stage playbook
 ansible-playbook router.yml -e @staging.yml --tags network_tuning
 ```
 
-The targeted tuning run applies only the network tuning tasks. It persists
-the boot loader keys and the bridge PF sysctls. It reports a pending reboot.
-It installs the managed `apply-network` script. Then it runs the normal
-detached network activation. It waits for the activation sentinel and
-confirms the management reconnect.
+The targeted tuning run applies the network and boot-profile tasks. It
+persists the boot loader keys and bridge PF sysctls, including the bhyve
+nested-VMX setting, and reports a pending reboot for boot-only changes. It
+installs the managed `apply-network` script, runs host-network activation,
+converges jail runtime/forwarding state, waits for the activation sentinel,
+and confirms the management reconnect.
 
-The targeted tuning run skips package bootstrap and install, the DNS seed,
-service configuration migration, jail creation, and VM power operations. It
-needs no access to the external package catalog. The full run without the
-tag stays the initial provisioning path and needs repo HTTPS.
+The targeted run skips package bootstrap and install, DNS seed, service
+configuration migration, jail creation, storage discovery, and VM power
+operations. It needs no access to the external package catalog. The full run
+without the tag stays the initial provisioning path and needs repo HTTPS.
 
 If Ansible SSH connections time out to this lab host, run the play with
 cold connections and no pipelining:
@@ -448,12 +451,13 @@ erases all staged migration work.
 Roll back one key at a time, and confirm after each step with the
 commands from step 1:
 
-- `net.isr` keys: set the managed `router_loader_tunables` values back
+- `net.isr` keys: set the managed `router_network_loader_tunables` values back
   to `1` and `0`. Run
   `ansible-playbook router.yml -e @staging.yml --tags network_tuning`.
   Stop the VM. Run `bootstrap.yml`. Then start the VM. Removed loader
   keys return at the next apply. Keep the other `/boot/loader.conf`
-  keys.
+  keys. The separate `router_bhyve_loader_tunables` list owns the
+  `hw.vmm.vmx.use_apic_vid` nested-VMX setting.
 - `queues=4`: set `router_virtio_queues=1`. Run
   `ansible-playbook router.yml -e @staging.yml --tags network_tuning`.
   Stop the VM. Run `bootstrap.yml`. Then start the VM. Keep the
@@ -654,8 +658,7 @@ outside this deployment.
 
 Staging addresses are `192.168.0.70` and `fd26:a8:4000::70`. Production
 defaults are `172.16.0.70` and `fd26:a8:6010::70` in
-`roles/freebsd_router/defaults/main.yml`. The daemon binds port `8443` on
-both addresses.
+`group_vars/routers.yml`. The daemon binds port `8443` on both addresses.
 
 Host PF translates HTTPS on bridge ingress only. The sources are the LAN
 prefixes and the tailnet prefixes. Clients keep the canonical origin on

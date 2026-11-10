@@ -1,6 +1,0 @@
-# {{ ansible_managed }} — public bootstrap resolver.
-# Do NOT point host or jail DNS at jailed resolvers (AdGuardHome/unbound)
-# until jails, packages, and the services role exist (parent contract).
-{% for ns in router_bootstrap_nameservers %}
-nameserver {{ ns }}
-{% endfor %}

@@ -1,7 +1,7 @@
 ---
-# host_vars/router.yml — router service and source-migration variables.
-# Owner: roles/router_services. Production values are the source-cutover defaults;
-# ansible/staging.yml (play vars) overrides them for the isolated stage.
+# host_vars/router.yml — router service data and source-migration variables.
+# Shared topology lives in group_vars/routers.yml; staging overrides live in
+# ansible/staging.yml.
 
 # ---------------------------------------------------------------------------
 # Mode
@@ -10,29 +10,9 @@
 # true  = staging overrides apply (isolated vmbr3 LAN, no production DHCP
 #         addresses, no Tailscale subnet/exit advertisement).
 router_staging: false
-router_services_enabled: true
 
-# ---------------------------------------------------------------------------
-# Core router interfaces / addressing (shared contract; staging play vars
-# override these to 192.168.0.1/24 + fd26:a8:4000::1/64)
-# ---------------------------------------------------------------------------
-router_wan_interface: vtnet0
-router_lan_interface: vtnet1
-router_bridge_interface: bridge0
-router_lan_address: 172.16.0.1
-router_lan_prefix: 16
-router_lan_ipv6: fd26:a8:6010::1
-router_lan_ipv6_prefix: 56
-
-# ---------------------------------------------------------------------------
-# Service jails (bastille names owned by freebsd_router; jail IP contract is
-# router_jail_<svc>_ipv4/_ipv6 and defaults live in roles/freebsd_router —
-# router_services only references them)
-#   adguard 172.16.0.53  unbound 172.16.0.54  dnsmasq 172.16.0.67  tailscale 172.16.0.68
-#   + ULA fd26:a8:6010::{53,54,67,68}/56 (staging: fd26:a8:4000::x, 192.168.0.x)
 # ---------------------------------------------------------------------------
 router_services_jail_interface: vnet0
-router_services_bastille_prefix: /usr/local/bastille
 
 # ---------------------------------------------------------------------------
 # dnsmasq — DHCPv4 + address-only DHCPv6 + RA + hostname DNS

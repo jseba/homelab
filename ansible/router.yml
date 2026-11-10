@@ -17,5 +17,23 @@
           Keep the LAN bridge isolated until the old gateway and DHCP server are disconnected.
       tags: [always]
   roles:
-    - freebsd_router
-    - router_services
+    - role: freebsd_system
+      tags: [freebsd_system]
+    - role: router_network
+      tags: [router_network]
+    - role: bhyve
+      tags: [bhyve]
+    - role: bastille
+      tags: [bastille]
+    - role: router_unbound
+      tags: [router_unbound]
+    - role: router_dnsmasq
+      tags: [router_dnsmasq]
+    - role: router_adguard
+      tags: [router_adguard]
+    - role: router_omada
+      tags: [router_omada]
+    - role: router_kanidm
+      tags: [router_kanidm]
+    - role: router_tailscale
+      tags: [router_tailscale]

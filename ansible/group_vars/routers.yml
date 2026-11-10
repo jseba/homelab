@@ -1,0 +1,35 @@
+---
+# Shared router topology and inventory inputs. Host vars and extra vars retain
+# their normal Ansible precedence over these group defaults.
+router_hostname: router.int.jseba.dev
+router_wan_interface: vtnet0
+router_lan_interface: vtnet1
+router_bridge_interface: bridge0
+
+router_lan_address: 172.16.0.1
+router_lan_prefix: 16
+router_lan_network: 172.16.0.0/16
+router_lan_ipv6: fd26:a8:6010::1
+router_lan_ipv6_prefix: 56
+router_lan_network6: fd26:a8:6010::/56
+
+router_bootstrap_nameservers:
+  - 1.1.1.1
+  - 9.9.9.9
+router_services_enabled: true
+router_bastille_root: /usr/local/bastille
+
+router_jail_dnsmasq_ipv4: 172.16.0.67
+router_jail_dnsmasq_ipv6: fd26:a8:6010::67
+router_jail_dnsmasq_pool_ipv6: "{{ '' if (router_staging | default(false) | bool) else (router_lan_ipv6 | regex_replace('::1$', ':1:1::67')) }}"
+router_jail_unbound_ipv4: 172.16.0.54
+router_jail_unbound_ipv6: fd26:a8:6010::54
+router_jail_adguard_ipv4: 172.16.0.53
+router_jail_adguard_ipv6: fd26:a8:6010::53
+router_jail_tailscale_ipv4: 172.16.0.68
+router_jail_tailscale_ipv6: fd26:a8:6010::68
+router_jail_omada_ipv4: 172.16.0.69
+router_jail_omada_ipv6: fd26:a8:6010::69
+router_jail_kanidm_ipv4: 172.16.0.70
+router_jail_kanidm_ipv6: fd26:a8:6010::70
+router_jail_kanidm_https_port: 8443

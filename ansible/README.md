@@ -77,8 +77,7 @@ The source export files contain credentials: the source root bcrypt hash,
 the old Tailscale auth key, and the AdGuard hash. `.gitignore` excludes
 the export files, and these credentials stay excluded. The source root
 hash is not migrated. The old XML auth key is never used automatically.
-The runtime auth key comes from the `TS_AUTHKEY` environment or an
-interactive login.
+The runtime auth key comes from `router_services_tailscale_auth_key` in `host_vars/router.sops.yml` or an interactive login.
 
 The migration reproduces the source state with these approved changes:
 
@@ -96,10 +95,10 @@ precedence over both locations.
 
 ## Controller, Bootstrap, and SSH
 
-Run all Ansible commands from the ansible directory:
+Enter the existing devenv environment and run commands from the repository root:
 
 ```
-cd /home/josh/Sources/kosmos/ansible
+cd /home/josh/Sources/kosmos
 ```
 
 The controller repo root is `/home/josh/Sources/kosmos`. The SSH inventory
@@ -126,16 +125,16 @@ The bootstrap playbook never powers the VM. It stages the snippets,
 sets the host CPU, and refreshes the existing Proxmox-managed cloud-init
 drive. It does not start, stop, or reboot the VM.
 
-Install the collection:
+Install the collections before deployment:
 
 ```
-ansible-galaxy collection install -r requirements.yml
+just ansible-galaxy collection install -r requirements.yml
 ```
 
 Run when seed or bootstrap work is needed, or after a hypervisor reboot:
 
 ```
-ansible-playbook bootstrap.yml
+just ansible-playbook bootstrap.yml
 ```
 
 If the NIC queue values need a change, stop VM 4000 before you run the
@@ -150,13 +149,61 @@ obsolete `/etc/rc.conf.d/{network,hostname,routing}` files, disables
 `nuageinit` and `rtsold`, and manages the network centrally. `dhcpcd` is the
 only WAN IPv6 client; the base SYNCDHCP handles WAN IPv4.
 
+### Encrypted host variables
+
+Connect the already-configured operator YubiKey. On Linux, the controller
+needs a working PC/SC service. The plugin can request the device PIN and
+touch. Do not provision or regenerate a YubiKey identity.
+
+Create or edit the encrypted host variables:
+
+```
+just sops edit host_vars/router.sops.yml
+```
+
+Enter these variables in the SOPS editor:
+
+- `router_services_tailscale_auth_key`
+- `router_services_kanidm_acme_email`
+- `router_services_kanidm_cloudflare_api_token`
+
+You can omit the Tailscale key to use interactive authorization. ACME
+requires supplied values or existing nonempty host files. Ansible loads
+the encrypted host variables automatically. Do not add an extra
+`-e @...` argument for this file.
+
+Commit only the encrypted file, with `ENC[...]` values and SOPS metadata.
+Never put private identities, plaintext credentials, or shell-history
+secrets in the repository.
+
+Keep the recovery identity offline and outside the repository. For recovery,
+use an explicit external key-command override:
+
+```
+SOPS_AGE_KEY_CMD='cat /absolute/external/path/recovery-identity.txt' just ansible-playbook router.yml -e @staging.yml
+```
+
+Do not change recipients for recovery or copy the identity into the repository.
+After an intentional recipient change, update the encrypted file and review
+the encrypted diff:
+
+```
+just sops updatekeys host_vars/router.sops.yml
+```
+
+Creation rules do not retroactively update existing files.
+
+`just ansible-inventory --host router` and `just ansible-inventory --list`
+can print decrypted values. Use them only with nonsecret verification
+fixtures. Secret task logging protections remain necessary.
+
 ## Deploying the Stage
 
 The stage playbook requires `router_staging=true` and a non-production LAN
 address. Use the stage file:
 
 ```
-ansible-playbook router.yml -e @staging.yml
+just ansible-playbook router.yml -e @staging.yml
 ```
 
 A full run is the initial provisioning path. It installs packages over HTTPS
@@ -166,13 +213,13 @@ targeted tuning run in the "Network Performance Tuning" section.
 Make sure that the router answers before you deploy:
 
 ```
-ansible router -m ansible.builtin.ping
+just ansible router -m ansible.builtin.ping
 ```
 
 The services run inside Bastille. List the jails:
 
 ```
-ansible router -b -m ansible.builtin.command -a 'bastille list'
+just ansible router -b -m ansible.builtin.command -a 'bastille list'
 ```
 
 ## Nested KVM Tunable
@@ -383,10 +430,10 @@ and both syntax checks passed.
 
 When the router is already fully deployed, use the targeted tuning run. The
 prerequisite is one completed full run of the stage playbook
-`ansible-playbook router.yml -e @staging.yml`.
+`just ansible-playbook router.yml -e @staging.yml`.
 
 ```
-ansible-playbook router.yml -e @staging.yml --tags network_tuning
+just ansible-playbook router.yml -e @staging.yml --tags network_tuning
 ```
 
 The targeted tuning run applies the network and boot-profile tasks. It
@@ -405,7 +452,7 @@ If Ansible SSH connections time out to this lab host, run the play with
 cold connections and no pipelining:
 
 ```
-env ANSIBLE_SSH_ARGS='-C -o ControlMaster=no -o ControlPersist=no' ansible-playbook router.yml -e @staging.yml --tags network_tuning -e ansible_pipelining=false -T60
+env ANSIBLE_SSH_ARGS='-C -o ControlMaster=no -o ControlPersist=no' just ansible-playbook router.yml -e @staging.yml --tags network_tuning -e ansible_pipelining=false -T60
 ```
 
 This recipe is a transport workaround for a shared, loaded lab host. It
@@ -427,12 +474,12 @@ already match, a bootstrap run on a running VM is a no-op.
    `ssh -o BatchMode=yes -i /home/josh/.ssh/ansible@ops.jseba.dev ansible@172.16.254.1 "sudo -n qm config 4000"`.
    Keep the `qm config` output. The NIC lines are the rollback source.
 2. Apply the kernel keys first. Run
-   `ansible-playbook router.yml -e @staging.yml --tags network_tuning`.
+   `just ansible-playbook router.yml -e @staging.yml --tags network_tuning`.
    The play prints `REBOOT PENDING` while the running kernel still holds
    the old netisr values.
 3. Stop the VM. On pve1 as `ansible` with `sudo -n`, run
    `sudo -n qm shutdown 4000`, then `sudo -n qm wait 4000`.
-4. Run `ansible-playbook bootstrap.yml` while the VM is stopped. The
+4. Run `just ansible-playbook bootstrap.yml` while the VM is stopped. The
    bootstrap applies the NIC queues through `router_virtio_queues=4`.
    If `bootstrap_set_virtio_queues` is false, add `queues=4` to both
    recorded NIC lines with `qm set 4000`. Preserve every other NIC
@@ -453,14 +500,14 @@ commands from step 1:
 
 - `net.isr` keys: set the managed `router_network_loader_tunables` values back
   to `1` and `0`. Run
-  `ansible-playbook router.yml -e @staging.yml --tags network_tuning`.
-  Stop the VM. Run `bootstrap.yml`. Then start the VM. Removed loader
+  `just ansible-playbook router.yml -e @staging.yml --tags network_tuning`.
+  Stop the VM. Run `just ansible-playbook bootstrap.yml`. Then start the VM. Removed loader
   keys return at the next apply. Keep the other `/boot/loader.conf`
   keys. The separate `router_bhyve_loader_tunables` list owns the
   `hw.vmm.vmx.use_apic_vid` nested-VMX setting.
 - `queues=4`: set `router_virtio_queues=1`. Run
-  `ansible-playbook router.yml -e @staging.yml --tags network_tuning`.
-  Stop the VM. Run `bootstrap.yml`. Then start the VM. Keep the
+  `just ansible-playbook router.yml -e @staging.yml --tags network_tuning`.
+  Stop the VM. Run `just ansible-playbook bootstrap.yml`. Then start the VM. Keep the
   recorded NIC lines for a manual `qm set` in case.
 
 ### References
@@ -477,20 +524,12 @@ leave it signed out for staging; authenticated VPN connectivity is not
 verified. The role prints or reuses the login URL when run. Do not store that
 ephemeral URL in this document. The stage advertises no routes or exit node.
 
-Provide the auth key at runtime without exposing it in shell history:
-
-```
-read -rsp 'Tailscale auth key: ' TS_AUTHKEY
-printf '\n'
-export TS_AUTHKEY
-ansible-playbook router.yml -e @staging.yml
-unset TS_AUTHKEY
-```
-
-Or authorize interactively from the printed login URL. The role writes the
-auth key to a temporary `0600` file inside the jail and always removes it.
-If `TS_AUTHKEY` is absent, the role uses the interactive path. Do not
-reuse the old XML auth key.
+Set `router_services_tailscale_auth_key` in `host_vars/router.sops.yml`
+with `just sops edit host_vars/router.sops.yml`, or authorize interactively
+from the printed login URL. The role writes the auth key to a temporary
+`0600` file inside the jail and always removes it. If the variable is absent
+or empty, the role uses the interactive path. Do not reuse the old XML auth
+key.
 
 ## AdGuard Home UI Access
 
@@ -742,49 +781,23 @@ files: `/usr/local/etc/kanidm-acme/cloudflare-token` and
 token never appears in argv, templates, output, or the jail. Lego
 receives only `CF_DNS_API_TOKEN_FILE`.
 
-Supply both values without printing them:
+Set `router_services_kanidm_cloudflare_api_token` and
+`router_services_kanidm_acme_email` in `host_vars/router.sops.yml` with
+`just sops edit host_vars/router.sops.yml`.
 
-```
-read -rsp 'Cloudflare API token: ' CF_DNS_API_TOKEN
-printf '\n'
-read -rsp 'ACME account email: ' ACME_EMAIL
-printf '\n'
-export CF_DNS_API_TOKEN ACME_EMAIL
-ansible-playbook router.yml -e @staging.yml
-unset CF_DNS_API_TOKEN ACME_EMAIL
-```
-
-Or supply them from a private local file outside Git, for example
-`kanidm-acme.local.yml`:
-
-```
-# kanidm-acme.local.yml (git-ignored; keep real values out of this repo)
-router_services_kanidm_cloudflare_api_token: "<token>"
-router_services_kanidm_acme_email: "<email>"
-```
-
-```
-ansible-playbook router.yml -e @staging.yml -e @kanidm-acme.local.yml
-```
-
-Retention rule: a nonempty supplied value is installed. An empty
-environment lookup retains an existing stored file. When neither a
-supplied value nor a stored file exists, the play fails before
-certificate issuance or service enablement. Reruns without the
-environment keep the token, the email, the database, and the active
-certificate.
-
-Current state: the controller environment has no `ACME_EMAIL` and no
-`CF_DNS_API_TOKEN`, and no host files exist yet. Live issuance and
-service enablement stay blocked until you supply both inputs.
+Retention rule: a nonempty supplied value is installed. An absent or empty
+variable retains an existing nonempty stored file. Without a supplied value
+or stored file for each credential, the play fails before certificate
+issuance or service enablement. Reruns retain the token, the email, the
+database, and the active certificate.
 
 ### Staging deployment
 
 Deployment reuses the existing stage command and guard:
 
 ```
-ansible router -m ansible.builtin.ping
-ansible-playbook router.yml -e @staging.yml
+just ansible router -m ansible.builtin.ping
+just ansible-playbook router.yml -e @staging.yml
 ```
 
 `staging.yml` sets the `192.168.0.70` addresses and requires

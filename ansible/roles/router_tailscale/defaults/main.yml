@@ -2,3 +2,6 @@
 router_tailscale_packages:
   - tailscale
 
+# Tailscale authentication comes from encrypted host variables; an empty
+# key selects interactive login.
+router_services_tailscale_auth_key: ""

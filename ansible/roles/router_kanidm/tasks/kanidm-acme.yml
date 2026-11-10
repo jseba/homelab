@@ -8,8 +8,8 @@
 #
 # Interface (consumed from Service-owned scope):
 #   router_services_kanidm_domain              sso.jseba-auth.dev
-#   router_services_kanidm_acme_email          ACME_EMAIL env lookup / extra-var
-#   router_services_kanidm_cloudflare_api_token  CF_DNS_API_TOKEN env lookup / extra-var
+#   router_services_kanidm_acme_email          encrypted host variable
+#   router_services_kanidm_cloudflare_api_token  encrypted host variable
 #   router_services_kanidm_uid / _gid          numeric strings via jexec id -u/-g
 #   router_services_kanidm_jail_root           jail rootfs prefix (set by tasks/kanidm.yml)
 #   router_jail_kanidm_ipv4 / router_jail_kanidm_https_port  reload probe target
@@ -185,11 +185,11 @@
 - name: Fail when neither a supplied nor a stored Cloudflare API token exists
   ansible.builtin.fail:
     msg: >-
-      No Cloudflare API token available: CF_DNS_API_TOKEN is empty and
-      /usr/local/etc/kanidm-acme/cloudflare-token does not exist
-      or is empty. Supply a token scoped to Zone:Read + DNS:Edit on
-      jseba-auth.dev only (never the Global API Key) via the environment or
-      extra-vars; certificate issuance and service enablement stay blocked.
+      No Cloudflare API token available: router_services_kanidm_cloudflare_api_token
+      is empty and /usr/local/etc/kanidm-acme/cloudflare-token does not exist or
+      is empty. Set the variable in host_vars/router.sops.yml using just sops.
+      Scope the token to Zone:Read + DNS:Edit on jseba-auth.dev only; never use
+      the Global API Key. Certificate issuance and service enablement stay blocked.
   when: >-
     not ((router_services_kanidm_cloudflare_api_token | default('') | trim) | length > 0)
     and (not router_services_kanidm_acme_token_stat.stat.exists
@@ -222,10 +222,10 @@
 - name: Fail when neither a supplied nor a stored ACME account email exists
   ansible.builtin.fail:
     msg: >-
-      No ACME account email available: ACME_EMAIL is empty and
-      /usr/local/etc/kanidm-acme/email does not exist or is empty. Supply
-      the Let's Encrypt account contact via the environment or extra-vars;
-      certificate issuance and service enablement stay blocked.
+      No ACME account email available: router_services_kanidm_acme_email is
+      empty and /usr/local/etc/kanidm-acme/email does not exist or is empty.
+      Set the variable in host_vars/router.sops.yml using just sops. Certificate
+      issuance and service enablement stay blocked.
   when: >-
     not ((router_services_kanidm_acme_email | default('') | trim) | length > 0)
     and (not router_services_kanidm_acme_email_stat.stat.exists

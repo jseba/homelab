@@ -255,14 +255,13 @@ router_services_adguard_upstream_zones:
 # Tailscale — production desired state below. Stage mode (router_staging=true)
 # forces advertise_routes='' and advertise_exit_node=false so the isolated
 # stage node can never grab production auto-approved routes.
-# Authentication: provide TS_AUTHKEY at runtime or use the interactive login
-# URL. The pre-auth key in the OPNsense export is not carried over.
+# Authentication: provide a key in host_vars/router.sops.yml or use the
+# interactive login URL. The pre-auth key in the OPNsense export is not carried over.
 # ---------------------------------------------------------------------------
 router_services_tailscale_port: 41641
 router_services_tailscale_advertise_routes: 172.16.0.0/12
 router_services_tailscale_advertise_exit_node: true
 router_services_tailscale_accept_routes: false
 router_services_tailscale_hostname: "{{ router_hostname.split('.')[0] }}"
-router_services_tailscale_auth_key: "{{ lookup('ansible.builtin.env', 'TS_AUTHKEY') }}"
 router_services_active_tailscale_advertise_routes: "{{ (router_staging | bool) | ternary('', router_services_tailscale_advertise_routes) }}"
 router_services_active_tailscale_advertise_exit_node: "{{ (router_staging | bool) | ternary(false, router_services_tailscale_advertise_exit_node) }}"

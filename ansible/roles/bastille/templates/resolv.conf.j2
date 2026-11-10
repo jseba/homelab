@@ -1,0 +1,6 @@
+; Managed by Ansible (roles/bastille). Jail resolver.
+; unbound jail (recursive resolver; local zones are stubbed back to dnsmasq).
+{% for nameserver in bastille_service_nameservers %}
+nameserver {{ nameserver }}
+{% endfor %}
+search int.jseba.dev

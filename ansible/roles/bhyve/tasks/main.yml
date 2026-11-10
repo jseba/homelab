@@ -1,0 +1,118 @@
+---
+- name: Install bhyve packages
+  ansible.builtin.include_role:
+    name: freebsd_system
+    tasks_from: packages
+    public: false
+    apply:
+      tags: [bhyve]
+  vars:
+    freebsd_packages: "{{ router_bhyve_packages }}"
+
+- name: Discover root storage
+  ansible.builtin.include_role:
+    name: freebsd_system
+    tasks_from: storage
+    public: false
+    apply:
+      tags: [bhyve]
+
+- name: Resolve vm-bhyve storage target
+  ansible.builtin.set_fact:
+    router_vm_dir: "{{ 'zfs:' ~ router_zfs_pool ~ '/vm' if router_root_fstype == 'zfs' else router_bhyve_dir }}"
+
+- name: Configure mounted bhyve ZFS dataset
+  community.general.zfs:
+    name: "{{ router_zfs_pool }}/vm"
+    state: present
+    extra_zfs_properties:
+      mountpoint: "{{ router_bhyve_dir }}"
+      canmount: "on"
+  when: router_root_fstype == 'zfs'
+
+- name: Ensure bhyve directory (UFS fallback)
+  ansible.builtin.file:
+    path: "{{ router_bhyve_dir }}"
+    state: directory
+    mode: "0755"
+  when: router_root_fstype != 'zfs'
+
+- name: Configure vm-bhyve rc.conf entries
+  ansible.builtin.lineinfile:
+    path: /etc/rc.conf
+    regexp: "^{{ item.key | regex_escape }}="
+    line: '{{ item.key }}="{{ item.value }}"'
+    create: true
+  loop:
+    - { key: vm_enable, value: "YES" }
+    - { key: vm_dir, value: "{{ router_vm_dir }}" }
+
+- name: Add vmm to boot modules
+  community.general.sysrc:
+    name: kld_list
+    value: "{{ item }}"
+    state: value_present
+  loop:
+    - vmm
+
+- name: Persist nested VMX boot loader tunables
+  # Nested KVM faults on APIC virtual interrupt delivery without this setting.
+  # https://gitlab.com/qemu-project/qemu/-/work_items/337
+  ansible.builtin.lineinfile:
+    path: /boot/loader.conf
+    regexp: '^{{ item.key | regex_escape }}='
+    line: '{{ item.key }}="{{ item.value }}"'
+    create: true
+    mode: "0644"
+  loop: "{{ router_bhyve_loader_tunables }}"
+  register: router_bhyve_loader_tunables_applied
+  tags: [network_tuning]
+
+- name: Report loader change for nested VMX, if any
+  ansible.builtin.debug:
+    msg: 'Loader configuration changed; reboot before starting nested bhyve guests. KVM nested APIC virtual interrupt delivery must be disabled.'
+  when: >-
+    router_bhyve_loader_tunables_applied.results
+    | selectattr('item.key', 'equalto', 'hw.vmm.vmx.use_apic_vid')
+    | map(attribute='changed') | select('equalto', true) | list | length > 0
+  tags: [network_tuning]
+
+- name: Initialize vm-bhyve (modules, .templates; non-destructive on rerun)
+  ansible.builtin.command: vm init
+  args:
+    creates: "{{ router_bhyve_dir }}/.templates"
+  register: router_vm_init
+  failed_when: >-
+    router_vm_init.rc != 0
+    and ('vmm' not in (router_vm_init.stderr | default('')))
+    and ('vmm' not in (router_vm_init.stdout | default('')))
+
+- name: Probe nested virtualization support (vmm)
+  ansible.builtin.command: kldload vmm
+  failed_when: false
+  changed_when: router_vmm_probe.rc == 0
+  register: router_vmm_probe
+
+- name: Confirm vmm module loaded
+  ansible.builtin.command: kldstat -n vmm
+  failed_when: false
+  changed_when: false
+  register: router_vmm_kldstat
+
+- name: Record vmm module load status
+  ansible.builtin.set_fact:
+    router_bhyve_supported: "{{ router_vmm_kldstat.rc == 0 }}"
+
+- name: Report vmm module load status
+  ansible.builtin.debug:
+    msg: >-
+      {{ 'vmm module loaded'
+         if router_bhyve_supported
+         else 'vmm module failed to load on this CPU;
+               vm-bhyve is installed and configured but cannot run guests; role continues' }}
+
+- name: Summarize bhyve configuration
+  ansible.builtin.debug:
+    msg:
+      - "vm_dir: {{ router_vm_dir }} (root fs: {{ router_root_fstype }})"
+      - "vmm module loaded: {{ router_bhyve_supported | default('unknown') }}"

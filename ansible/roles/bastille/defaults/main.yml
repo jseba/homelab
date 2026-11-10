@@ -1,0 +1,58 @@
+---
+router_bastille_packages:
+  - bastille
+router_jail_release: auto                    # resolves from uname -r (15.1-RELEASE)
+
+router_jail_gateway_ipv4: "{{ router_lan_address }}"
+router_jail_gateway_ipv6: "{{ router_lan_ipv6 }}"
+
+# devfs_ruleset per parent contract: 1001 = [freebsd_router_bpf] (dnsmasq bpf*),
+# 1002 = [freebsd_router_tun] (tailscale tun* ONLY — no pf device; host PF is
+# sole owner of tailnet SNAT), 4 = base devfsrules_jail for unbound/adguard/
+# omada/kanidm.
+# securelevel: all jails 2 (tun-only tailscaled needs no SL1; no in-jail pf).
+router_devfs_bpf_ruleset: 1001
+router_devfs_tun_ruleset: 1002
+router_jails:
+  - name: dnsmasq
+    ipv4: "{{ router_jail_dnsmasq_ipv4 }}"
+    ipv6: "{{ router_jail_dnsmasq_ipv6 }}"
+    devfs_ruleset: "{{ router_devfs_bpf_ruleset }}"
+    securelevel: 2
+    # dnsmasq enable-ra advertises the DEFAULT ROUTER as the dnsmasq jail
+    # link-local, so the jail must forward IPv6 toward the host default
+    # gateway for clients' IPv6 routing (v4+v6 share this bool).
+    forwarding: true
+  - name: unbound
+    ipv4: "{{ router_jail_unbound_ipv4 }}"
+    ipv6: "{{ router_jail_unbound_ipv6 }}"
+    devfs_ruleset: 4
+    securelevel: 2
+    forwarding: false
+  - name: adguard
+    ipv4: "{{ router_jail_adguard_ipv4 }}"
+    ipv6: "{{ router_jail_adguard_ipv6 }}"
+    devfs_ruleset: 4
+    securelevel: 2
+    forwarding: false
+  - name: tailscale
+    ipv4: "{{ router_jail_tailscale_ipv4 }}"
+    ipv6: "{{ router_jail_tailscale_ipv6 }}"
+    devfs_ruleset: "{{ router_devfs_tun_ruleset }}"
+    securelevel: 2
+    forwarding: true
+  - name: omada
+    ipv4: "{{ router_jail_omada_ipv4 }}"
+    ipv6: "{{ router_jail_omada_ipv6 }}"
+    devfs_ruleset: 4
+    securelevel: 2
+    forwarding: false
+  # SSO jail: further restricted by the kanidm-only jail.conf hardening loop in
+  # tasks/main.yml (no raw sockets/chflags/mount/socket_af/children/sysv ipc,
+  # enforce_statfs=2) and by forwarding persisted OFF inside the jail itself.
+  - name: kanidm
+    ipv4: "{{ router_jail_kanidm_ipv4 }}"
+    ipv6: "{{ router_jail_kanidm_ipv6 }}"
+    devfs_ruleset: 4
+    securelevel: 2
+    forwarding: false

@@ -1,0 +1,48 @@
+---
+- name: Check selected service jail is running
+  ansible.builtin.command:
+    argv: [jls, -j, "{{ bastille_service_name }}", jid]
+  register: bastille_service_jail_check
+  changed_when: false
+  failed_when: false
+
+- name: Require running service jail
+  ansible.builtin.assert:
+    that: bastille_service_jail_check.rc == 0
+    fail_msg: >-
+      Bastille jail '{{ bastille_service_name }}' must exist and be running before applying this service role.
+      {{ bastille_service_jail_check.stderr | default('') }}
+
+- name: Bootstrap pkg in selected jail when missing
+  ansible.builtin.command:
+    cmd: jexec {{ bastille_service_name }} env ASSUME_ALWAYS_YES=yes pkg bootstrap
+    creates: "{{ router_bastille_root }}/jails/{{ bastille_service_name }}/root/usr/local/sbin/pkg"
+
+- name: Install packages in selected jail
+  ansible.builtin.command:
+    argv: "{{ ['bastille', 'pkg', bastille_service_name, 'install', '-y'] + bastille_service_packages }}"
+  register: bastille_service_pkg_result
+  changed_when: "'affected' in bastille_service_pkg_result.stdout"
+  when: bastille_service_packages | length > 0
+
+- name: Verify selected service binaries
+  ansible.builtin.command:
+    argv: [bastille, cmd, "{{ bastille_service_name }}", test, -x, "{{ item }}"]
+  loop: "{{ bastille_service_binaries }}"
+  changed_when: false
+
+- name: Configure selected jail resolver after package installation
+  ansible.builtin.template:
+    src: resolv.conf.j2
+    dest: "{{ router_bastille_root }}/jails/{{ bastille_service_name }}/root/etc/resolv.conf"
+    owner: root
+    group: wheel
+    mode: "0644"
+
+- name: Enable selected jail rc services
+  ansible.builtin.lineinfile:
+    path: "{{ router_bastille_root }}/jails/{{ bastille_service_name }}/root/etc/rc.conf"
+    regexp: "^{{ item.key | regex_escape }}="
+    line: '{{ item.key }}="{{ item.value }}"'
+    create: true
+  loop: "{{ bastille_service_rc_entries }}"

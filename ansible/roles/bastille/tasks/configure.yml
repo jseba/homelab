@@ -1,0 +1,267 @@
+---
+- name: Install Bastille packages
+  ansible.builtin.include_role:
+    name: freebsd_system
+    tasks_from: packages
+    public: false
+    apply:
+      tags: [bastille]
+  vars:
+    freebsd_packages: "{{ router_bastille_packages }}"
+
+- name: Discover host storage
+  ansible.builtin.include_role:
+    name: freebsd_system
+    tasks_from: storage
+    public: false
+    apply:
+      tags: [bastille]
+
+- name: Read kernel release
+  ansible.builtin.command: uname -r
+  changed_when: false
+  register: router_kernel_release
+
+- name: Resolve bastille release
+  ansible.builtin.set_fact:
+    router_jail_release_resolved: >-
+      {{ router_jail_release if router_jail_release != 'auto'
+         else (router_kernel_release.stdout | trim) }}
+
+- name: Validate bastille release name
+  ansible.builtin.assert:
+    that: router_jail_release_resolved is match('^[0-9]+\.[0-9]+(-RELEASE|-RC[0-9]+|-BETA[0-9]+)$')
+    fail_msg: >-
+      Could not derive a bootstrap release from '{{ router_jail_release_resolved }}'.
+      Set router_jail_release explicitly to a supported X.Y-RELEASE name.
+
+- name: Enable Bastille at boot
+  ansible.builtin.lineinfile:
+    path: /etc/rc.conf
+    regexp: '^bastille_enable='
+    line: 'bastille_enable="YES"'
+    create: true
+
+- name: Persist Bastille kernel modules
+  community.general.sysrc:
+    name: kld_list
+    value: "{{ item }}"
+    state: value_present
+  loop: [if_epair, if_tun]
+
+- name: Check Bastille kernel modules
+  ansible.builtin.command: kldstat -n {{ item }}
+  loop: [if_epair, if_tun]
+  register: bastille_module_checks
+  changed_when: false
+  failed_when: false
+
+- name: Load missing Bastille kernel modules
+  ansible.builtin.command: kldload {{ item.item }}
+  loop: "{{ bastille_module_checks.results }}"
+  when: item.rc != 0
+
+- name: Configure Bastille storage and authenticated release downloads
+  ansible.builtin.lineinfile:
+    path: /usr/local/etc/bastille/bastille.conf
+    regexp: "^{{ item.key }}="
+    line: '{{ item.key }}="{{ item.value }}"'
+    create: true
+    mode: "0644"
+  loop:
+    - { key: bastille_prefix, value: "{{ router_bastille_root }}" }
+    - { key: bastille_zfs_enable, value: "{{ 'YES' if router_root_fstype == 'zfs' else 'NO' }}" }
+    - { key: bastille_zfs_zpool, value: "{{ router_zfs_pool | default('') }}" }
+    - { key: bastille_zfs_prefix, value: bastille }
+    - { key: bastille_url_freebsd, value: "https://download.freebsd.org/releases/" }
+
+- name: Check devfs.rules existence
+  ansible.builtin.stat:
+    path: /etc/devfs.rules
+  register: router_devfs_rules_stat
+
+- name: Check bastille vnet ruleset presence
+  ansible.builtin.command: grep -q '^\[bastille_vnet=13\]' /etc/devfs.rules
+  failed_when: false
+  changed_when: false
+  register: router_devfs_bastille_check
+
+- name: Prepare bastille VNET support (devfs ruleset 13 + jib)
+  ansible.builtin.command: bastille setup vnet
+  when: (not router_devfs_rules_stat.stat.exists) or (router_devfs_bastille_check.rc != 0)
+  changed_when: true
+
+- name: Add scoped devfs rulesets (1001 bpf for dnsmasq, 1002 tun-only for tailscale)
+  ansible.builtin.blockinfile:
+    path: /etc/devfs.rules
+    create: true
+    marker: "# {mark} freebsd_router jail devfs rulesets (managed)"
+    block: |
+      [freebsd_router_bpf={{ router_devfs_bpf_ruleset }}]
+      add include $devfsrules_hide_all
+      add include $devfsrules_unhide_basic
+      add include $devfsrules_unhide_login
+      add include $devfsrules_jail
+      add path 'bpf*' unhide
+
+      [freebsd_router_tun={{ router_devfs_tun_ruleset }}]
+      add include $devfsrules_hide_all
+      add include $devfsrules_unhide_basic
+      add include $devfsrules_unhide_login
+      add include $devfsrules_jail
+      add path 'tun*' unhide
+  register: router_devfs_rules_result
+
+- name: Reload devfs to pick up 1001/1002 rulesets before jail creation
+  ansible.builtin.service:
+    name: devfs
+    state: restarted
+  when: router_devfs_rules_result.changed
+
+- name: Bootstrap jail release (downloads base.txz; idempotent)
+  ansible.builtin.command: "bastille bootstrap {{ router_jail_release_resolved }}"
+  args:
+    creates: "{{ router_bastille_root }}/releases/{{ router_jail_release_resolved }}/"
+
+- name: Check configured jail bridge
+  ansible.builtin.command: ifconfig {{ router_bridge_interface }}
+  register: bastille_bridge_check
+  changed_when: false
+  failed_when: false
+  when: router_jails | length > 0
+
+- name: Require active jail bridge
+  ansible.builtin.assert:
+    that: bastille_bridge_check.rc == 0
+    fail_msg: "Bridge {{ router_bridge_interface }} is unavailable; apply router_network before creating Bastille jails."
+  when: router_jails | length > 0
+
+- name: Create bastille VNET jails (never recreates existing)
+  ansible.builtin.command:
+    argv:
+      - bastille
+      - create
+      - -B
+      - "{{ item.name }}"
+      - "{{ router_jail_release_resolved }}"
+      - "{{ item.ipv4 }}/{{ router_lan_prefix }} {{ item.ipv6 }}/{{ router_lan_ipv6_prefix }}"
+      - "{{ router_bridge_interface }}"
+  args:
+    creates: "{{ router_bastille_root }}/jails/{{ item.name }}/jail.conf"
+  loop: "{{ router_jails }}"
+  register: router_jail_created
+
+- name: Set per-jail devfs ruleset
+  ansible.builtin.lineinfile:
+    path: "{{ router_bastille_root }}/jails/{{ item.name }}/jail.conf"
+    regexp: '^\s*devfs_ruleset\s*=.*;'
+    line: "  devfs_ruleset = {{ item.devfs_ruleset }};"
+  loop: "{{ router_jails }}"
+  register: router_jail_devfs_results
+  notify: bastille_restart_jails
+
+- name: Set per-jail securelevel
+  ansible.builtin.lineinfile:
+    path: "{{ router_bastille_root }}/jails/{{ item.name }}/jail.conf"
+    regexp: '^\s*securelevel\s*=.*;'
+    line: "  securelevel = {{ item.securelevel }};"
+  loop: "{{ router_jails }}"
+  register: router_jail_sl_results
+  notify: bastille_restart_jails
+
+- name: Remove bastille-created network keys from jail rc.conf
+  ansible.builtin.lineinfile:
+    path: "{{ router_bastille_root }}/jails/{{ item.item.name }}/root/etc/rc.conf"
+    regexp: '^(ifconfig_vnet0|ifconfig_vnet0_ipv6|defaultrouter|ipv6_defaultrouter)='
+    state: absent
+  loop: "{{ router_jail_created.results }}"
+  when: item.changed
+  register: router_jail_netclean_results
+  notify: bastille_restart_jails
+
+- name: Apply managed jail network block
+  ansible.builtin.blockinfile:
+    path: "{{ router_bastille_root }}/jails/{{ item.name }}/root/etc/rc.conf"
+    marker: "# {mark} freebsd_router managed network"
+    block: |
+      ifconfig_vnet0="inet {{ item.ipv4 }}/{{ router_lan_prefix }}"
+      ifconfig_vnet0_ipv6="inet6 {{ item.ipv6 }}/{{ router_lan_ipv6_prefix }}"
+      {% if item.name == 'dnsmasq' and (router_jail_dnsmasq_pool_ipv6 | default('') | length > 0) %}
+      ifconfig_vnet0_alias0="inet6 {{ router_jail_dnsmasq_pool_ipv6 }}/64"
+      {% endif %}
+      defaultrouter="{{ router_jail_gateway_ipv4 }}"
+      ipv6_defaultrouter="{{ router_jail_gateway_ipv6 }}"
+  loop: "{{ router_jails }}"
+  register: router_jail_netblock_results
+  notify: bastille_restart_jails
+
+# Persist forwarding for routing jails; runtime convergence reasserts it
+# after jail restarts and starts.
+- name: Enable in-jail forwarding (subnet router / exit node)
+  ansible.builtin.blockinfile:
+    path: "{{ router_bastille_root }}/jails/{{ item.name }}/root/etc/sysctl.conf"
+    create: true
+    marker: "# {mark} freebsd_router forwarding"
+    block: |
+      net.inet.ip.forwarding=1
+      net.inet6.ip6.forwarding=1
+  loop: "{{ router_jails }}"
+  when: item.forwarding | bool
+  register: router_jail_fwd_results
+  notify: bastille_restart_jails
+
+# Kanidm-only jail.conf hardening — applies to the SSO jail's EXISTING
+# stanza only; the ordinary per-jail tasks above stay shared. Each entry
+# replaces BOTH declaration forms the stanza may already carry:
+#   bare:     `allow.mount;`          (jail(8) reads a bare name as true)
+#   assigned: `allow.mount = 1;` / `= 0;`
+# Absent parameters are inserted before the stanza's closing brace, never
+# outside it. Host-managed devfs_ruleset and Bastille's required base
+# mounts (mount.devfs, mount.fstab) are untouched: allow.mount=0 forbids
+# IN-JAIL mount syscalls only, and allow.socket_af=0 does not affect the
+# host-owned epair/bridge plumbing.
+# Fail-closed support contract: every parameter below is a stock jail(8)
+# parameter on 15.1-RELEASE (sysvmsg/sysvsem/sysvshm accept "disable",
+# children.max/enforce_statfs are standard). If the running jail(8) ever
+# rejects one, bastille restart/start refuses to start the jail and the
+# restart/start task fails the play with the jail STOPPED — the service
+# can never come up partially hardened.
+- name: Apply kanidm-only jail hardening parameters
+  ansible.builtin.lineinfile:
+    path: "{{ router_bastille_root }}/jails/kanidm/jail.conf"
+    regexp: '^\s*{{ item.param | regex_escape }}\s*(=\s*[^;]*)?;'
+    line: "  {{ item.param }} = {{ item.value }};"
+    insertbefore: '^\}'
+  loop:
+    - { param: allow.raw_sockets, value: 0 }
+    - { param: allow.chflags, value: 0 }
+    - { param: allow.mount, value: 0 }
+    - { param: allow.socket_af, value: 0 }
+    - { param: children.max, value: 0 }
+    - { param: enforce_statfs, value: 2 }
+    - { param: sysvmsg, value: disable }
+    - { param: sysvsem, value: disable }
+    - { param: sysvshm, value: disable }
+  when: "'kanidm' in (router_jails | map(attribute='name') | list)"
+  register: router_jail_kanidm_hardening_results
+  notify: bastille_restart_jails
+
+# Persist the SSO jail's forwarding-off policy; runtime convergence reasserts it.
+- name: Disable in-jail forwarding in kanidm (persisted)
+  ansible.builtin.blockinfile:
+    path: "{{ router_bastille_root }}/jails/kanidm/root/etc/sysctl.conf"
+    create: true
+    marker: "# {mark} freebsd_router kanidm forwarding-off"
+    block: |
+      net.inet.ip.forwarding=0
+      net.inet6.ip6.forwarding=0
+  when: "'kanidm' in (router_jails | map(attribute='name') | list)"
+
+- name: Flush jail restart handlers
+  ansible.builtin.meta: flush_handlers
+
+- name: Report Bastille deployment
+  ansible.builtin.debug:
+    msg:
+      - "bastille release: {{ router_jail_release_resolved }}"
+      - "jails: {{ router_jails | map(attribute='name') | join(', ') }} on {{ router_bridge_interface }}"

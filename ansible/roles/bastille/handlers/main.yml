@@ -1,0 +1,35 @@
+---
+- name: Compute jails requiring restart
+  # router_jail_kanidm_hardening_results comes from the kanidm-only parameter
+  # loop: its item is the jail.conf PARAMETER, not the jail, so it cannot join
+  # the item.name mapping of the four per-jail loops. Append 'kanidm' when any
+  # of its parameter results changed; the final unique() deduplicates across
+  # both sources so a jail touched by several loops restarts exactly once.
+  ansible.builtin.set_fact:
+    router_restart_jails: >-
+      {{
+        (
+          (
+            (router_jail_devfs_results.results | default([]))
+            + (router_jail_sl_results.results | default([]))
+            + (router_jail_netblock_results.results | default([]))
+            + (router_jail_fwd_results.results | default([]))
+          ) | selectattr('changed') | map(attribute='item.name') | list
+          + (
+            ['kanidm']
+            if ('kanidm' in (router_jails | map(attribute='name') | list)
+                and (router_jail_kanidm_hardening_results.results | default([]))
+                | selectattr('changed') | list | length > 0)
+            else []
+          )
+        ) | unique | list
+      }}
+  listen: bastille_restart_jails
+
+# netclean results are intentionally excluded above: their item shape differs
+# (item.item.name) and the managed net block always changes on a newly-created
+# jail, so every brand-new jail is already represented by netblock_results.
+- name: Restart each changed jail once
+  ansible.builtin.command: bastille restart {{ item }}
+  loop: "{{ router_restart_jails | default([]) }}"
+  listen: bastille_restart_jails

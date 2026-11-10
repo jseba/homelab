@@ -1,0 +1,16 @@
+---
+- name: Read live jail forwarding values
+  ansible.builtin.command: jexec {{ bastille_forwarding_jail.name }} sysctl -n net.inet.ip.forwarding net.inet6.ip6.forwarding
+  changed_when: false
+  register: bastille_forwarding_live
+
+- name: Converge live jail forwarding values
+  ansible.builtin.command: jexec {{ bastille_forwarding_jail.name }} sysctl {{ item }}={{ bastille_forwarding_value }}
+  vars:
+    bastille_forwarding_value: "{{ '0' if bastille_forwarding_jail.name == 'kanidm' else '1' }}"
+  loop:
+    - net.inet.ip.forwarding
+    - net.inet6.ip6.forwarding
+  loop_control:
+    index_var: bastille_forwarding_index
+  when: (bastille_forwarding_live.stdout_lines[bastille_forwarding_index] | trim) != bastille_forwarding_value

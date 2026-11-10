@@ -1,0 +1,22 @@
+---
+- name: Query jail runtime status
+  ansible.builtin.command: jls -j {{ item.name }} jid
+  changed_when: false
+  failed_when: router_jail_running_checks.rc not in [0, 1]
+  loop: "{{ router_jails }}"
+  register: router_jail_running_checks
+
+- name: Start stopped jails
+  ansible.builtin.command: bastille start {{ item.item.name }}
+  loop: "{{ router_jail_running_checks.results }}"
+  when: item.rc == 1
+
+- name: Converge forwarding in selected jails
+  ansible.builtin.include_tasks:
+    file: forwarding.yml
+    apply:
+      tags: [network_tuning]
+  loop: "{{ router_jails }}"
+  loop_control:
+    loop_var: bastille_forwarding_jail
+  when: bastille_forwarding_jail.forwarding | bool or bastille_forwarding_jail.name == 'kanidm'

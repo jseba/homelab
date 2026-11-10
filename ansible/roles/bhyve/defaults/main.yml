@@ -1,0 +1,8 @@
+---
+router_bhyve_packages:
+  - vm-bhyve
+  - bhyve-firmware
+
+router_bhyve_dir: /var/vm
+router_bhyve_loader_tunables:
+  - { key: hw.vmm.vmx.use_apic_vid, value: "0" }

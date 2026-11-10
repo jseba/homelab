@@ -1,0 +1,9 @@
+---
+- name: Configure Bastille jail host
+  ansible.builtin.import_tasks: configure.yml
+  when: router_services_enabled | bool
+
+- name: Converge jail runtime
+  ansible.builtin.import_tasks: converge.yml
+  when: router_services_enabled | bool
+  tags: [network_tuning]

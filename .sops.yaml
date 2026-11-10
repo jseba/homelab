@@ -1,0 +1,16 @@
+########################################
+#
+# List of known recipients:
+#
+# - Josh (Admin account): 
+#     age1yubikey1q0nn4p5el8lkqtts8s3072hkzyp4xtvr7tdl6upx37zj86cvxy9zq06ny6k
+#
+# - Recovery account:
+#     age1mju766ldgsckve77429thwsfm59nkj3ref5qcm2nmuqqtyl72e9s4qttk3
+#
+########################################
+creation_rules:
+  - path_regex: '\.sops\.(yml|yaml|json|crt|key)$'
+    age: >-
+      age1yubikey1q0nn4p5el8lkqtts8s3072hkzyp4xtvr7tdl6upx37zj86cvxy9zq06ny6k,
+      age1mju766ldgsckve77429thwsfm59nkj3ref5qcm2nmuqqtyl72e9s4qttk3

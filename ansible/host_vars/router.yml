@@ -224,6 +224,20 @@ router_services_dns_static_hosts:
     domain: jseba-auth.dev
     rr: A
     server: 10.0.0.12
+  # Kanidm SSO exact overrides (host-record beats the *.jseba-auth.dev
+  # wildcard for this service name). Addresses track the jail contract vars
+  # so staging.yml's overrides flow through; the wildcard above is preserved
+  # untouched for every other *.jseba-auth.dev name. Public DNS stays on
+  # 10.0.0.12 — these are internal-only records; only ACME TXT records are
+  # ever public.
+  - hostname: sso
+    domain: jseba-auth.dev
+    rr: A
+    server: "{{ router_jail_kanidm_ipv4 }}"
+  - hostname: sso
+    domain: jseba-auth.dev
+    rr: AAAA
+    server: "{{ router_jail_kanidm_ipv6 }}"
 
 # Local zones dnsmasq answers authoritatively (never forwarded upstream) and
 # unbound stub-forwards back to dnsmasq. Reverse zones are mode-specific.

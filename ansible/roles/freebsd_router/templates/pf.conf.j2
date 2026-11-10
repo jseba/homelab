@@ -12,6 +12,8 @@ lan_net6    = "{{ router_lan_network6 }}"
 dns_v4      = "{{ router_jail_adguard_ipv4 }}"
 dns_v6      = "{{ router_jail_adguard_ipv6 }}"
 plex_target = "{{ router_pf_plex_target }}"
+kanidm_v4   = "{{ router_jail_kanidm_ipv4 }}"
+kanidm_v6   = "{{ router_jail_kanidm_ipv6 }}"
 {% if router_wan_mgmt_allow | bool and (router_wan_mgmt_sources | length > 0) %}
 mgmt_sources = "{ {{ router_wan_mgmt_sources | join(', ') }} }"
 {% endif %}
@@ -45,6 +47,15 @@ rdr on $ext_if inet proto tcp from any to ($ext_if) port {{ router_pf_plex_port 
 # LAN and tailnet clients pointing DNS at the gateway use AdGuardHome.
 rdr pass on $lan_if inet  proto { udp, tcp } from { $lan_net, {{ router_tailscale_net4 }} } to ($lan_if) port 53 -> $dns_v4 port 53
 rdr pass on $lan_if inet6 proto { udp, tcp } from { $lan_net6, {{ router_tailscale_net6 }} } to ($lan_if) port 53 -> $dns_v6 port 53
+
+# Kanidm SSO (sso.jseba-auth.dev): the jail daemon terminates TLS itself on
+# the kanidm HTTPS port; LAN + tailnet bridge-ingress 443 translates to it.
+# The unchanged canonical origin stays on 443 — clients never see 8443, and
+# no privileged-port exemption is granted. Host-local probes connect to the
+# backend port directly (they do not traverse bridge ingress, so no rdr).
+# No WAN redirect or pass, no port 80, no LDAP/replication listener.
+rdr on $lan_if inet proto tcp from { $lan_net, {{ router_tailscale_net4 }} } to $kanidm_v4 port 443 -> $kanidm_v4 port {{ router_jail_kanidm_https_port }}
+rdr on $lan_if inet6 proto tcp from { $lan_net6, {{ router_tailscale_net6 }} } to $kanidm_v6 port 443 -> $kanidm_v6 port {{ router_jail_kanidm_https_port }}
 
 # --- WAN policy (mandatory control passes first, then blocks) ----------------
 # Dynamic DHCP clients and the ICMPv6 control plane must always pass; these are

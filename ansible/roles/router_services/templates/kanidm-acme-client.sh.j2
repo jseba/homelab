@@ -1,0 +1,128 @@
+#!/bin/sh
+# Managed by Ansible (roles/router_services/templates/kanidm-acme-client.sh.j2).
+# Do not edit.
+#
+# ACME DNS-01 client for the Kanidm jail certificate ({{ router_services_kanidm_domain }}).
+# Installed at /usr/local/libexec/kanidm-acme-client, owned root:_lego, mode 0550.
+# Runs ONLY as the _lego account; /usr/local/sbin/kanidm-acme is its only caller.
+#
+#   staging     issue/renew against the Let's Encrypt staging CA
+#   production  issue/renew against the Let's Encrypt production CA
+#
+# Secret handling: the Cloudflare API token is never read into this process
+# and never appears in argv; Lego receives only CF_DNS_API_TOKEN_FILE. The
+# ACME email is read from disk as data and passed as a single argument.
+# Propagation checks against authoritative AND recursive name servers stay
+# enabled; no fixed sleeps replace DNS propagation checks.
+
+set -eu
+
+readonly LEGO_BIN=/usr/local/bin/lego
+readonly EMAIL_FILE=/usr/local/etc/kanidm-acme/email
+readonly TOKEN_FILE=/usr/local/etc/kanidm-acme/cloudflare-token
+readonly STATE_STAGING=/var/db/kanidm-acme/staging
+readonly STATE_PRODUCTION=/var/db/kanidm-acme/production
+readonly STAGING_CA='https://acme-staging-v02.api.letsencrypt.org/directory'
+readonly PRODUCTION_CA='https://acme-v02.api.letsencrypt.org/directory'
+readonly RESOLVER_1='1.1.1.1:53'
+readonly RESOLVER_2='9.9.9.9:53'
+readonly DOMAIN='{{ router_services_kanidm_domain }}'
+
+[ "$(id -un)" = '_lego' ] || {
+    echo 'kanidm-acme-client: refusing to run as anything but the _lego account' >&2
+    exit 77
+}
+
+umask 077
+
+MODE=${1:-}
+case "$MODE" in
+    staging)
+        CA=$STAGING_CA
+        STATE=$STATE_STAGING
+        ;;
+    production)
+        CA=$PRODUCTION_CA
+        STATE=$STATE_PRODUCTION
+        ;;
+    *)
+        echo "usage: ${0##*/} staging|production" >&2
+        exit 64
+        ;;
+esac
+
+[ -x "$LEGO_BIN" ] || {
+    echo 'kanidm-acme-client: /usr/local/bin/lego is missing or not executable' >&2
+    exit 69
+}
+[ -r "$TOKEN_FILE" ] && [ -s "$TOKEN_FILE" ] || {
+    echo "kanidm-acme-client: Cloudflare API token file $TOKEN_FILE is missing or empty" >&2
+    exit 78
+}
+[ -r "$EMAIL_FILE" ] || {
+    echo "kanidm-acme-client: ACME account email file $EMAIL_FILE is missing" >&2
+    exit 78
+}
+
+# Read the email as data (first line only, tolerating a missing final newline).
+IFS= read -r EMAIL < "$EMAIL_FILE" || [ -n "$EMAIL" ] || true
+case "$EMAIL" in
+    *@*) ;;
+    *)
+        echo 'kanidm-acme-client: the stored ACME account email is not a usable address' >&2
+        exit 78
+        ;;
+esac
+
+export CF_DNS_API_TOKEN_FILE="$TOKEN_FILE"
+
+CRT_FILE="$STATE/certificates/$DOMAIN.crt"
+KEY_FILE="$STATE/certificates/$DOMAIN.key"
+
+{% if router_services_kanidm_acme_lego_major | int == 5 %}
+# Lego 5: `run` issues the first certificate and performs later renewals with
+# the default ARI/dynamic schedule (renewal is skipped while not due), so
+# unattended reruns neither re-issue nor drift. Bundling of the issuer chain
+# stays enabled (no --no-bundle).
+exec "$LEGO_BIN" run \
+    --path "$STATE" \
+    --server "$CA" \
+    --email "$EMAIL" \
+    --accept-tos \
+    --domains "$DOMAIN" \
+    --key-type EC256 \
+    --dns cloudflare \
+    --dns.resolvers "$RESOLVER_1" \
+    --dns.resolvers "$RESOLVER_2"
+{% elif router_services_kanidm_acme_lego_major | int == 4 %}
+# Lego 4 (>= 4.26): connection/storage options precede the subcommand, the
+# key type is lowercase, and --dns.propagation-rns enables recursive-name
+# propagation checks alongside the default authoritative check. `run` is used
+# only for a first issuance; renewals use `renew --dynamic` (default ARI
+# scheduling; skipped while not due). Exactly one of crt/key present is an
+# operator-visible incomplete-state error, never a silent re-issue.
+set -- \
+    --path "$STATE" \
+    --server "$CA" \
+    --email "$EMAIL" \
+    --accept-tos \
+    --domains "$DOMAIN" \
+    --key-type ec256 \
+    --dns cloudflare \
+    --dns.propagation-rns \
+    --dns.resolvers "$RESOLVER_1" \
+    --dns.resolvers "$RESOLVER_2"
+
+if [ ! -e "$CRT_FILE" ] && [ ! -e "$KEY_FILE" ]; then
+    exec "$LEGO_BIN" "$@" run
+elif [ -e "$CRT_FILE" ] && [ -e "$KEY_FILE" ]; then
+    exec "$LEGO_BIN" "$@" renew --dynamic
+else
+    echo "kanidm-acme-client: incomplete ACME state: exactly one of $CRT_FILE, $KEY_FILE exists" >&2
+    exit 70
+fi
+{% else %}
+# Unsupported client; Ansible gates the major before installing this file.
+echo 'kanidm-acme-client: unsupported Lego major version' >&2
+exit 70
+{% endif %}

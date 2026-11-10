@@ -1,0 +1,307 @@
+---
+# roles/router_services — ACME DNS-01 certificate lifecycle for the Kanidm
+# jail (plan steps 5-6). Imported by tasks/kanidm.yml AFTER the numeric
+# kanidmd account facts (router_services_kanidm_uid/gid) and the protected
+# /usr/local/etc/kanidm directory tree exist, and BEFORE configtest and rc
+# enablement. Nothing here touches the Talos cluster, the old OPNsense
+# router or any other jail.
+#
+# Interface (consumed from Service-owned scope):
+#   router_services_kanidm_domain              sso.jseba-auth.dev
+#   router_services_kanidm_acme_email          ACME_EMAIL env lookup / extra-var
+#   router_services_kanidm_cloudflare_api_token  CF_DNS_API_TOKEN env lookup / extra-var
+#   router_services_kanidm_uid / _gid          numeric strings via jexec id -u/-g
+#   router_services_kanidm_jail_root           jail rootfs prefix (set by tasks/kanidm.yml)
+#   router_jail_kanidm_ipv4 / router_jail_kanidm_https_port  reload probe target
+# Facts produced here (rendered into the client/wrapper templates):
+#   router_services_kanidm_acme_lego_version / _major / _minor
+#
+# The Cloudflare API token and ACME email exist only in root-readable host
+# files (/usr/local/etc/kanidm-acme). Lego reads the token through
+# CF_DNS_API_TOKEN_FILE; neither value ever appears in argv, templates,
+# output or the jail. A supplied nonempty value is installed; an empty
+# value retains an existing nonempty file; when neither exists the play
+# fails BEFORE certificate issuance or service enablement.
+
+- name: Require the kanidmd numeric account facts
+  ansible.builtin.assert:
+    that:
+      - router_services_kanidm_uid is defined
+      - router_services_kanidm_gid is defined
+      - router_services_kanidm_uid | string is match('^[0-9]+$')
+      - router_services_kanidm_gid | string is match('^[0-9]+$')
+    fail_msg: >-
+      router_services_kanidm_uid/gid must be resolved numerically via
+      'jexec kanidm id -u/-g kanidmd' before importing kanidm-acme.yml.
+
+- name: Require the Kanidm jail address contract
+  ansible.builtin.assert:
+    that:
+      - router_services_kanidm_jail_root is defined
+      - router_services_kanidm_jail_root | length > 0
+      - router_jail_kanidm_ipv4 is defined and router_jail_kanidm_ipv4 | length > 0
+      - router_jail_kanidm_https_port is defined and router_jail_kanidm_https_port | int > 0
+    fail_msg: >-
+      router_services_kanidm_jail_root (set by tasks/kanidm.yml before this
+      import) plus router_jail_kanidm_ipv4 and router_jail_kanidm_https_port
+      must exist before kanidm-acme.yml is imported.
+
+- name: Install the host ACME packages (lego client and curl for deployment probes)
+  community.general.pkgng:
+    name:
+      - lego
+      - curl
+    state: present
+  register: router_services_kanidm_acme_pkgs
+
+- name: Verify ACME binaries and the system CA bundle are present
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - /usr/local/bin/lego
+    - /usr/local/bin/curl
+    - /usr/bin/openssl
+    - /usr/bin/lockf
+    - /usr/bin/timeout
+    - /usr/bin/su
+    - /usr/local/share/certs/ca-root-nss.crt
+  register: router_services_kanidm_acme_bins
+  changed_when: false
+
+- name: Fail when an ACME host prerequisite is missing
+  ansible.builtin.fail:
+    msg: >-
+      Missing ACME prerequisite on the router host: {{ item.item }}.
+      Install it (pkg install lego curl; ca_root_nss for the CA bundle)
+      and rerun; do not use remote installer scripts or self-updating
+      binaries.
+  loop: "{{ router_services_kanidm_acme_bins.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: not item.stat.exists
+
+- name: Detect the installed Lego client version
+  ansible.builtin.command:
+    cmd: /usr/local/bin/lego --version
+  register: router_services_kanidm_acme_lego_probe
+  changed_when: false
+
+- name: Parse the installed Lego version into facts
+  ansible.builtin.set_fact:
+    router_services_kanidm_acme_lego_version: >-
+      {{ ((router_services_kanidm_acme_lego_probe.stdout ~ ' '
+          ~ router_services_kanidm_acme_lego_probe.stderr)
+          | regex_search('[0-9]+\.[0-9]+\.[0-9]+')) | default('', true) }}
+    router_services_kanidm_acme_lego_major: >-
+      {{ ((router_services_kanidm_acme_lego_probe.stdout ~ ' '
+          ~ router_services_kanidm_acme_lego_probe.stderr)
+          | regex_search('[0-9]+\.[0-9]+\.[0-9]+')
+          | default('0', true)
+          | regex_replace('^([0-9]+)\..*', '\1')) | int }}
+    router_services_kanidm_acme_lego_minor: >-
+      {{ ((router_services_kanidm_acme_lego_probe.stdout ~ ' '
+          ~ router_services_kanidm_acme_lego_probe.stderr)
+          | regex_search('[0-9]+\.[0-9]+\.[0-9]+')
+          | default('0.0.0', true)
+          | regex_replace('^[0-9]+\.([0-9]+).*', '\1')) | int }}
+
+- name: Fail on an unsupported Lego client version
+  ansible.builtin.assert:
+    that:
+      - >-
+        router_services_kanidm_acme_lego_major | int == 5
+        or (router_services_kanidm_acme_lego_major | int == 4
+            and router_services_kanidm_acme_lego_minor | int >= 26)
+    fail_msg: >-
+      Unsupported Lego client on the router: version
+      '{{ router_services_kanidm_acme_lego_version or "unknown" }}'
+      (major {{ router_services_kanidm_acme_lego_major }},
+      minor {{ router_services_kanidm_acme_lego_minor }}). Only Lego 5.x and
+      Lego >= 4.26 are supported. Do not switch package repositories or
+      build the client on the router.
+    success_msg: >-
+      Lego {{ router_services_kanidm_acme_lego_version }} selected
+      (major {{ router_services_kanidm_acme_lego_major }}); rendering its
+      command form only.
+
+- name: Create the ACME credential directory
+  ansible.builtin.file:
+    path: /usr/local/etc/kanidm-acme
+    state: directory
+    owner: root
+    group: _lego
+    mode: "0750"
+
+- name: Create the _lego ACME state directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: _lego
+    group: _lego
+    mode: "0700"
+  loop:
+    - /var/db/kanidm-acme
+    - /var/db/kanidm-acme/staging
+    - /var/db/kanidm-acme/production
+
+- name: Check for an existing stored Cloudflare API token
+  ansible.builtin.stat:
+    path: /usr/local/etc/kanidm-acme/cloudflare-token
+  register: router_services_kanidm_acme_token_stat
+  no_log: true
+  diff: false
+
+- name: Check for an existing stored ACME account email
+  ansible.builtin.stat:
+    path: /usr/local/etc/kanidm-acme/email
+  register: router_services_kanidm_acme_email_stat
+  no_log: true
+  diff: false
+
+- name: Install the Cloudflare API token when supplied
+  ansible.builtin.copy:
+    content: "{{ router_services_kanidm_cloudflare_api_token }}\n"
+    dest: /usr/local/etc/kanidm-acme/cloudflare-token
+    owner: root
+    group: _lego
+    mode: "0440"
+  no_log: true
+  diff: false
+  when: (router_services_kanidm_cloudflare_api_token | default('') | trim) | length > 0
+
+- name: Enforce permissions on a retained Cloudflare API token
+  ansible.builtin.file:
+    path: /usr/local/etc/kanidm-acme/cloudflare-token
+    state: file
+    owner: root
+    group: _lego
+    mode: "0440"
+  no_log: true
+  diff: false
+  when: >-
+    not ((router_services_kanidm_cloudflare_api_token | default('') | trim) | length > 0)
+    and router_services_kanidm_acme_token_stat.stat.exists
+
+- name: Fail when neither a supplied nor a stored Cloudflare API token exists
+  ansible.builtin.fail:
+    msg: >-
+      No Cloudflare API token available: CF_DNS_API_TOKEN is empty and
+      /usr/local/etc/kanidm-acme/cloudflare-token does not exist
+      or is empty. Supply a token scoped to Zone:Read + DNS:Edit on
+      jseba-auth.dev only (never the Global API Key) via the environment or
+      extra-vars; certificate issuance and service enablement stay blocked.
+  when: >-
+    not ((router_services_kanidm_cloudflare_api_token | default('') | trim) | length > 0)
+    and (not router_services_kanidm_acme_token_stat.stat.exists
+         or (router_services_kanidm_acme_token_stat.stat.size | default(0) | int) == 0)
+
+- name: Install the ACME account email when supplied
+  ansible.builtin.copy:
+    content: "{{ router_services_kanidm_acme_email }}\n"
+    dest: /usr/local/etc/kanidm-acme/email
+    owner: root
+    group: _lego
+    mode: "0440"
+  no_log: true
+  diff: false
+  when: (router_services_kanidm_acme_email | default('') | trim) | length > 0
+
+- name: Enforce permissions on a retained ACME account email
+  ansible.builtin.file:
+    path: /usr/local/etc/kanidm-acme/email
+    state: file
+    owner: root
+    group: _lego
+    mode: "0440"
+  no_log: true
+  diff: false
+  when: >-
+    not ((router_services_kanidm_acme_email | default('') | trim) | length > 0)
+    and router_services_kanidm_acme_email_stat.stat.exists
+
+- name: Fail when neither a supplied nor a stored ACME account email exists
+  ansible.builtin.fail:
+    msg: >-
+      No ACME account email available: ACME_EMAIL is empty and
+      /usr/local/etc/kanidm-acme/email does not exist or is empty. Supply
+      the Let's Encrypt account contact via the environment or extra-vars;
+      certificate issuance and service enablement stay blocked.
+  when: >-
+    not ((router_services_kanidm_acme_email | default('') | trim) | length > 0)
+    and (not router_services_kanidm_acme_email_stat.stat.exists
+         or (router_services_kanidm_acme_email_stat.stat.size | default(0) | int) == 0)
+
+- name: Install the ACME client script (runs as _lego)
+  ansible.builtin.template:
+    src: kanidm-acme-client.sh.j2
+    dest: /usr/local/libexec/kanidm-acme-client
+    owner: root
+    group: _lego
+    mode: "0550"
+
+- name: Install the root ACME deployment wrapper
+  ansible.builtin.template:
+    src: kanidm-acme.sh.j2
+    dest: /usr/local/sbin/kanidm-acme
+    owner: root
+    group: wheel
+    mode: "0700"
+
+# The wrapper writes /usr/local/etc/kanidm-acme/staging-verified only after
+# validating the staging certificate's hostname and key match, so the
+# staging issuance runs exactly once across reruns. The parent directory is
+# root-owned (0750, group _lego read-only), so no _lego-writable ancestor
+# can pre-plant the marker path.
+- name: Check for a verified staging issuance
+  ansible.builtin.stat:
+    path: /usr/local/etc/kanidm-acme/staging-verified
+  register: router_services_kanidm_acme_staging_stat
+
+- name: Run the one-time staging issuance (validated, never deployed)
+  ansible.builtin.command:
+    cmd: /usr/local/sbin/kanidm-acme staging
+  when: not router_services_kanidm_acme_staging_stat.stat.exists
+  changed_when: true
+
+- name: Check for existing production certificate state
+  ansible.builtin.stat:
+    path: "/var/db/kanidm-acme/production/certificates/{{ router_services_kanidm_domain }}{{ item }}"
+  loop:
+    - .crt
+    - .key
+  register: router_services_kanidm_acme_prod_state
+  changed_when: false
+
+- name: Issue and deploy the initial production certificate
+  # First run: the client issues, the wrapper validates the chain, hostname
+  # and key, installs the fingerprint generation and reload-verifies the
+  # daemon if it runs. Any failure stops the play before configtest or rc
+  # enablement can rely on the certificate.
+  ansible.builtin.command:
+    cmd: /usr/local/sbin/kanidm-acme renew
+  when: >-
+    router_services_kanidm_acme_prod_state.results
+    | selectattr('stat.exists', 'equalto', false) | list | length > 0
+  changed_when: true
+
+- name: Reconcile the installed production certificate on rerun
+  # Self-gating: the wrapper validates the stored production output,
+  # reconciles the current/previous links and only signals kanidmd when the
+  # served fingerprint drifts; it never re-issues here (renewal belongs to
+  # cron and Lego's own renewal schedule).
+  ansible.builtin.command:
+    cmd: /usr/local/sbin/kanidm-acme deploy
+  when: >-
+    router_services_kanidm_acme_prod_state.results
+    | selectattr('stat.exists', 'equalto', true) | list | length == 2
+  changed_when: false
+
+# Enable unattended renewal only after both staging and production validation.
+- name: Install the unattended renewal cron entry
+  ansible.builtin.template:
+    src: kanidm-acme-cron.j2
+    dest: /etc/cron.d/kanidm-acme
+    owner: root
+    group: wheel
+    mode: "0644"
+

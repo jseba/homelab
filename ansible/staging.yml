@@ -18,6 +18,8 @@ router_jail_tailscale_ipv4: 192.168.0.68
 router_jail_tailscale_ipv6: fd26:a8:4000::68
 router_jail_omada_ipv4: 192.168.0.69
 router_jail_omada_ipv6: fd26:a8:4000::69
+router_jail_kanidm_ipv4: 192.168.0.70
+router_jail_kanidm_ipv6: fd26:a8:4000::70
 router_wan_block_private: false
 router_wan_block_bogons: false
 router_wan_mgmt_allow: true

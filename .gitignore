@@ -4,3 +4,12 @@ devenv.local.nix
 devenv.local.yaml
 .direnv
 .pre-commit-config.yaml
+
+# Router exports contain authentication material.
+/migrate/*.xml
+/migrate/config-AdGuardHome-*.yaml
+
+# Ansible runtime files and local secret inputs.
+*.retry
+/ansible/secrets.yml
+/ansible/*.local.yml

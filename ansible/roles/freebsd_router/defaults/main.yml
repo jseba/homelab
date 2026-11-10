@@ -72,10 +72,17 @@ router_jail_tailscale_ipv4: 172.16.0.68
 router_jail_tailscale_ipv6: fd26:a8:6010::68
 router_jail_omada_ipv4: 172.16.0.69
 router_jail_omada_ipv6: fd26:a8:6010::69
+# kanidm (sso.jseba-auth.dev) terminates TLS itself on router_jail_kanidm_https_port;
+# host PF translates LAN/tailnet bridge-ingress 443 -> that port. No WAN redirect,
+# no port 80, no LDAP/replication, no reverse proxy, no privileged-port exemption.
+router_jail_kanidm_ipv4: 172.16.0.70
+router_jail_kanidm_ipv6: fd26:a8:6010::70
+router_jail_kanidm_https_port: 8443
 
 # devfs_ruleset per parent contract: 1001 = [freebsd_router_bpf] (dnsmasq bpf*),
 # 1002 = [freebsd_router_tun] (tailscale tun* ONLY — no pf device; host PF is
-# sole owner of tailnet SNAT), 4 = base devfsrules_jail for unbound/adguard/omada.
+# sole owner of tailnet SNAT), 4 = base devfsrules_jail for unbound/adguard/
+# omada/kanidm.
 # securelevel: all jails 2 (tun-only tailscaled needs no SL1; no in-jail pf).
 router_devfs_bpf_ruleset: 1001
 router_devfs_tun_ruleset: 1002
@@ -110,6 +117,14 @@ router_jails:
   - name: omada
     ipv4: "{{ router_jail_omada_ipv4 }}"
     ipv6: "{{ router_jail_omada_ipv6 }}"
+    devfs_ruleset: 4
+    securelevel: 2
+    forwarding: false
+  # SSO jail: TLS terminates on router_jail_kanidm_https_port behind the host
+  # PF bridge-ingress redirect.
+  - name: kanidm
+    ipv4: "{{ router_jail_kanidm_ipv4 }}"
+    ipv6: "{{ router_jail_kanidm_ipv6 }}"
     devfs_ruleset: 4
     securelevel: 2
     forwarding: false

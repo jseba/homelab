@@ -31,12 +31,25 @@ router_services_packages:
   adguard: adguardhome
   tailscale: tailscale
   omada: omada5
+  kanidm: kanidm-server
 
 # Paths inside the jails (FreeBSD port locations)
 router_services_dnsmasq_config: /usr/local/etc/dnsmasq.conf
 router_services_unbound_config: /usr/local/etc/unbound/unbound.conf
 router_services_adguard_config: /usr/local/etc/adguardhome/AdGuardHome.yaml
 router_services_adguard_binary: /usr/local/bin/adguardhome
+router_services_kanidm_config: /usr/local/etc/kanidm/config.toml
+router_services_kanidm_rc_config: /etc/rc.conf.d/kanidmd
+router_services_kanidm_newsyslog_config: /usr/local/etc/newsyslog.conf.d/kanidmd.conf
+
+# Kanidm identity server (https://<domain>): jail addresses and the redirected
+# HTTPS port come from roles/freebsd_router (router_jail_kanidm_*). ACME
+# credentials arrive via the environment (or extra-vars / ignored local
+# override files); empty lookups never overwrite stored host files
+# (enforced in tasks/kanidm-acme.yml).
+router_services_kanidm_domain: sso.jseba-auth.dev
+router_services_kanidm_acme_email: "{{ lookup('ansible.builtin.env', 'ACME_EMAIL') }}"
+router_services_kanidm_cloudflare_api_token: "{{ lookup('ansible.builtin.env', 'CF_DNS_API_TOKEN') }}"
 
 # PXE network boot for x86_64 UEFI targets (disabled until an operator
 # supplies boot assets and overrides router_services_pxe_enabled).

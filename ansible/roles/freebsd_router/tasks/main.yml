@@ -1,6 +1,6 @@
 ---
 # freebsd_router — host foundation: rc.conf/sysctl, PF, WAN DHCP, LAN bridge,
-# bastille bootstrap + four VNET jails, vm-bhyve, qemu guest agent, SSH safety.
+# bastille bootstrap + six VNET jails, vm-bhyve, qemu guest agent, SSH safety.
 # Every write is idempotent; live network/service activation is handler-driven
 # through a detached script with a status sentinel (/var/db/freebsd_router/
 # activation.status) so the management SSH session is never severed mid-apply.

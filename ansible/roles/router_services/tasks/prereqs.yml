@@ -2,6 +2,7 @@
 # Jail prerequisites. Ordering matters: packages bootstrap and install while
 # each jail still uses the host-seeded public resolver (1.1.1.1); only after
 # packages are in place does jail resolv.conf point at the unbound jail.
+# kanidmd rc enablement is deferred to tasks/kanidm.yml (post-certificate).
 
 - name: Bootstrap pkg inside each jail when missing
   ansible.builtin.command:
@@ -13,6 +14,7 @@
     - adguard
     - tailscale
     - omada
+    - kanidm
 
 - name: Install dnsmasq package in its jail
   ansible.builtin.command:
@@ -44,6 +46,12 @@
   register: router_services_pkg_omada
   changed_when: "'affected' in router_services_pkg_omada.stdout"
 
+- name: Install kanidm-server package in its jail
+  ansible.builtin.command:
+    cmd: bastille pkg kanidm install -y {{ router_services_packages.kanidm }}
+  register: router_services_pkg_kanidm
+  changed_when: "'affected' in router_services_pkg_kanidm.stdout"
+
 - name: Verify service binaries exist in jails
   ansible.builtin.command:
     cmd: "bastille cmd {{ item.jail }} test -x {{ item.path }}"
@@ -54,6 +62,8 @@
     - { jail: tailscale, path: /usr/local/bin/tailscaled }
     - { jail: omada, path: /usr/local/etc/rc.d/omada }
     - { jail: omada, path: /usr/local/bin/mongod }
+    - { jail: kanidm, path: /usr/local/libexec/kanidmd }
+    - { jail: kanidm, path: /usr/local/etc/rc.d/kanidmd }
   changed_when: false
 
 - name: Point each jail resolver at the unbound jail (after packages are in)
@@ -69,6 +79,12 @@
     - adguard
     - tailscale
     - omada
+    - kanidm
+
+# kanidmd is intentionally NOT enabled here: its rc configuration is installed
+# by tasks/kanidm.yml only after the production certificate validates and
+# 'kanidmd configtest' succeeds (never before configuration + certificate
+# exist).
 
 - name: Enable rc services in jail rc.conf
   ansible.builtin.lineinfile:

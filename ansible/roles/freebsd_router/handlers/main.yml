@@ -1,18 +1,32 @@
 ---
 # Handler order matters: jails first (bridge exists on reruns), then the
 # detached network activation, then daemons. The activation script runs via
-# nohup so the management SSH session cannot be severed mid-command; the role
+# nohup so the management SSH session cannot be severed mid-apply; the role
 # polls its status sentinel afterwards.
 
 - name: Compute jails requiring restart
+  # router_jail_kanidm_hardening_results comes from the kanidm-only parameter
+  # loop: its item is the jail.conf PARAMETER, not the jail, so it cannot join
+  # the item.name mapping of the four per-jail loops. Append 'kanidm' when any
+  # of its parameter results changed; the final unique() deduplicates across
+  # both sources so a jail touched by several loops restarts exactly once.
   ansible.builtin.set_fact:
     router_restart_jails: >-
       {{
-        ((router_jail_devfs_results.results | default([]))
-         + (router_jail_sl_results.results | default([]))
-         + (router_jail_netblock_results.results | default([]))
-         + (router_jail_fwd_results.results | default([])))
-        | selectattr('changed') | map(attribute='item.name') | unique | list
+        (
+          (
+            (router_jail_devfs_results.results | default([]))
+            + (router_jail_sl_results.results | default([]))
+            + (router_jail_netblock_results.results | default([]))
+            + (router_jail_fwd_results.results | default([]))
+          ) | selectattr('changed') | map(attribute='item.name') | list
+          + (
+            ['kanidm']
+            if ((router_jail_kanidm_hardening_results.results | default([]))
+                | selectattr('changed') | list | length > 0)
+            else []
+          )
+        ) | unique | list
       }}
   listen: freebsd_router_jails
 

@@ -120,8 +120,9 @@ router_jails:
     devfs_ruleset: 4
     securelevel: 2
     forwarding: false
-  # SSO jail: TLS terminates on router_jail_kanidm_https_port behind the host
-  # PF bridge-ingress redirect.
+  # SSO jail: further restricted by the kanidm-only jail.conf hardening loop in
+  # tasks/main.yml (no raw sockets/chflags/mount/socket_af/children/sysv ipc,
+  # enforce_statfs=2) and by forwarding persisted OFF inside the jail itself.
   - name: kanidm
     ipv4: "{{ router_jail_kanidm_ipv4 }}"
     ipv6: "{{ router_jail_kanidm_ipv6 }}"

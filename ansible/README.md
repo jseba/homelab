@@ -682,7 +682,11 @@ The existing AdGuard forwarding for this zone is unchanged.
 The jail uses devfs ruleset `4` and securelevel `2`. It has no BPF,
 tun, PF, or disk access, and no ZFS delegation. The stock ruleset still
 exposes the `/dev/zfs` device node. The host keeps `jailed=off`, so
-`zfs list` inside the jail shows no datasets. The jail keeps
+`zfs list` inside the jail shows no datasets. Its `jail.conf` stanza
+disables raw sockets, chflags, mounts, `socket_af`, child jails, and
+SysV IPC, with `enforce_statfs=2`. In-jail IPv4 and IPv6 forwarding persist as `0` and
+apply live after the configuration restart. The dnsmasq and Tailscale
+forwarding policy stays unchanged. The jail keeps
 `sshd_enable="NO"` and `syslogd_flags="-ss"`. The play stops an
 already-running jailed sshd. The host SSH service is untouched. These
 values are observed on the current stage jail and persist across a

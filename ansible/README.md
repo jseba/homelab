@@ -4,6 +4,9 @@ This repo migrates the OPNsense router services to a native FreeBSD 15.1
 router that Ansible manages. This document covers the **staging-only**
 deployment. Production cutover is **not** part of this runbook.
 
+For the production router cutover, Omada migration, and Proxmox host transfer,
+use [CUTOVER.md](CUTOVER.md). Production work requires separate approval.
+
 ## Scope
 
 The new router replaces the OPNsense services:
@@ -613,67 +616,9 @@ unverified for this build; this test used only fresh staging data.
 
 ### Deferred Omada data and device migration
 
-The implementation does not perform these actions. The operator performs
-this procedure later, during the LAN-side router cutover:
-
-1. Record the source controller version, site list, AP inventory, custom
-   ports, controller URL, and backup-retention requirement at cutover.
-   Verify its actual address against the `172.16.48.2` reservation. If
-   different, use the verified address for source access and rollback.
-   The repository does not establish the source runtime version or
-   endpoint.
-2. Verify source and target backup compatibility before export or
-   restore. For controllers `5.13.11.41` and later, require matching
-   Major.Minor.Patch. The staged package currently provides
-   `5.15.24.19`. If versions differ, do not import or downgrade the
-   source. Leave the source active until a supported version-alignment
-   operation receives separate approval.
-3. Keep the source controller reachable from both the operator and its
-   APs during the LAN-side router transition. Move the AP network to the
-   new router's LAN before controller migration. If source-to-AP
-   management cannot remain available, postpone device migration rather
-   than reset APs.
-4. Keep the target jail's final production addresses `172.16.0.69` and
-   `fd26:a8:6010::69`. Do not use its staging address or the local
-   tunnel address as the Inform URL. Verify that source controller and
-   APs can reach the target management ports.
-5. Export a fresh backup from the source's
-   `Global View > Settings > Migration > Controller Migration`. Retain
-   the required history. Store the backup securely outside Git. Preserve
-   a source snapshot or equivalent full rollback backup.
-6. Initialize the target only enough to access its restore function.
-   Restore through `Settings > Maintenance > Backup & Restore`. Use an
-   application export, not a live copy of MongoDB files. Expect the
-   backup to replace temporary target configuration.
-7. Return to the source migration wizard and confirm restoration. Enter
-   `172.16.0.69` as the target Controller IP/Inform URL. Select the
-   managed devices and use `Migrate Devices`. Keep the source online
-   until the target shows every migrated device as `Connected`.
-8. Verify the site configuration, SSIDs, VLANs, AP inventory, wireless
-   client connectivity, and expected controller history. Do not claim
-   that staging verified these production checks.
-9. If target checks fail, use its
-   `Global View > Settings > Migration > Controller Migration` wizard to
-   reverse the transfer. Export the target backup and restore it on the
-   version-compatible source. Enter the verified source address,
-   expected `172.16.48.2`, as the destination and migrate devices back.
-   Verify every moved device as `Connected` on the source before
-   stopping the target. A source snapshot alone does not reverse AP
-   Inform URL changes.
-10. After acceptance, finish `Forget Devices` on the source and stop its
-    controller service. Retain its backup and stopped server until the
-    operator explicitly retires them. Do not run two active controllers
-    managing the same devices.
-11. Change `omada.int.jseba.dev` only during final retirement. Remove
-    the source's `omada` DHCP reservation from
-    `router_services_dhcp_static_maps`. Add an exact A record through
-    `router_services_dns_static_hosts`: `hostname: omada`,
-    `domain: int.jseba.dev`, `rr: A`, `server: 172.16.0.69`. Do not
-    apply this future DNS change during staging.
-
-Production router cutover still requires separate approval, as the Scope
-section states. Staging does not prove data migration, device migration,
-or production Wi-Fi operation.
+The stage imports no production data and adopts no devices. For the
+production procedure, use
+[Phase 2 — Omada controller migration](CUTOVER.md#phase-2--omada-controller-migration).
 
 References:
 

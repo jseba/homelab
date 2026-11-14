@@ -20,14 +20,14 @@ all:
     ansible_ssh_common_args: -o IdentitiesOnly=yes
 
     # Hypervisor used as jump host and bootstrap target.
-    proxmox_jump_host: 172.16.254.1
+    proxmox_jump_host: 172.16.228.2
 
     # Router connectivity. Prefer the staging LAN behind the hypervisor
     # (the vtnet0 WAN DHCP lease is ephemeral); flip to false for direct WAN
     # access while the lease lasts.
     router_via_jump: true
     router_staging_addr: 192.168.0.1
-    router_direct_addr: 172.16.1.186
+    router_direct_addr: 172.16.1.193
 
     # --- bootstrap gates (consumed by ansible/bootstrap.yml) ---
     bootstrap_hostname: router-staging
@@ -44,8 +44,8 @@ all:
     router_proxmox_cpu: host
     bootstrap_set_virtio_queues: true            # pin net0/net1 queues= below; changes only while the VM is stopped (running VM with pending change fails the run)
     router_virtio_queues: 4                      # whole number 1..(cores*sockets) from live config; VM4000: 4 vCPUs; active at next VM start
-    bootstrap_manage_vmbr3: true                 # runtime-only staging alias on the hypervisor
-    bootstrap_vmbr3_addr: 192.168.0.254/24       # NOT persisted; rerun bootstrap after hypervisor reboot
+    bootstrap_manage_vmbr2: true                 # runtime-only staging alias on the hypervisor
+    bootstrap_vmbr2_addr: 192.168.0.252/24       # NOT persisted; rerun bootstrap after hypervisor reboot
 
   children:
     proxmox:

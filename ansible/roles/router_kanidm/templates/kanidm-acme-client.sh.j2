@@ -75,6 +75,9 @@ case "$EMAIL" in
 esac
 
 export CF_DNS_API_TOKEN_FILE="$TOKEN_FILE"
+# The zone's negative answers can remain cached for 1800 seconds. Allow
+# enough time for those entries to expire while retaining both DNS checks.
+export CLOUDFLARE_PROPAGATION_TIMEOUT=2100
 
 CRT_FILE="$STATE/certificates/$DOMAIN.crt"
 KEY_FILE="$STATE/certificates/$DOMAIN.key"

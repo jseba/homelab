@@ -7,7 +7,7 @@
 # Mode
 # ---------------------------------------------------------------------------
 # false = production cutover values below are active.
-# true  = staging overrides apply (isolated vmbr3 LAN, no production DHCP
+# true  = staging overrides apply (isolated vmbr2 LAN, no production DHCP
 #         addresses, no Tailscale subnet/exit advertisement).
 router_staging: false
 

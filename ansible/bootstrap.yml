@@ -19,7 +19,7 @@
 #     playbook up front and the VM must be shut down/started manually
 #     (no power operations are issued here). The new count is active at
 #     the next VM start;
-#   * the vmbr3 staging alias is runtime-only (not persisted); rerun this
+#   * the vmbr2 staging alias is runtime-only (not persisted); rerun this
 #     playbook after a hypervisor reboot to restore it.
 #
 # The guest consumes the seed at firstboot once nuageinit_enable=YES and
@@ -231,29 +231,29 @@
         mode: '0644'
       register: bootstrap_network_seed
 
-    - name: Check runtime staging alias on vmbr3 (read-only)
-      ansible.builtin.command: ip -4 address show dev vmbr3
-      register: bootstrap_vmbr3
+    - name: Check runtime staging alias on vmbr2 (read-only)
+      ansible.builtin.command: ip -4 address show dev vmbr2
+      register: bootstrap_vmbr2
       changed_when: false
       failed_when: false
-      when: bootstrap_manage_vmbr3 | bool
+      when: bootstrap_manage_vmbr2 | bool
 
-    - name: Require vmbr3 for the staging jump path
+    - name: Require vmbr2 for the staging jump path
       ansible.builtin.assert:
-        that: bootstrap_vmbr3.rc == 0
+        that: bootstrap_vmbr2.rc == 0
         fail_msg: >-
-          vmbr3 missing on {{ inventory_hostname }}; the {{ bootstrap_vmbr3_addr }}
+          vmbr2 missing on {{ inventory_hostname }}; the {{ bootstrap_vmbr2_addr }}
           jump alias for {{ router_staging_addr }} needs it. No port-list
-          assertions are made; extra OVS ports on vmbr3 are left alone.
-      when: bootstrap_manage_vmbr3 | bool
+          assertions are made; extra OVS ports on vmbr2 are left alone.
+      when: bootstrap_manage_vmbr2 | bool
 
-    - name: Add runtime staging alias to vmbr3 (not persisted across reboot)
-      ansible.builtin.command: ip address add {{ bootstrap_vmbr3_addr }} dev vmbr3
-      register: bootstrap_vmbr3_add
-      changed_when: bootstrap_vmbr3_add.rc == 0
+    - name: Add runtime staging alias to vmbr2 (not persisted across reboot)
+      ansible.builtin.command: ip address add {{ bootstrap_vmbr2_addr }} dev vmbr2
+      register: bootstrap_vmbr2_add
+      changed_when: bootstrap_vmbr2_add.rc == 0
       when:
-        - bootstrap_manage_vmbr3 | bool
-        - bootstrap_vmbr3.stdout is not search(bootstrap_vmbr3_addr | regex_escape)
+        - bootstrap_manage_vmbr2 | bool
+        - bootstrap_vmbr2.stdout is not search(bootstrap_vmbr2_addr | regex_escape)
 
     - name: Preserve any pre-existing meta/vendor cicustom overrides
       ansible.builtin.set_fact:
@@ -355,8 +355,8 @@
           snippets: {{ bootstrap_snippet_paths[0] }} | {{ bootstrap_snippet_paths[1] }}
           CPU: {{ 'set to ' ~ router_proxmox_cpu ~ ' (applied on next VM start)' if (bootstrap_set_cpu | bool and bootstrap_cpu_before != router_proxmox_cpu) else ('already ' ~ router_proxmox_cpu) }}
           VirtIO queues ({{ bootstrap_vcpus }} vCPUs): {{ bootstrap_queues_note }}
-          vmbr3 alias {{ bootstrap_vmbr3_addr }}: {{ 'present (runtime only, not persisted)' if (bootstrap_manage_vmbr3 | bool) else 'not managed (bootstrap_manage_vmbr3=false)' }};
-          the vmbr3 port list itself is left untouched.
+          vmbr2 alias {{ bootstrap_vmbr2_addr }}: {{ 'present (runtime only, not persisted)' if (bootstrap_manage_vmbr2 | bool) else 'not managed (bootstrap_manage_vmbr2=false)' }};
+          the vmbr2 port list itself is left untouched.
           Seed consumption: guest firstboot when nuageinit_enable=YES and /firstboot
           are present. Result: ansible user (wheel, NOPASSWD sudo, python3.11),
           vtnet0 DHCP4 + accept_rtadv, vtnet1 {{ bootstrap_lan_addr }}, resolver

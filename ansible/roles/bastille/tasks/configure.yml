@@ -47,11 +47,11 @@
     name: kld_list
     value: "{{ item }}"
     state: value_present
-  loop: [if_epair, if_tun]
+  loop: [if_epair]
 
 - name: Check Bastille kernel modules
   ansible.builtin.command: kldstat -n {{ item }}
-  loop: [if_epair, if_tun]
+  loop: [if_epair]
   register: bastille_module_checks
   changed_when: false
   failed_when: false

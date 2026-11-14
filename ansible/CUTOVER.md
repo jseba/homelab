@@ -72,7 +72,7 @@ The repository records these production values. They are intended values, not ev
 
 Record the actual VM IDs, host names, VM NIC MAC addresses, and Proxmox bridge membership. Record VLANs, physical switch ports, and cable labels. Trace `vtnet0` to the target WAN port and `vtnet1` to the target LAN port. The repository does not establish the physical port numbers. Record both source router cables and their original ports for rollback. Record the current source Omada endpoint and AP reachability rather than assuming that the reserved `172.16.48.2` is its active endpoint.
 
-The inventory describes `vmbr3` as the isolated staging LAN and `192.168.0.1` as the staging router address. Verify its live bridge members and isolation before using it. The recorded staging WAN address `172.16.1.186` is a DHCP lease, not a production management address. It overlaps the production LAN. Disconnect the staging WAN from the old production LAN before changing the router LAN address. Do not connect a temporary WAN whose subnet overlaps `172.16.0.0/16` or `fd26:a8:6010::/56`.
+The inventory describes `vmbr2` as the isolated staging LAN and `192.168.0.1` as the staging router address. Verify its live bridge members and isolation before using it. The recorded staging WAN address `172.16.1.186` is a DHCP lease, not a production management address. It overlaps the production LAN. Disconnect the staging WAN from the old production LAN before changing the router LAN address. Do not connect a temporary WAN whose subnet overlaps `172.16.0.0/16` or `fd26:a8:6010::/56`.
 
 Record the source WAN MAC, DHCP client identity, ISP lease, IPv6 mode, prefix and any ISP authorization requirements. Record the target WAN MAC and client identity. Verify with the ISP or an approved maintenance procedure that the target can obtain service. The target requests WAN DHCPv4 and IPv6 RA/DHCPv6, including a prefix-delegation request. It does not delegate that prefix downstream. Record the expected IPv6 outcome and an explicit decision if the ISP does not provide it. Production PF blocks private and bogon WAN sources and closes WAN SSH. A private test WAN does not prove the production WAN path.
 
@@ -84,7 +84,7 @@ Record target service enablement, Tailscale authentication and route approvals, 
 
 CAUTION: Never connect both production gateways, DHCP servers, or IPv6 router advertisements to the same LAN. Keep the old router on the separate production LAN while the target is isolated. Keep the target WAN disconnected from that LAN.
 
-1. Verify the target VM console works and `vmbr3` has no physical or virtual path to the production LAN. Record its current bridge members and addresses.
+1. Verify the target VM console works and `vmbr2` has no physical or virtual path to the production LAN. Record its current bridge members and addresses.
 2. Verify the target WAN is disconnected from the overlapping staging upstream. Verify the source gateway and source Omada remain reachable on the separate production LAN.
 
    Physical disconnection does not clear a lease or a connected route. On the target VM console, record the current WAN addresses, DHCP client state, and routes:
@@ -129,14 +129,14 @@ CAUTION: Never connect both production gateways, DHCP servers, or IPv6 router ad
 
    Stop if the backup filename already exists. Do not delete the preserved lease file. The network role can start the IPv6 client again while WAN is disconnected. Verify that no staging WAN addresses or overlapping routes return before cable transfer.
 3. On the target Proxmox host, choose an unused production LAN address for temporary management. The following commands use `172.16.0.254`; first verify it is unused on both networks and absent from existing host configuration. Verify no existing host route for `172.16.0.1/32` will be replaced. Stop if these conditions are not true.
-4. From the target Proxmox host, add the runtime-only management address and a host route. Do not add a second `172.16.0.0/16` connected route to `vmbr3`:
+4. From the target Proxmox host, add the runtime-only management address and a host route. Do not add a second `172.16.0.0/16` connected route to `vmbr2`:
 
    ```sh
-   sudo ip address add 172.16.0.254/32 dev vmbr3
-   sudo ip route add 172.16.0.1/32 dev vmbr3 src 172.16.0.254
+   sudo ip address add 172.16.0.254/32 dev vmbr2
+   sudo ip route add 172.16.0.1/32 dev vmbr2 src 172.16.0.254
    ```
 
-   These commands assume the recorded isolated bridge is `vmbr3`. Use the recorded bridge instead if it differs. The `/32` route selects the target gateway only. The address and route are not persistent. Keep independent console access.
+   These commands assume the recorded isolated bridge is `vmbr2`. Use the recorded bridge instead if it differs. The `/32` route selects the target gateway only. The address and route are not persistent. Keep independent console access.
 
 5. From the repository root, start only the network role through the existing staging jump path:
 

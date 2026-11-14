@@ -37,13 +37,13 @@ from the `local-zfs` pool.
 | Interface | Purpose | Hypervisor bridge |
 |---|---|---|
 | `vtnet0` | WAN | `vmbr2` (old LAN) |
-| `vtnet1` | LAN | `vmbr3` (isolated) |
+| `vtnet1` | LAN | `vmbr2` (isolated) |
 
 Source OPNsense and the stage are separate. The stage LAN bridge `bridge0`
 carries `vtnet1`.
 
 The route from the controller to the router goes through the Proxmox jump
-host. The Proxmox alias `vmbr3` has `192.168.0.254/24`. This alias is
+host. The Proxmox alias `vmbr2` has `192.168.0.254/24`. This alias is
 runtime-only, so rerun the bootstrap after a hypervisor reboot restores it.
 
 Service jails run under Bastille and use these addresses:
@@ -80,7 +80,7 @@ The source export files contain credentials: the source root bcrypt hash,
 the old Tailscale auth key, and the AdGuard hash. `.gitignore` excludes
 the export files, and these credentials stay excluded. The source root
 hash is not migrated. The old XML auth key is never used automatically.
-The runtime auth key comes from `router_services_tailscale_auth_key` in `host_vars/router.sops.yml` or an interactive login.
+The runtime auth key comes from `router_services_tailscale_auth_key` in `host_vars/router.sops.yaml` or an interactive login.
 
 The migration reproduces the source state with these approved changes:
 
@@ -161,7 +161,7 @@ touch. Do not provision or regenerate a YubiKey identity.
 Create or edit the encrypted host variables:
 
 ```
-just sops edit host_vars/router.sops.yml
+just sops edit host_vars/router.sops.yaml
 ```
 
 Enter these variables in the SOPS editor:
@@ -191,7 +191,7 @@ After an intentional recipient change, update the encrypted file and review
 the encrypted diff:
 
 ```
-just sops updatekeys host_vars/router.sops.yml
+just sops updatekeys host_vars/router.sops.yaml
 ```
 
 Creation rules do not retroactively update existing files.
@@ -315,7 +315,7 @@ The stage is a virtual guest on one host. The lab cannot certify a
 All four profiles ran on the real transit path in this lab. Two Debian 13
 cloud-image endpoints (Proxmox VMs 4111 and 4112, 2 vCPUs each) ran
 iperf 3.21 across the router. The endpoints sit on the isolated
-hypervisor bridges `vmbr3` and `vmbr4`. The client `192.168.0.50` reaches
+hypervisor bridges `vmbr2` and `vmbr4`. The client `192.168.0.50` reaches
 the server `10.99.99.10` through the router addresses `192.168.0.1` and
 `10.99.99.1`. The path is real routed transit: client pings return with
 `ttl=63` after one router hop, and a probe with TTL 1 expires at
@@ -527,8 +527,8 @@ leave it signed out for staging; authenticated VPN connectivity is not
 verified. The role prints or reuses the login URL when run. Do not store that
 ephemeral URL in this document. The stage advertises no routes or exit node.
 
-Set `router_services_tailscale_auth_key` in `host_vars/router.sops.yml`
-with `just sops edit host_vars/router.sops.yml`, or authorize interactively
+Set `router_services_tailscale_auth_key` in `host_vars/router.sops.yaml`
+with `just sops edit host_vars/router.sops.yaml`, or authorize interactively
 from the printed login URL. The role writes the auth key to a temporary
 `0600` file inside the jail and always removes it. If the variable is absent
 or empty, the role uses the interactive path. Do not reuse the old XML auth
@@ -727,8 +727,8 @@ token never appears in argv, templates, output, or the jail. Lego
 receives only `CF_DNS_API_TOKEN_FILE`.
 
 Set `router_services_kanidm_cloudflare_api_token` and
-`router_services_kanidm_acme_email` in `host_vars/router.sops.yml` with
-`just sops edit host_vars/router.sops.yml`.
+`router_services_kanidm_acme_email` in `host_vars/router.sops.yaml` with
+`just sops edit host_vars/router.sops.yaml`.
 
 Retention rule: a nonempty supplied value is installed. An absent or empty
 variable retains an existing nonempty stored file. Without a supplied value
@@ -776,6 +776,12 @@ renewal schedule. Lego 4.26 or later in major 4 puts connection options
 before the subcommand, uses `ec256`, and renews with `renew --dynamic`.
 Any other version fails the play with its observed version. Do not
 switch package repositories or build the client on the router.
+
+DNS-01 propagation checks use both authoritative servers and the public
+recursive resolvers `1.1.1.1` and `9.9.9.9`. The Cloudflare provider
+timeout is 2100 seconds. The zone's negative DNS cache lifetime is 1800
+seconds, so a cached NXDOMAIN can outlast Lego's 120-second default.
+The longer timeout permits that cache to expire without disabling checks.
 
 Renewal: cron runs `/usr/local/sbin/kanidm-acme renew` at 17 minutes
 past 03:00 and 15:00 (`/etc/cron.d/kanidm-acme`). It uses the persisted
@@ -875,7 +881,7 @@ Expect `true`. Check the IPv6 backend with the bracketed address
 `[fd26:a8:4000::70]:8443`.
 
 Prove real port `443` from a LAN-side source. From the Proxmox host on
-`vmbr3` (`192.168.0.254/24`):
+`vmbr2` (`192.168.0.254/24`):
 
 ```
 curl --fail --silent --show-error \
@@ -921,15 +927,16 @@ over a database with no readable configuration. A domain rename breaks
 WebAuthn credentials, OAuth/OIDC clients, and SPNs. It requires an
 operator-driven `kanidmd domain rename` under separate authorization.
 
-Acceptance state, observed on the current stage: the DNS answers, the
-loaded PF rules, and the dual-stack `443` translation. The translation
-proof used temporary plain HTTP fixtures that are now removed. A
-disposable fixture confirmed the token and email retention on an
-env-less rerun, with unchanged checksums, ownership, and mode `0440`.
-The full play stops at the intended missing-credential guard. It
-installs `lego` 5.6.0 and `curl`, creates the credential directories,
-and leaves the service disabled with no database, certificate, or
-server configuration.
+Acceptance state, observed on the current stage on 2026-11-11:
+the staging DNS answers match the jail addresses and preserve the wildcard.
+The staging ACME issuance passed. Let's Encrypt issued the production
+certificate, which expires on 2027-02-09. The service runs with that
+trusted certificate. Direct IPv4 and IPv6 backend checks pass.
+LAN-side IPv4 and IPv6 requests through port `443` return `true`.
+The browser loads the canonical sign-in page over trusted TLS through
+a temporary SSH tunnel from the Proxmox staging interface. No certificate
+verification bypass was used. The renewal cron entry is installed.
+Public DNS has no SSO A, AAAA, or remaining challenge TXT record.
 
 A disposable jail ran the real Kanidm 1.11.0 binary with temporary CA
 certificates: 117 assertions passed. They covered certificate rotation,
@@ -938,10 +945,8 @@ expired rejection, rollback, stopped-jail deployment, packaged rc startup,
 read-only configuration/TLS, private runtime state, and gzip JSON backups.
 The disposable jail, mounts, aliases, certificates, and database were removed.
 
-The production ACME chain, enabled staging service, trusted TLS through
-LAN port `443`, browser sign-in surface, Tailscale path, and production
-renewal remain unexercised. Missing credentials block issuance and service
-enablement. The disposable checks do not replace these live acceptance checks.
+The Tailscale path and an actual production renewal remain unexercised.
+The disposable checks do not replace these live acceptance checks.
 
 ## PXE Network Boot
 

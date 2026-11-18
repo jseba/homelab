@@ -4,6 +4,7 @@
 #
 # - Josh (Admin account): 
 #     age1yubikey1q0nn4p5el8lkqtts8s3072hkzyp4xtvr7tdl6upx37zj86cvxy9zq06ny6k
+#     age1se1qtcheq7gnzdrthdvya5ar5wg5efum3ffqgvpfq4csyd0axrt2uf7kcn0cl7
 #
 # - Recovery account:
 #     age1mju766ldgsckve77429thwsfm59nkj3ref5qcm2nmuqqtyl72e9s4qttk3
@@ -12,5 +13,6 @@
 creation_rules:
   - path_regex: '\.sops\.(yml|yaml|json|crt|key)$'
     age: >-
+      age1se1qtcheq7gnzdrthdvya5ar5wg5efum3ffqgvpfq4csyd0axrt2uf7kcn0cl7,
       age1yubikey1q0nn4p5el8lkqtts8s3072hkzyp4xtvr7tdl6upx37zj86cvxy9zq06ny6k,
       age1mju766ldgsckve77429thwsfm59nkj3ref5qcm2nmuqqtyl72e9s4qttk3

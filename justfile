@@ -1,7 +1,9 @@
 set working-directory := "ansible"
 set positional-arguments
 
-export SOPS_AGE_KEY_CMD := env("SOPS_AGE_KEY_CMD", "age-plugin-yubikey --identity")
+# SOPS loads Secure Enclave identities from its standard age keys file on macOS.
+# Keep the YubiKey identity available as a fallback on every platform.
+export SOPS_AGE_KEY_CMD := "age-plugin-yubikey --identity"
 
 # List available commands.
 default:

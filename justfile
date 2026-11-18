@@ -23,6 +23,10 @@ ansible-inventory *args:
 ansible-galaxy *args:
     @ansible-galaxy "$@"
 
+# Manage Kanidm identities with OpenTofu.
+kanidm-tofu *args:
+    @bash ../tofu/kanidm/tofu.sh "$@"
+
 # Create or edit encrypted files with the same age identity command.
 sops *args:
     @sops "$@"

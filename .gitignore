@@ -13,3 +13,13 @@ devenv.local.yaml
 *.retry
 /ansible/secrets.yml
 /ansible/*.local.yml
+
+# OpenTofu local runtime files.
+.terraform/
+*.tfstate
+*.tfstate.*
+.terraform.tfstate.lock.info
+*.tfplan
+crash.log
+crash.*.log
+/tofu/kanidm/.plans/

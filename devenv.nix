@@ -11,6 +11,7 @@
     # Infrastructure tools.
     ansible
     just
+    opentofu
 
     # Development tools.
     bun
@@ -45,6 +46,7 @@
       helm version --short
       kubectl oidc-login --version
       kubeseal --version
+      tofu version
       sops --disable-version-check --version
       age --version
       jq --version

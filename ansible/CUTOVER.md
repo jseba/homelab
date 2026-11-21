@@ -2,18 +2,24 @@
 
 ## Purpose and authority
 
-This SOP promotes the FreeBSD staging router, migrates Omada, and transfers the retired Proxmox host to the target cluster.
-The [staging runbook](README.md) covers deployment details. This SOP covers the production transition.
-Creating this SOP does not authorize its execution.
+Phase 1 is complete. This SOP records that status and retains gates for the pending Omada migration and any later Proxmox host transfer.
+The [operations and isolated rebuild runbook](README.md) covers routine convergence.
+Creating or updating this SOP does not authorize execution of any remaining phase.
 
-Run each phase as a separate change. Start the next phase only after the operator accepts the current phase.
-Keep the old Proxmox host available until phase 2 passes. Phase 3 ends the immediate rollback path to its VMs.
+Run each remaining phase as a separate approved change. Start the next phase only after the operator accepts the current phase.
+Keep the existing hosts and services available until their dependencies are discovered and phase 2 passes. Host removal/reinstallation ends the immediate rollback path to its VMs.
 
 | Phase | Result | Required gate |
 |---|---|---|
-| 1 — Router promotion | The FreeBSD router serves the production LAN and WAN | Client validation passes before Omada migration |
-| 2 — Omada migration | The new router's Omada jail manages all intended devices | Device and client validation passes before host retirement |
-| 3 — Proxmox host transfer | The retired host joins the FreeBSD router's cluster | Source removal and target membership both pass validation |
+| 1 — Router promotion (completed; historical) | FreeBSD serves production; OPNsense is out of service | Preserve operator acceptance; do not rerun the promotion |
+| 2 — Omada migration (pending) | The router's Omada jail manages all intended devices | Separately approved window; device and client validation before source retirement |
+| 3 — Proxmox host transfer (requires rediscovery/replan) | An independently approved host joins the intended target cluster | Prove no live router/controller dependency; source and target validation |
+
+## Current status
+
+The operator reports that the FreeBSD router has been primary for more than 72 hours with no noticeable client differences. Phase 1 used a no-cable-change evaluation beside OPNsense on the existing infrastructure; OPNsense is now out of service. The router has **not** moved to the new Proxmox cluster. This operator report is not a claim that every historical lab or checklist item below was repeated in production.
+
+Omada service/data/device migration awaits the next maintenance window. This cleanup does not restore a controller backup, adopt or migrate devices, change the source reservation, or shut down the old controller. Phase 3's earlier assumption that the router already ran in the target cluster is invalid: rediscover dependencies and replan before authorizing any host transfer.
 
 ## Maintenance record
 
@@ -34,7 +40,7 @@ Record actual values before the relevant phase. Repository values describe inten
 | Reused host | Final hostname, management address/prefix/gateway/DNS, Corosync addresses, NIC/bridge map, selected installation disks |
 | Acceptance | Observed result for each validation item, unresolved faults, operator decision, next phase authorization |
 
-1. Schedule the maintenance window with a local operator available for cable changes.
+1. Schedule each remaining phase's maintenance window with a local operator and independent console access; establish whether any physical changes are actually required.
 2. Record the stop limits before the outage starts.
 3. Preserve a management path that does not depend on Tailscale, DNS, or the Omada controller.
 4. Download required packages, installation media, and recovery instructions before the outage.
@@ -42,19 +48,17 @@ Record actual values before the relevant phase. Repository values describe inten
 6. Freeze unrelated network, firmware, controller, and cluster changes until each phase passes.
 7. If a required input or validation result is missing, stop before the next disruptive action.
 
-CAUTION: Never connect both routers' production LAN interfaces to the same broadcast domain.
-Duplicate gateway addresses or DHCP replies can disconnect clients and hypervisors.
+CAUTION: Never enable duplicate production gateways, DHCP servers, or router advertisements on the same broadcast domain. OPNsense is out of service; this document does not authorize reactivation.
 
-CAUTION: Never shut down the old Proxmox host during phases 1 or 2.
-Its Omada VM and other dependencies must remain available until migration passes.
+CAUTION: Do not shut down or retire an existing Proxmox host while it supports the production router, source Omada controller, or any other live dependency. Phase 2 acceptance alone does not prove a host is safe to retire.
 
-## Phase 1 — Cut over the router
+## Phase 1 — Router promotion (completed; historical, do not rerun)
 
-### Entry gate and recorded topology
+### Recorded configuration and evidence limits
 
-Approve the outage and retain independent console access to both Proxmox hosts and both routers. Do not depend on the router or an Omada-managed switch for console access. Record the operators, start time, rollback deadline, and observation window in the maintenance record. Keep the source Omada controller and its AP network available throughout this phase.
+The original plan assumed cable transfer to another hypervisor; that was not the executed phase 1 topology. The operator instead deployed beside OPNsense on existing infrastructure without cable changes. Do not replay the former readdressing, temporary host-route, cable-transfer, seed, or promotion steps.
 
-The repository records these production values. They are intended values, not evidence of the live network:
+The repository records these production values. They are intended values, not independent evidence of the live network:
 
 | Item | Production value |
 |---|---|
@@ -70,136 +74,29 @@ The repository records these production values. They are intended values, not ev
 | Omada | `172.16.0.69`, `fd26:a8:6010::69` |
 | Kanidm | `172.16.0.70`, `fd26:a8:6010::70`, backend TCP `8443` |
 
-Record the actual VM IDs, host names, VM NIC MAC addresses, and Proxmox bridge membership. Record VLANs, physical switch ports, and cable labels. Trace `vtnet0` to the target WAN port and `vtnet1` to the target LAN port. The repository does not establish the physical port numbers. Record both source router cables and their original ports for rollback. Record the current source Omada endpoint and AP reachability rather than assuming that the reserved `172.16.48.2` is its active endpoint.
+Inventory identifies VM `4000` on `pve1` at `172.16.228.2`. It does not establish physical port numbers, bridge membership, or new-cluster placement. Record actual VM/host identities, MACs, VLANs, switch ports, bridges, and independent management paths before any future topology change. Discover the source Omada endpoint rather than assuming reserved `172.16.48.2` is its runtime address.
 
-The inventory describes `vmbr2` as the isolated staging LAN and `192.168.0.1` as the staging router address. Verify its live bridge members and isolation before using it. The recorded staging WAN address `172.16.1.186` is a DHCP lease, not a production management address. It overlaps the production LAN. Disconnect the staging WAN from the old production LAN before changing the router LAN address. Do not connect a temporary WAN whose subnet overlaps `172.16.0.0/16` or `fd26:a8:6010::/56`.
+Historical isolated staging used `192.168.0.1`, an opt-in `vmbr2` jump path, and WAN DHCP lease `172.16.1.186`. Those are lab addresses, not current production management. Verify isolation before a rebuild; never connect a staging WAN whose subnet overlaps the intended LAN.
 
-Record the source WAN MAC, DHCP client identity, ISP lease, IPv6 mode, prefix and any ISP authorization requirements. Record the target WAN MAC and client identity. Verify with the ISP or an approved maintenance procedure that the target can obtain service. The target requests WAN DHCPv4 and IPv6 RA/DHCPv6, including a prefix-delegation request. It does not delegate that prefix downstream. Record the expected IPv6 outcome and an explicit decision if the ISP does not provide it. Production PF blocks private and bogon WAN sources and closes WAN SSH. A private test WAN does not prove the production WAN path.
+Any future WAN migration must separately establish ISP identity/lease requirements, IPv4 and IPv6 routes, package/resolver access, and rollback. A private lab WAN is not production WAN proof. Any router rollback must reconcile active DHCPv4/DHCPv6 leases and reservations before restoring another server; the migration did not import the source lease database. Preserve the LDAP collision fix at `172.16.48.6` and verify consumers.
 
-Before the outage, inventory current DHCPv4 and DHCPv6 leases, static addresses and reservations. The target dnsmasq lease database does not import the source database. Reconcile every active or unexpired source lease against target allocation, including sleeping clients. Release or quarantine clients that cannot safely renew, or wait for their actual leases to expire while preventing their return. Do not rely only on the configured two-hour default. Reserve or exclude occupied addresses before service resumes. Apply the same reconciliation in reverse before rollback. Compare all 29 reservations with the live network. The target assigns `ldap` to `172.16.48.6`; the source export collided with `access` at `172.16.48.5`. Verify the LDAP host and its consumers use the intended address before cutover.
+The full convergence order is `freebsd_system`, then `router_network`, then bhyve/Bastille and service roles. `router_network` is the connectivity-changing boundary. Before a network migration, retain independent console access and ensure required packages/jail releases are installed and upstream/resolver access works for later network-dependent tasks. Detached activation does not make arbitrary tagged subsets safe. Service-only tags assume system, network, and jail prerequisites already converged.
 
-Record target service enablement, Tailscale authentication and route approvals, and Kanidm certificate and secret prerequisites if enabled. Verify the source Tailscale router will stop advertising before the target advertises production routes. Before disconnecting staging WAN, verify `dhcpcd`, Bastille, and the jail release are present. Verify all packages required by the network and Bastille roles are present. A full production convergence can require Internet access and credentials, including certificate issuance. Do not assume an isolated stage can download them.
+### Current operations, not promotion
 
-### Readdress the isolated target
+Routine convergence uses the direct production inventory at `172.16.0.1`:
 
-CAUTION: Never connect both production gateways, DHCP servers, or IPv6 router advertisements to the same LAN. Keep the old router on the separate production LAN while the target is isolated. Keep the target WAN disconnected from that LAN.
+```sh
+just ansible-playbook router.yml
+```
 
-1. Verify the target VM console works and `vmbr2` has no physical or virtual path to the production LAN. Record its current bridge members and addresses.
-2. Verify the target WAN is disconnected from the overlapping staging upstream. Verify the source gateway and source Omada remain reachable on the separate production LAN.
+No cutover-confirmation flag, staging address override, or `-e @staging.yml` is needed. This is not authorization to rerun a transition. Use the [isolated rebuild instructions](README.md#isolated-rebuild-only) only for a verified isolated target.
 
-   Physical disconnection does not clear a lease or a connected route. On the target VM console, record the current WAN addresses, DHCP client state, and routes:
+Do not run `bootstrap.yml` for routine production convergence or after a hypervisor reboot. Its firstboot seed deliberately remains `router-staging` at `192.168.0.1/24` for isolated rebuild safety. Do not rearm `/firstboot` on production. A runtime staging alias loss is not a reason to refresh the seed.
 
-   ```sh
-   ifconfig vtnet0
-   service dhclient status vtnet0
-   service dhcpcd status
-   netstat -rn -f inet
-   netstat -rn -f inet6
-   ```
+### Validation reference (not a record of executed production checks)
 
-   Stop the WAN DHCP clients before removing their addresses. Run the commands as root on the VM console. If a service is already stopped, record that state:
-
-   ```sh
-   service dhclient forcestop vtnet0
-   service dhcpcd stop
-   ```
-
-   Record and remove each staging non-link-local address from `vtnet0`. Use the exact address reported by `ifconfig`, not the example lease in inventory:
-
-   ```sh
-   ifconfig vtnet0 inet <recorded-staging-ipv4> -alias
-   ifconfig vtnet0 inet6 <recorded-staging-ipv6> -alias
-   ```
-
-   Omit the IPv6 command if no non-link-local IPv6 address exists. Retain the link-local address. Removing an address normally removes its connected route. Inspect the routing tables again. For each remaining staging WAN route, identify its destination and gateway before removal. Do not remove LAN or management routes. For example, remove only a recorded staging WAN default route:
-
-   ```sh
-   route -n delete -inet default
-   route -n delete -inet6 default
-   ```
-
-   Run only the command for the address family with a remaining staging WAN default. For another recorded staging WAN network route, use `route -n delete -inet -net <recorded-network/prefix>` or the `-inet6` equivalent. Verify that no staging WAN address or route overlaps either production LAN prefix.
-
-   The base DHCP client can reuse unexpired leases from its lease file. If `/var/db/dhclient.leases.vtnet0` exists, preserve it outside the active filename before starting DHCP on the ISP network:
-
-   ```sh
-   test ! -e /var/db/dhclient.leases.vtnet0.staging-cutover &&
-     mv /var/db/dhclient.leases.vtnet0 /var/db/dhclient.leases.vtnet0.staging-cutover
-   ```
-
-   Stop if the backup filename already exists. Do not delete the preserved lease file. The network role can start the IPv6 client again while WAN is disconnected. Verify that no staging WAN addresses or overlapping routes return before cable transfer.
-3. On the target Proxmox host, choose an unused production LAN address for temporary management. The following commands use `172.16.0.254`; first verify it is unused on both networks and absent from existing host configuration. Verify no existing host route for `172.16.0.1/32` will be replaced. Stop if these conditions are not true.
-4. From the target Proxmox host, add the runtime-only management address and a host route. Do not add a second `172.16.0.0/16` connected route to `vmbr2`:
-
-   ```sh
-   sudo ip address add 172.16.0.254/32 dev vmbr2
-   sudo ip route add 172.16.0.1/32 dev vmbr2 src 172.16.0.254
-   ```
-
-   These commands assume the recorded isolated bridge is `vmbr2`. Use the recorded bridge instead if it differs. The `/32` route selects the target gateway only. The address and route are not persistent. Keep independent console access.
-
-5. From the repository root, start only the network role through the existing staging jump path:
-
-   ```sh
-   just ansible-playbook router.yml --tags router_network -e router_cutover_confirmed=true
-   ```
-
-   Do not pass `-e @staging.yml` or other staging overrides. Production is the host variable default. The confirmation variable is required. The role installs the managed network and PF configuration, then starts a detached activation. That script removes the staging bridge address. The in-band sentinel and reconnect tasks run afterward, so this first Ansible command can lose SSH or fail before it finishes. Detached activation does not make the SSH session survive.
-
-6. On the VM console, inspect `/var/db/freebsd_router/activation.status` and `/var/log/freebsd_router-network.log`. Wait for `done rc=0`. If the status says `failed`, or remains incomplete, stop and resolve the reported step through the console.
-7. From the target Proxmox host, connect to `172.16.0.1` through the isolated bridge. Verify `bridge0` owns the production addresses and `vtnet1` has no stale staging address. If SSH fails, use the console to diagnose. Do not fall back to the old private WAN lease.
-8. From the repository root, rerun the network role against the new address:
-
-   ```sh
-   just ansible-playbook router.yml --tags router_network -e router_cutover_confirmed=true -e router_staging_addr=172.16.0.1
-   ```
-
-   This override changes the existing jump destination, not the router LAN configuration. Require a successful play and `done rc=0`. Stop if the target cannot reconnect or PF activation fails.
-
-9. Inspect the VM console for stale `192.168.0.1` on `vtnet1` or `bridge0` and remove the cause before connecting production. The network role removes managed cloud network fragments, but unrelated aliases on `vtnet1` can remain. Review `/etc/rc.conf`, `/etc/rc.conf.d/network`, `/etc/rc.conf.d/routing`, and firstboot/nuageinit state. Do not rearm `/firstboot` or consume the old staging seed.
-
-10. While both target interfaces remain isolated, converge the Bastille jail network addresses:
-
-   ```sh
-   just ansible-playbook router.yml --tags bastille -e router_cutover_confirmed=true -e router_staging_addr=172.16.0.1
-   ```
-
-   Verify the play succeeds. Inspect `bastille list` and each enabled jail's `vnet0` and default routes from the VM console. Verify production jail addresses and the dnsmasq pool-link alias match the table. Stop if a jail fails to start or a required package or jail release is absent. The service roles have not yet changed their listeners and configuration. The LAN outage continues until full convergence succeeds after cable transfer. Do not use this isolated step to activate production Tailscale advertisements.
-
-Do not run `bootstrap.yml` during cutover. It can refresh the staging seed and VM NIC settings and restore the staging bridge alias. The old seed remains a risk if firstboot is rearmed. Arrange a permanent, independently reachable management path after cutover. The temporary `/32` route is not a substitute for persistent management.
-
-### Transfer the cables and converge services
-
-1. Stop or disconnect the old router WAN and LAN. Keep its VM stopped and disable its automatic start. Record the VM ID, host, stop state, and previous autostart setting. Do not shut down the whole source Proxmox host or the Omada controller.
-2. Verify that the old gateway, DHCP server, and IPv6 router advertisements cannot reach the production LAN. Verify that the source Omada controller remains reachable on that LAN.
-3. Move the labeled production WAN cable to the recorded target WAN port. Move the labeled production LAN cable to the recorded target LAN port. Preserve the independent console path. Verify the Proxmox bridge and VLAN mapping matches the recorded topology.
-4. From the target VM console, start the WAN DHCP clients after connecting the ISP cable:
-
-   ```sh
-   service dhclient forcestart vtnet0
-   service dhcpcd restart
-   ```
-
-   The first command obtains WAN DHCPv4. The second restarts the configured IPv6 RA/DHCPv6 client. Verify the ISP lease and default route. Resolve ISP MAC or DHCP identity restrictions before proceeding. Verify the required IPv6 WAN address, route and ISP behavior. Do not treat a prefix-delegation response as downstream delegation.
-
-   Verify Internet access and the host bootstrap resolver before the full play. The `freebsd_system` role runs before the DNS jails converge. It writes `/etc/resolv.conf` and `/etc/resolv.conf.bootstrap` with the configured public bootstrap resolvers. Its DHCP exit hook restores that resolver after lease events. From the console, inspect those files and query a public name. If resolution or package access fails, diagnose WAN routes, PF, resolver reachability and ISP service before continuing. Do not depend on the not-yet-converged jail DNS.
-5. Verify the source Tailscale advertisements are withdrawn and approve target production routes and exit-node behavior. The full production play can advertise them as soon as its Tailscale role runs. Do not run the play while the source still advertises conflicting routes. From the repository root, run the full production play through the proven target jump path:
-
-   ```sh
-   just ansible-playbook router.yml -e router_cutover_confirmed=true -e router_staging_addr=172.16.0.1
-   ```
-
-   Do not pass staging extra-vars. This run applies production service configuration after the network and Bastille roles. Supply existing authorized secrets by the repository's normal secure method. Stop on any failed or stalled task. Do not record credentials in the maintenance record.
-
-   A staged Omada graceful stop previously waited more than ten minutes. If Omada blocks convergence, stop and investigate. Do not force-kill it or power-cycle its jail or VM as a presumed safe recovery.
-   After convergence, open `https://172.16.0.69:8043/` from the LAN. Expect the fresh target setup page. Do not import production controller data or adopt APs in this phase.
-6. Verify the full play succeeded. Keep the source Omada controller active. Do not migrate APs in this phase. Record the target production management path. Before removing the temporary `/32` address and route, prove the replacement path from an independent session. Then remove only the temporary entries added in this procedure, not existing host routes or addresses.
-
-   Verify the approved permanent management route is configured to survive a target Proxmox host reboot. Preserve independent console access while changing host networking. Do not reboot the Proxmox host for this check.
-
-### Validate the router and clients
-
-Record command results, timestamps and the client used. On the router console, run:
+Retain these checks for a separately approved validation window or future change plan. They do not authorize a reboot, lease renewal, or topology change, and are not evidence that the operator's phase 1 observation exercised every item. Record command results, timestamps, and the client used. Router-console inspection commands:
 
 ```sh
 ifconfig vtnet0
@@ -234,21 +131,21 @@ Verify `10.0.0.0/8` destinations and the existing authentication route work from
 
 Verify the target Tailscale node is authenticated and its approved `172.16.0.0/12` and exit-node advertisements match the maintenance decision. From an authorized tailnet client, reach a LAN service and exercise the exit node if enabled. Verify return traffic works and the source does not advertise conflicting routes. Verify APs still reach the source Omada controller and remain connected. Do not judge the new controller migration in this phase.
 
-Schedule a production reboot inside the approved outage, with console access and the old router still isolated. Before reboot, verify the seed cannot reapply staging and that the target management path will survive. Reboot only the target router VM. Repeat the bridge, WAN, PF, enabled-jail, DHCP, DNS, client routing and Tailscale checks after boot. Verify no staging alias or configuration returned. If the temporary host route disappears after a Proxmox reboot, use the permanent management path or console. Do not rerun bootstrap to restore access.
+Reboot persistence is a useful acceptance gate for a future approved outage, not an instruction to reboot now. Require console access, verified backups, a persistent management path, and assurance that the seed cannot reapply staging. Repeat bridge, WAN, PF, jail, DHCP, DNS, routing, and Tailscale checks after any approved router reboot. Do not reboot the hypervisor or rerun bootstrap as a shortcut.
 
-### Stop, rollback, and acceptance
+### Historical acceptance and future recovery
 
-Stop on duplicate gateway or DHCP responses, unresolved lease collisions, or loss of console access. Stop on unexpected WAN identity, failed activation, missing required IPv6, failed service convergence, or loss of source Omada connectivity. Stop before moving to phase 2. Record the fault and decision.
+The operator's completed phase 1 observation is recorded above. Preserve detailed acceptance evidence and exceptions in the external maintenance record; do not manufacture command results from the observation report.
 
-Before rollback, isolate the target WAN and LAN and stop its production DHCP, RA and Tailscale advertisements. Keep the target isolated while it retains production addresses. Reconcile leases issued by the target against the old server database. Release or quarantine clients, or wait for their actual leases to expire before restoring old DHCP. Restore the recorded source WAN and LAN cables. Restore the old router VM and its recorded autostart setting only after the target is isolated. Verify the old gateway, WAN, DHCP, DNS, AP connectivity and client paths. Do not power off or rebuild the source Proxmox host as a router rollback. If leases conflict or ISP authorization changed, keep both routers isolated. Resolve the condition through the console and ISP procedure before the source router resumes.
+Stop any future change on duplicate gateway/DHCP responses, unresolved lease collisions, failed network activation, loss of console access, failed required WAN/service behavior, or loss of source Omada connectivity. Recovery requires a fresh plan for the actual no-cable-change topology, not the superseded cable-transfer rollback. Isolate conflicting router advertisements/services and reconcile leases before restoring an old server. Do not power off or rebuild a host as a router rollback.
 
-Accept phase 1 only after the required checks and reboot pass during the recorded observation window. Record the results, exceptions, start and end times, operator, and approver signature. Keep the old router stopped and its autostart disabled after acceptance. Begin phase 2 only after this acceptance.
+Phase 2 still requires separate approval, a current baseline, and the gates below.
 
 ## Phase 2 — Omada controller migration
 
 ### Entry gate and inventory
 
-Start only after Phase 1 acceptance. The production router and its LAN must pass the Phase 1 tests. The source controller and every managed device must remain reachable on that LAN. Keep the independent management path available.
+Phase 1 is complete, but migration remains pending and requires its own approved window. Establish a current production-router/client baseline using the validation reference above and record any unresolved checks or exceptions. The source controller and every managed device must remain reachable. Keep independent management access; do not infer migration acceptance from routine router convergence.
 
 Record these items in the maintenance record before migration:
 
@@ -306,7 +203,7 @@ If target UI recovery is not possible, restore the compatible source controller 
      server: 172.16.0.69
    ```
 
-   Apply both changes together with the persistent production Ansible access path, inventory, and variables established in Phase 1. Do not use the staging override. Removing the reservation also removes its generated static DNS record. Do not make this change during staging.
+   Apply both changes together using `just ansible-playbook router.yml` with the direct production inventory. Service-only tags require already-converged system, network, and jail prerequisites. Do not use the staging override. Removing the reservation also removes its generated static DNS record. These changes are Phase 2 retirement work only, not part of this cleanup.
 4. Query `omada.int.jseba.dev` through the production client DNS path after caches expire or are cleared. The A answer must be `172.16.0.69`, not the source address. Open the target UI by that name and verify device connectivity again. If DNS, the UI, or device connectivity fails, stop retirement. Restore the recorded DNS and reservation configuration through the same Ansible path as appropriate. Do not proceed to Phase 3 until the fault is resolved.
 5. Record the final device count, client and DNS results, observation window, source service state, and backup location. Obtain signed Phase 2 acceptance before Phase 3.
 
@@ -316,7 +213,7 @@ References: [TP-Link controller migration](https://www.tp-link.com/us/document/1
 
 ### Entry gate and maintenance record
 
-Do not start until phases 1 and 2 have signed acceptance. Their observation windows must have passed. Keep the new router and Omada controller in service throughout this phase. The repository identifies the router as VM `4000` on `pve1` at `172.16.254.1`. Verify the live identities before work. Do not stop, move, reboot, or alter that VM or its host.
+Do not start until phases 1 and 2 have recorded acceptance and their observation windows have passed. **Rediscovery and replan are required before authorizing this phase:** the router remains on existing infrastructure, not the new target cluster. Inventory identifies VM `4000` on `pve1` at `172.16.228.2`; verify live placement, cluster membership, and the source Omada host. If the proposed retiring host supports the router or another live dependency, stop: the procedure below cannot be executed unchanged. Any prerequisite workload relocation requires its own approved plan. Keep the production router and accepted Omada service in operation; do not stop, move, reboot, or alter their VM or host under this phase.
 
 Record these values in the maintenance record before changes:
 
@@ -387,7 +284,7 @@ The removal and reinstall boundary is irreversible without recovery from backup.
 6. Reboot the reinstalled host. Verify its identity, time synchronization, network configuration, and console access after reboot.
 7. Verify that the new installation has no guests and no active connection to old shared guest storage. Joining overwrites `/etc/pve` and inherits the target storage configuration. Do not restore old `/etc/pve` wholesale.
 8. Inspect the target storage configuration and node restrictions before joining. Plan any required node restrictions and local storage mapping so the new node cannot access unavailable or source-cluster guest storage.
-9. Verify the target member's identity, cluster membership, version compatibility, and SHA-256 API certificate fingerprint through a trusted independent channel. `pve1` at `172.16.254.1` is a candidate only after this confirmation.
+9. Verify the target member's identity, cluster membership, version compatibility, and SHA-256 API certificate fingerprint through a trusted independent channel. Do not infer target membership from the router's `pve1` inventory entry.
 10. Verify firewall and routing allow SSH TCP 22 and Corosync UDP 5405–5412 between cluster nodes. Verify TCP 8006 API access to the selected member. Verify connectivity on all configured Corosync links. Use the target's approved firewall policy.
 
 ### Join the existing target cluster
@@ -419,7 +316,7 @@ The removal and reinstall boundary is irreversible without recovery from backup.
 
 On both clusters, run `pvecm status` and `pvecm nodes`. Verify the source is quorate without the retired node. Verify the target is quorate and lists the reinstalled node and its existing members. Verify the new node reports the intended target cluster. Review target storage availability and node restrictions before enabling access. Do not automatically restore or start retired guests. Restore an archived guest only under a separate approved plan with a unique guest ID and safe storage isolation.
 
-Verify that the router VM remains running on its original target host. From a LAN client, renew a DHCP lease and verify the expected gateway and DNS. Resolve an internal name and an external name. Verify Internet access and the expected ad-filtering behavior. Verify Omada devices remain connected to the target controller. Record results and the observation window.
+Verify that the router VM remains running on its independently recorded production host, which is not assumed to be a target-cluster member. From a LAN client, under the approved validation plan, renew a DHCP lease and verify the expected gateway and DNS. Resolve an internal name and an external name. Verify Internet access and expected ad filtering. Verify Omada devices remain connected to the accepted target controller. Record results and the observation window.
 
 If any validation fails, stop. Preserve evidence and retain the backups. Before source removal, restore service through the approved source recovery plan. After removal or reinstall, recover required guests and host data from tested backups onto an approved isolated host. Do not boot the old cluster configuration or blindly rejoin the source. Escalate quorum, storage, or identity errors before further changes.
 
@@ -431,7 +328,7 @@ Record the operator, approver, start and end times, and observation window. Reco
 - [Production service values and reservations](host_vars/router.yml)
 - [Staging overrides](staging.yml)
 - [Management inventory](inventory.yml)
-- [Production authorization guard](router.yml)
+- [Router prerequisites and validations](router.yml)
 - [Network activation tasks](roles/router_network/tasks/main.yml)
 - [Detached network activation](roles/router_network/templates/apply-network.sh.j2)
 - [Bastille address configuration](roles/bastille/tasks/configure.yml)

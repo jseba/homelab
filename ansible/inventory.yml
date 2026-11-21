@@ -1,35 +1,35 @@
 ---
-# Inventory for the FreeBSD staging-router bootstrap.
+# Inventory for the production FreeBSD router and isolated rebuild bootstrap.
 # The `routers` group is the contract used by the services roles and
 # host_vars/router.yml; host `router` is the only router host and no aliases
 # are defined. This file stays self-contained so it can also be used alone
 # via -i.
 #
-# No `become` is set for the router host: the guest has no privileged ansible
-# account until bootstrap.yml has staged the seed.
+# Router privilege escalation is declared by router.yml. The isolated rebuild
+# seed provisions the ansible account before that playbook can manage a guest.
 
 all:
   vars:
     # Controller identity. Used for the hypervisor login, the ProxyCommand
     # jump below, and (after bootstrap) the router itself. bootstrap.yml only
     # ever reads the .pub half; the private key never leaves this workstation.
-    bootstrap_private_key_path: /home/josh/.ssh/ansible@ops.jseba.dev
+    bootstrap_private_key_path: "{{ lookup('ansible.builtin.env', 'HOME') }}/.ssh/ansible@ops.jseba.dev"
     ansible_ssh_private_key_file: "{{ bootstrap_private_key_path }}"
     ansible_user: ansible
     # Use only the declared key, not extra agent identities that exhaust MaxAuthTries.
     ansible_ssh_common_args: -o IdentitiesOnly=yes
 
-    # Hypervisor used as jump host and bootstrap target.
+    # Existing hypervisor used for isolated rebuild bootstrap and optional SSH jump.
+    # This is not a declaration that the router moved to the new Proxmox cluster.
     proxmox_jump_host: 172.16.228.2
 
-    # Router connectivity. Prefer the staging LAN behind the hypervisor
-    # (the vtnet0 WAN DHCP lease is ephemeral); flip to false for direct WAN
-    # access while the lease lasts.
-    router_via_jump: true
+    # Normal management goes directly to the production LAN gateway.
+    # staging.yml explicitly selects the isolated rebuild jump path instead.
+    router_via_jump: false
     router_staging_addr: 192.168.0.1
-    router_direct_addr: 172.16.1.193
+    router_direct_addr: 172.16.0.1
 
-    # --- bootstrap gates (consumed by ansible/bootstrap.yml) ---
+    # --- isolated firstboot/rebuild gates (ansible/bootstrap.yml, not convergence) ---
     bootstrap_hostname: router-staging
     bootstrap_snippets_storage: local            # must list under `pvesm status --content snippets`
     bootstrap_user_snippet: bootstrap-4000-user-data.yml
@@ -44,8 +44,8 @@ all:
     router_proxmox_cpu: host
     bootstrap_set_virtio_queues: true            # pin net0/net1 queues= below; changes only while the VM is stopped (running VM with pending change fails the run)
     router_virtio_queues: 4                      # whole number 1..(cores*sockets) from live config; VM4000: 4 vCPUs; active at next VM start
-    bootstrap_manage_vmbr2: true                 # runtime-only staging alias on the hypervisor
-    bootstrap_vmbr2_addr: 192.168.0.252/24       # NOT persisted; rerun bootstrap after hypervisor reboot
+    bootstrap_manage_vmbr2: false                # staging.yml opts into the runtime-only rebuild alias
+    bootstrap_vmbr2_addr: 192.168.0.252/24       # NOT persisted; only needed for the isolated jump path
 
   children:
     proxmox:

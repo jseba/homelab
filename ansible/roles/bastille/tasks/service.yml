@@ -13,6 +13,14 @@
       Bastille jail '{{ bastille_service_name }}' must exist and be running before applying this service role.
       {{ bastille_service_jail_check.stderr | default('') }}
 
+- name: Configure selected jail resolver
+  ansible.builtin.template:
+    src: resolv.conf.j2
+    dest: "{{ router_bastille_root }}/jails/{{ bastille_service_name }}/root/etc/resolv.conf"
+    owner: root
+    group: wheel
+    mode: "0644"
+
 - name: Bootstrap pkg in selected jail when missing
   ansible.builtin.command:
     cmd: jexec {{ bastille_service_name }} env ASSUME_ALWAYS_YES=yes pkg bootstrap
@@ -30,14 +38,6 @@
     argv: [bastille, cmd, "{{ bastille_service_name }}", test, -x, "{{ item }}"]
   loop: "{{ bastille_service_binaries }}"
   changed_when: false
-
-- name: Configure selected jail resolver after package installation
-  ansible.builtin.template:
-    src: resolv.conf.j2
-    dest: "{{ router_bastille_root }}/jails/{{ bastille_service_name }}/root/etc/resolv.conf"
-    owner: root
-    group: wheel
-    mode: "0644"
 
 - name: Enable selected jail rc services
   ansible.builtin.lineinfile:

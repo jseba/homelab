@@ -1,11 +1,17 @@
-# Kosmos FreeBSD Router — Staging Runbook
+# Kosmos FreeBSD Router — Operations and Isolated Rebuild
 
-This repo migrates the OPNsense router services to a native FreeBSD 15.1
-router that Ansible manages. This document covers the **staging-only**
-deployment. Production cutover is **not** part of this runbook.
+Ansible manages the native FreeBSD 15.1 production router. Phase 1 is
+complete: the operator reports more than 72 hours as the primary router
+with no noticeable client differences, following a no-cable-change
+evaluation beside OPNsense on the existing infrastructure. OPNsense is
+out of service. The router has **not** moved to the new Proxmox cluster.
 
-For the production router cutover, Omada migration, and Proxmox host transfer,
-use [CUTOVER.md](CUTOVER.md). Production work requires separate approval.
+Routine convergence uses the production inventory directly. Isolated
+rebuild instructions and historical lab evidence are separate below.
+Omada service/data/device migration awaits the next maintenance window;
+this cleanup does not restore data, adopt devices, or shut down the old
+controller. [CUTOVER.md](CUTOVER.md) retains the later-phase gates.
+Documentation does not authorize their execution.
 
 ## Scope
 
@@ -17,36 +23,32 @@ The new router replaces the OPNsense services:
 - Unbound, the recursive DNS resolver
 - Tailscale
 
-The current source OPNsense router (`172.16.0.1`) stays unchanged. The stage
-runs on an isolated LAN. The stage never advertises production routes or the
-Tailscale exit node.
+The production management endpoint is `172.16.0.1`, without a Proxmox
+jump host (`router_direct_addr=172.16.0.1`, `router_via_jump=false`).
+An isolated rebuild deliberately starts as `router-staging` at
+`192.168.0.1/24`. Never apply staging overrides to the production router.
 
-The migration includes only the stage deployment. You must approve production
-cutover separately, after you disconnect the old gateway and DHCP server.
-
-The stage accepts a fresh DHCP lease database. Downstream DHCPv6 prefix
-delegation is removed. The LDAP host moves from `172.16.48.5` to `172.16.48.6`
-to fix a collision with `access`.
+The migration uses a fresh DHCP lease database and removes downstream
+DHCPv6 prefix delegation. The LDAP host address changes from `172.16.48.5`
+to `172.16.48.6` to fix a collision with `access`.
 
 ## Architecture
 
-The FreeBSD router runs as VM 4000 on Proxmox, host `pve1`
-(`172.16.254.1`). The VM has 4 CPUs, 12 GiB of RAM, and 60 GiB of storage
-from the `local-zfs` pool.
+Inventory identifies VM 4000 on Proxmox host `pve1` (`172.16.228.2`).
+The recorded VM sizing is 4 CPUs, 12 GiB of RAM, and 60 GiB of storage
+from `local-zfs`. This is not evidence of new-cluster placement or a
+physical bridge/port mapping; discover those before hypervisor work.
 
-| Interface | Purpose | Hypervisor bridge |
-|---|---|---|
-| `vtnet0` | WAN | `vmbr2` (old LAN) |
-| `vtnet1` | LAN | `vmbr2` (isolated) |
+The router uses `vtnet0` for WAN and `vtnet1` for LAN, with `vtnet1`
+carried by `bridge0`. The isolated rebuild overrides use a Proxmox jump
+path and a runtime-only `192.168.0.254/24` alias on `vmbr2`. Confirm that
+bridge's isolation before opting in. Production defaults do not manage
+that alias (`bootstrap_manage_vmbr2=false`).
 
-Source OPNsense and the stage are separate. The stage LAN bridge `bridge0`
-carries `vtnet1`.
+The historical staging jump host used `172.16.254.1`. That lab address
+is retained as historical context, not the current inventory endpoint.
 
-The route from the controller to the router goes through the Proxmox jump
-host. The Proxmox alias `vmbr2` has `192.168.0.254/24`. This alias is
-runtime-only, so rerun the bootstrap after a hypervisor reboot restores it.
-
-Service jails run under Bastille and use these addresses:
+Historical isolated staging service addresses (not production endpoints):
 
 | Service | IPv4 | IPv6 |
 |---|---|---|
@@ -57,8 +59,8 @@ Service jails run under Bastille and use these addresses:
 | omada | `192.168.0.69` | `fd26:a8:4000::69` |
 | kanidm | `192.168.0.70` | `fd26:a8:4000::70` |
 
-The LAN address is `192.168.0.1/24`, IPv6 `fd26:a8:4000::1/64`. This is the
-staging override. Production topology defaults (WAN and LAN interfaces,
+The isolated staging LAN address is `192.168.0.1/24`, IPv6
+`fd26:a8:4000::1/64`. Production topology defaults (WAN and LAN interfaces,
 addresses, pools, and jail addresses) live in `group_vars/routers.yml`.
 Network policy, system settings, and service application defaults live in
 their owning role defaults; migrated service data (static reservations, DNS
@@ -104,17 +106,24 @@ Enter the existing devenv environment and run commands from the repository root:
 cd /home/josh/Sources/kosmos
 ```
 
-The controller repo root is `/home/josh/Sources/kosmos`. The SSH inventory
-host is `router` under the `routers` group. It uses a ProxyCommand through
-the Proxmox jump host. The Python interpreter is `/usr/local/bin/python3.11`.
+The recorded Linux controller repo root is `/home/josh/Sources/kosmos`.
+The SSH inventory host is `router` under `routers`, connecting directly
+to production `172.16.0.1`. The Python interpreter is `/usr/local/bin/python3.11`.
 
 Before you deploy, the controller key pair must exist. The private key is at
 `/home/josh/.ssh/ansible@ops.jseba.dev`, and the matching `.pub` file must
 sit beside it. The collection install does not create this key.
 
+### Isolated rebuild only
+
+Do not run the seed/bootstrap path for routine convergence or after a
+hypervisor reboot. It deliberately retains the safe isolated
+`router-staging` hostname and `192.168.0.1/24` firstboot network; never
+rearm it on the production router.
+
 The image uses FreeBSD native `nuageinit` (NoCloud v2), not Python
-cloud-init. A first-boot console rearm is required when `nuageinit` was
-disabled or the guest lacks sudo. The seed console commands are:
+cloud-init. On an isolated rebuild target only, a first-boot console
+rearm is required when `nuageinit` was disabled or the guest lacks sudo:
 
 ```
 mount -u /
@@ -134,11 +143,17 @@ Install the collections before deployment:
 just ansible-galaxy collection install -r requirements.yml
 ```
 
-Run when seed or bootstrap work is needed, or after a hypervisor reboot:
+For an isolated rebuild whose VM/bridge identities and isolation have
+been verified, opt in explicitly:
 
 ```
-just ansible-playbook bootstrap.yml
+just ansible-playbook bootstrap.yml -e @staging.yml
 ```
+
+`staging.yml` sets `router_via_jump=true` and
+`bootstrap_manage_vmbr2=true`. A lost staging runtime alias after a
+hypervisor reboot needs a separately scoped alias repair or console
+access, not a seed refresh.
 
 If the NIC queue values need a change, stop VM 4000 before you run the
 playbook. The value of `router_virtio_queues` must be a whole number
@@ -146,11 +161,19 @@ from 1 up to the total core count (cores times sockets) in the live VM
 config. A seed run that must stage on a running VM can set
 `bootstrap_set_virtio_queues=false`. The bootstrap never powers the VM.
 
-After the seed, a full VM stop and start is manual, so the `host` CPU (nested
-VMX) applies. The stage playbook then hands off to Ansible. It removes the
-obsolete `/etc/rc.conf.d/{network,hostname,routing}` files, disables
-`nuageinit` and `rtsold`, and manages the network centrally. `dhcpcd` is the
-only WAN IPv6 client; the base SYNCDHCP handles WAN IPv4.
+For an approved isolated rebuild, a full VM stop and start is manual
+after seeding, so the `host` CPU (nested VMX) applies. Then run
+`just ansible-playbook router.yml -e @staging.yml` against that isolated
+target only. Ansible removes obsolete
+`/etc/rc.conf.d/{network,hostname,routing}` files, disables `nuageinit`
+and `rtsold`, and manages the network centrally. `dhcpcd` is the only
+WAN IPv6 client; the base SYNCDHCP handles WAN IPv4.
+
+For an isolated-target reachability check, pass the same overrides:
+
+```
+just ansible router -e @staging.yml -m ansible.builtin.ping
+```
 
 ### Encrypted host variables
 
@@ -183,7 +206,7 @@ Keep the recovery identity offline and outside the repository. For recovery,
 use an explicit external key-command override:
 
 ```
-SOPS_AGE_KEY_CMD='cat /absolute/external/path/recovery-identity.txt' just ansible-playbook router.yml -e @staging.yml
+SOPS_AGE_KEY_CMD='cat /absolute/external/path/recovery-identity.txt' just ansible-playbook router.yml
 ```
 
 Do not change recipients for recovery or copy the identity into the repository.
@@ -200,18 +223,27 @@ Creation rules do not retroactively update existing files.
 can print decrypted values. Use them only with nonsecret verification
 fixtures. Secret task logging protections remain necessary.
 
-## Deploying the Stage
+## Production Operations
 
-The stage playbook requires `router_staging=true` and a non-production LAN
-address. Use the stage file:
+Use the direct production inventory without staging overrides or a
+cutover-confirmation flag:
 
 ```
-just ansible-playbook router.yml -e @staging.yml
+just ansible-playbook router.yml
 ```
 
-A full run is the initial provisioning path. It installs packages over HTTPS
-from the external package catalog. For an already deployed router, use the
-targeted tuning run in the "Network Performance Tuning" section.
+A full run converges the deployed router and can install packages over
+HTTPS from the external package catalog. It does not migrate Omada data
+or devices. For targeted tuning, use the "Network Performance Tuning"
+section. OS, interface, and isolated staging-LAN validations still apply.
+
+The full order is `freebsd_system`, then `router_network`, then
+bhyve/Bastille and the service roles. `router_network` changes connectivity:
+network migrations require independent console access, preinstalled
+dependencies/jail releases, and working upstream/resolver access for
+later network-dependent tasks. Detached activation does not make
+arbitrary partial/tagged runs safe. Service-only tags assume system,
+network, and jail prerequisites already converged.
 
 Make sure that the router answers before you deploy:
 
@@ -227,7 +259,7 @@ just ansible router -b -m ansible.builtin.command -a 'bastille list'
 
 ## Nested KVM Tunable
 
-The guest runs vm-bhyve. The first nested boot paused with a QEMU KVM
+The historical isolated guest ran vm-bhyve. The first nested boot paused with a QEMU KVM
 emulation error (`VMLAUNCH` failure `0f01c2`). The upstream cause is
 tracked at
 <https://gitlab.com/qemu-project/qemu/-/work_items/337>.
@@ -238,7 +270,7 @@ The VM `cpu` mode is `host` for nested VMX. `/boot/loader.conf` must set
 A reboot is required after this tunable change. The playbook applies it, but
 the value loads only at boot.
 
-Nested VM boot is verified. After a clean guest reboot, the value of
+Historical isolated nested VM boot was verified. After a clean guest reboot, the value of
 `sysctl hw.vmm.vmx.cap.virtual_interrupt_delivery` is `0`. A native
 vm-bhyve CREATE and START of a new 256 MiB, 1 CPU UEFI guest succeeded. The
 serial console shows the BHYVE 256 MB firmware boot manager (DeviceManager,
@@ -247,19 +279,20 @@ this test. This is real nested guest execution. The test used no guest OS
 workload. The temporary probe VM is removed. It is not a persistent
 workload.
 
-Boot persistence is verified after the reboot: the 4 service jails
-autostart, and `bridge0` is the only interface that owns the LAN IPv4
-`192.168.0.1`. `vtnet1` has no IP address. The higher-precedence cloud
-network fragments are removed.
+Historical isolated boot persistence was verified after the reboot: the
+4 service jails autostarted, and `bridge0` alone owned LAN IPv4
+`192.168.0.1`. `vtnet1` had no IP address. The higher-precedence cloud
+network fragments were removed. These are lab observations, not current
+production acceptance evidence.
 
 The vm-bhyve ZFS dataset is `zroot/vm` (mounted at `/var/vm`); the Bastille
 dataset is `zroot/bastille`.
 
 ## Network Performance Tuning
 
-This section lists the staged tuning. The targets are a 1 Gbps symmetric
-WAN, a 10/25 Gbps server LAN, and ordinary clients. The measured lab
-results and their scope are in this section.
+This section records historical isolated tuning and its measured lab
+scope, not production proof. The targets are a 1 Gbps symmetric WAN,
+a 10/25 Gbps server LAN, and ordinary clients.
 
 | Setting | What it does | Why |
 |---|---|---|
@@ -431,12 +464,12 @@ and both syntax checks passed.
 
 ### Targeted tuning run on a deployed router
 
-When the router is already fully deployed, use the targeted tuning run. The
-prerequisite is one completed full run of the stage playbook
-`just ansible-playbook router.yml -e @staging.yml`.
+When the production router is already fully deployed, the prerequisite
+is one completed full production run of `just ansible-playbook router.yml`.
+Use the direct production inventory:
 
 ```
-just ansible-playbook router.yml -e @staging.yml --tags network_tuning
+just ansible-playbook router.yml --tags network_tuning
 ```
 
 The targeted tuning run applies the network and boot-profile tasks. It
@@ -449,10 +482,10 @@ and confirms the management reconnect.
 The targeted run skips package bootstrap and install, DNS seed, service
 configuration migration, jail creation, storage discovery, and VM power
 operations. It needs no access to the external package catalog. The full run
-without the tag stays the initial provisioning path and needs repo HTTPS.
+without the tag remains the full convergence path and needs repo HTTPS.
 
-If Ansible SSH connections time out to this lab host, run the play with
-cold connections and no pipelining:
+For an isolated lab target only, if SSH connections time out, use the
+explicit staging override with cold connections and no pipelining:
 
 ```
 env ANSIBLE_SSH_ARGS='-C -o ControlMaster=no -o ControlPersist=no' just ansible-playbook router.yml -e @staging.yml --tags network_tuning -e ansible_pipelining=false -T60
@@ -464,29 +497,27 @@ multiplexed transport stays the default for all other runs.
 
 ### Apply and roll back
 
-The VM stop and start is manual. The bootstrap applies NIC queue changes
-only to a stopped VM. Proxmox can detach and reattach a NIC when a queue
-value changes, so a running change would interrupt links. If a queue
-change is pending while the VM runs, the bootstrap fails before any
-change and tells you to stop, rerun, and start. If the queue values
-already match, a bootstrap run on a running VM is a no-op.
+The VM stop and start is manual and requires its own approved outage.
+Do not refresh the firstboot seed for tuning. Proxmox can detach and
+reattach a NIC when a queue value changes, so change queues only while
+the VM is stopped. Record live host/VM identity and every NIC property
+before hypervisor work; these instructions do not establish bridge mapping.
 
 1. Record the current state. On the router run `sysctl net.isr.maxthreads
    net.isr.numthreads net.isr.bindthreads net.isr.dispatch` and
    `netstat -Q`. From the controller run
-   `ssh -o BatchMode=yes -i /home/josh/.ssh/ansible@ops.jseba.dev ansible@172.16.254.1 "sudo -n qm config 4000"`.
+   `ssh -o BatchMode=yes -i /home/josh/.ssh/ansible@ops.jseba.dev ansible@172.16.228.2 "sudo -n qm config 4000"`.
    Keep the `qm config` output. The NIC lines are the rollback source.
 2. Apply the kernel keys first. Run
-   `just ansible-playbook router.yml -e @staging.yml --tags network_tuning`.
+   `just ansible-playbook router.yml --tags network_tuning`.
    The play prints `REBOOT PENDING` while the running kernel still holds
    the old netisr values.
 3. Stop the VM. On pve1 as `ansible` with `sudo -n`, run
    `sudo -n qm shutdown 4000`, then `sudo -n qm wait 4000`.
-4. Run `just ansible-playbook bootstrap.yml` while the VM is stopped. The
-   bootstrap applies the NIC queues through `router_virtio_queues=4`.
-   If `bootstrap_set_virtio_queues` is false, add `queues=4` to both
-   recorded NIC lines with `qm set 4000`. Preserve every other NIC
-   property.
+4. While the VM is stopped, set `queues=4` on both recorded NIC lines
+   with `qm set 4000`, preserving every other NIC property. Keep
+   `router_virtio_queues=4` consistent with that intended setting.
+   Do not run bootstrap to make this production tuning change.
 5. Start the VM. On pve1 run `sudo -n qm start 4000`. The start loads
    the new loader keys and the new queues.
 6. Confirm on the router: `net.isr.maxthreads: 4`, `net.isr.numthreads:
@@ -496,22 +527,22 @@ already match, a bootstrap run on a running VM is a no-op.
    `queues=4` on both NICs.
 
 CAUTION: Do not use the `pre-ansible` snapshot for a tuning rollback. It
-erases all staged migration work.
+erases the deployed router state.
 
 Roll back one key at a time, and confirm after each step with the
 commands from step 1:
 
 - `net.isr` keys: set the managed `router_network_loader_tunables` values back
   to `1` and `0`. Run
-  `just ansible-playbook router.yml -e @staging.yml --tags network_tuning`.
-  Stop the VM. Run `just ansible-playbook bootstrap.yml`. Then start the VM. Removed loader
-  keys return at the next apply. Keep the other `/boot/loader.conf`
-  keys. The separate `router_bhyve_loader_tunables` list owns the
+  `just ansible-playbook router.yml --tags network_tuning`.
+  Stop and start the VM under the approved outage; do not run bootstrap.
+  Removed loader keys return at the next apply. Keep the other
+  `/boot/loader.conf` keys. The separate `router_bhyve_loader_tunables` list owns the
   `hw.vmm.vmx.use_apic_vid` nested-VMX setting.
 - `queues=4`: set `router_virtio_queues=1`. Run
-  `just ansible-playbook router.yml -e @staging.yml --tags network_tuning`.
-  Stop the VM. Run `just ansible-playbook bootstrap.yml`. Then start the VM. Keep the
-  recorded NIC lines for a manual `qm set` in case.
+  `just ansible-playbook router.yml --tags network_tuning`.
+  Stop the VM, restore `queues=1` on both recorded NIC lines with
+  `qm set 4000` while preserving all other properties, then start it.
 
 ### References
 
@@ -522,10 +553,10 @@ commands from step 1:
 
 ## Tailscale Authorization
 
-The stage tailscale jail runs and shows `NeedsLogin`. The operator chose to
-leave it signed out for staging; authenticated VPN connectivity is not
-verified. The role prints or reuses the login URL when run. Do not store that
-ephemeral URL in this document. The stage advertises no routes or exit node.
+Historically, the isolated staging Tailscale jail showed `NeedsLogin`.
+The operator left it signed out; that lab did not verify authenticated
+VPN connectivity. The role prints or reuses the login URL when run.
+Do not store that ephemeral URL here. Staging advertises no routes or exit node.
 
 Set `router_services_tailscale_auth_key` in `host_vars/router.sops.yaml`
 with `just sops edit host_vars/router.sops.yaml`, or authorize interactively
@@ -536,15 +567,14 @@ key.
 
 ## AdGuard Home UI Access
 
-Staged AdGuardHome binds to `192.168.0.53` and `fd26:a8:4000::53`. Local
-zones point to the dnsmasq jail; the default upstream points to the unbound
-jail. The original AdGuardHome password hash is retained in the config and
-loads at runtime.
+Production AdGuard Home is at `172.16.0.53` and `fd26:a8:6010::53`.
+Local zones point to dnsmasq; the default upstream points to Unbound.
+The original AdGuard Home password hash is retained in the configuration.
 
 Use an SSH forward from the controller:
 
 ```
-ssh -i /home/josh/.ssh/ansible@ops.jseba.dev -N -L 18080:192.168.0.53:8080 ansible@172.16.254.1
+ssh -i /home/josh/.ssh/ansible@ops.jseba.dev -N -L 18080:172.16.0.53:8080 ansible@172.16.0.1
 ```
 
 Then open `http://127.0.0.1:18080` in a browser and log in with the original
@@ -552,16 +582,17 @@ AdGuardHome password. SSH root login is not allowed.
 
 ## Omada Controller
 
-The stage runs a fresh Omada SDN controller in the `omada` jail. The jail
-runs the FreeBSD package `net-mgmt/omada5` with its packaged Java and
-MongoDB. Omada moves from the separate controller server, not from the
-OPNsense export. The stage imports no production controller data, adopts
-no access points, and registers no cloud account.
+The router's `omada` jail runs the native FreeBSD `net-mgmt/omada5`
+package with packaged Java and MongoDB. Omada migrates from the separate
+controller server, not the OPNsense export. Its service/data/device
+migration is pending the next maintenance window. Routine router
+convergence does not restore controller data, adopt devices, register a
+cloud account, or authorize old-controller shutdown.
 
-The controller's staging addresses are `192.168.0.69` and
-`fd26:a8:4000::69`. The separate production controller keeps its DHCP
-reservation at `172.16.48.2`. Staging does not use that address and does
-not change the reservation.
+Production target addresses are `172.16.0.69` and `fd26:a8:6010::69`;
+isolated staging uses `192.168.0.69` and `fd26:a8:4000::69`. The separate
+controller retains its reservation at `172.16.48.2`; that reservation is
+not proof of its runtime endpoint. Do not remove it during this cleanup.
 
 The playbook installs and starts the controller. It does not create
 controller credentials and does not complete the setup wizard. Keep the
@@ -572,13 +603,13 @@ initial setup and all controller credentials outside this repository.
 Use an SSH forward from the controller host:
 
 ```
-ssh -i /home/josh/.ssh/ansible@ops.jseba.dev -N -L 18043:192.168.0.69:8043 ansible@172.16.254.1
+ssh -i /home/josh/.ssh/ansible@ops.jseba.dev -N -L 18043:172.16.0.69:8043 ansible@172.16.0.1
 ```
 
 Then open `https://127.0.0.1:18043/` in a browser. The controller uses the
 default self-signed certificate, so the browser shows a certificate
 warning. Accept the warning for this local tunnel. SSH root login is not
-allowed. A reachable setup page is the expected staging end state.
+allowed. A fresh setup page was the historical isolated staging end state.
 
 ### Omada Ports and Services
 
@@ -616,8 +647,8 @@ unverified for this build; this test used only fresh staging data.
 
 ### Deferred Omada data and device migration
 
-The stage imports no production data and adopts no devices. For the
-production procedure, use
+No Omada data or device migration is authorized by this cleanup. For the
+separately approved maintenance-window procedure, use
 [Phase 2 — Omada controller migration](CUTOVER.md#phase-2--omada-controller-migration).
 
 References:
@@ -676,8 +707,8 @@ apply live after the configuration restart. The dnsmasq and Tailscale
 forwarding policy stays unchanged. The jail keeps
 `sshd_enable="NO"` and `syslogd_flags="-ss"`. The play stops an
 already-running jailed sshd. The host SSH service is untouched. These
-values are observed on the current stage jail and persist across a
-jail restart.
+values were observed on the historical isolated stage jail and persisted
+across a jail restart; they are not a fresh production observation.
 
 The daemon state and permissions inside the jail:
 
@@ -736,18 +767,19 @@ or stored file for each credential, the play fails before certificate
 issuance or service enablement. Reruns retain the token, the email, the
 database, and the active certificate.
 
-### Staging deployment
+### Deployment
 
-Deployment reuses the existing stage command and guard:
+Production convergence uses the direct inventory:
 
 ```
 just ansible router -m ansible.builtin.ping
-just ansible-playbook router.yml -e @staging.yml
+just ansible-playbook router.yml
 ```
 
-`staging.yml` sets the `192.168.0.70` addresses and requires
-`router_staging=true`. Production cutover stays separately approved, as
-the Scope section states. The play orders the work:
+Only for an isolated target, use `router.yml -e @staging.yml` (and add
+`-e @staging.yml` to the ad hoc ping). The override selects
+`192.168.0.70` and `router_staging=true`; never use it on production.
+The play orders the work:
 
 1. `kanidm-server` install and binary checks in the jail.
 2. Numeric `kanidmd` UID/GID resolution and protected state directories.
@@ -867,9 +899,10 @@ successful stop, the EXIT trap restarts the service even when the backup fails.
 
 ### Verification and limits
 
-Backend checks from the router use trusted TLS on the canonical origin
-(no `-k`, no staging CA). Host-local probes bypass PF, so they do not
-prove the translation:
+These are historical isolated staging verification recipes and results,
+not current production proof. Run staging recipes only against an
+isolated rebuild target. Backend checks use trusted TLS on the canonical
+origin (no `-k`, no staging CA). Host-local probes bypass PF:
 
 ```
 curl --fail --silent --show-error \
@@ -899,9 +932,9 @@ dig @192.168.0.1 sso.jseba-auth.dev AAAA +short   # fd26:a8:4000::70
 dig @192.168.0.1 idp.jseba-auth.dev A +short      # 10.0.0.12, wildcard preserved
 ```
 
-On the current stage, the resolver answers match these values, and the
-loaded PF rules translate bridge-ingress `443` for LAN and tailnet
-sources only. HTTPS to the WAN address `172.16.1.186` times out.
+On the historical isolated stage, the resolver answers matched these
+values, and loaded PF rules translated bridge-ingress `443` for LAN and
+tailnet sources only. HTTPS to WAN address `172.16.1.186` timed out.
 
 To prove the `443` translation before a certificate exists, run a
 temporary plain HTTP listener on jail port `8443` and fetch it through
@@ -917,9 +950,8 @@ These limits stay separate:
   certificate. If no staging browser exists, report visual verification
   as unexercised. Do not substitute an HTTP fetch.
 - The stage advertises no Tailscale subnet routes. Do not enable routes
-  for a smoke check. The Tailscale client path stays unexercised until
-  a separately authorized production cutover.
-- Production cutover stays outside this runbook.
+  for a smoke check. That lab did not exercise authenticated Tailscale.
+- These staging results do not establish production acceptance.
 
 Domain guard: the play refuses an automatic domain or origin change
 while a database exists. It also refuses a first managed configuration
@@ -927,7 +959,7 @@ over a database with no readable configuration. A domain rename breaks
 WebAuthn credentials, OAuth/OIDC clients, and SPNs. It requires an
 operator-driven `kanidmd domain rename` under separate authorization.
 
-Acceptance state, observed on the current stage on 2026-11-11:
+Historical acceptance state, observed on the isolated stage on 2026-11-11:
 the staging DNS answers match the jail addresses and preserve the wildcard.
 The staging ACME issuance passed. Let's Encrypt issued the production
 certificate, which expires on 2027-02-09. The service runs with that
@@ -945,8 +977,8 @@ expired rejection, rollback, stopped-jail deployment, packaged rc startup,
 read-only configuration/TLS, private runtime state, and gzip JSON backups.
 The disposable jail, mounts, aliases, certificates, and database were removed.
 
-The Tailscale path and an actual production renewal remain unexercised.
-The disposable checks do not replace these live acceptance checks.
+The Tailscale path and an actual production renewal were unexercised in
+these historical checks; they do not replace live acceptance evidence.
 
 ## PXE Network Boot
 
@@ -975,15 +1007,15 @@ architectures and clients without option 93 retain normal DHCP without a
 boot filename. The dnsmasq jail address is the next-server address.
 Disabling PXE again removes the TFTP listener and boot advertisement after
 the configuration restart, but leaves the assets in place.
-Use `staging.yml` for the isolated staging deployment. Production cutover
-still requires separate approval.
+Use `staging.yml` only for an isolated staging target. Enabling PXE on
+production requires a separately approved change.
 
 Real UEFI execution and Talos bootstrap require externally supplied assets.
 The loader must satisfy the target firmware's security policy.
 
 ## Verification and Limits
 
-Observed stage checks, from an isolated Linux client:
+Historical stage checks, from an isolated Linux client (not production proof):
 
 - DHCPv4 obtains a lease, gateway and DNS at `192.168.0.1`
 - IPv4 NAT ping to `1.1.1.1` passes
@@ -999,8 +1031,8 @@ Observed stage checks, from an isolated Linux client:
 - AdGuard Home returns HTTP 302 to `/login.html`
 - The QEMU guest agent `network-get-interfaces` works
 
-The actual production configuration is tested on a separate isolated VNET
-bridge. This bridge has no physical NICs. It is not the production network.
+The production configuration was also tested on a separate isolated VNET
+bridge with no physical NICs. This was not the production network.
 
 - A DHCPv4 DORA assigns `172.16.48.6` to the LDAP MAC `bc:24:11:9d:2d:d3`.
   The permanent A record resolves before the lease begins.
@@ -1016,8 +1048,8 @@ failed before this change. After the flag and a dnsmasq jail NDP flush, all
 3 old-router NAT pings passed. No manual neighbor warmup was needed.
 
 The PF state policy is `if-bound`. This policy is required for the VNET
-router hop. Public IPv6 Internet access and a full production cutover are
-not tested.
+router hop. These historical checks did not test public IPv6 Internet
+access or a full production cutover.
 
 An actual PF capture verifies SNAT at the LAN receiver. Injected
 tailnet-source fixtures translate to the stage addresses: the CGNAT source
@@ -1035,24 +1067,26 @@ Get guest network interface details from the Proxmox guest agent. Run this
 from the controller:
 
 ```
-ssh -i /home/josh/.ssh/ansible@ops.jseba.dev ansible@172.16.254.1 "sudo -n qm guest cmd 4000 network-get-interfaces"
+ssh -i /home/josh/.ssh/ansible@ops.jseba.dev ansible@172.16.228.2 "sudo -n qm guest cmd 4000 network-get-interfaces"
 ```
 
 The `qm cloudinit dump` command shows the generated v1 seed, not the custom
 v2 seed. The actual ISO and guest use the custom v2 seed instead.
 
-The stage does not prove these:
+The historical stage did not prove these:
 
 - Tailscale authentication
 - Production cutover
 - A fully tested production WAN
 
-## Rollback
+## Isolated Rebuild Rollback
 
-CAUTION: Rollback erases the staged changes. Stop only VM 4000. The old
-router is never touched.
+CAUTION: These commands are only for a verified isolated rebuild target
+with a recorded `pre-ansible` snapshot. Never run them on the deployed
+production VM: they erase its state. Production recovery requires a
+separately approved plan and verified backups.
 
-Run rollback commands on the Proxmox host, over SSH with sudo, one per line:
+Run on the verified isolated target's Proxmox host, one command per line:
 
 ```
 sudo -n qm stop 4000
@@ -1060,9 +1094,9 @@ sudo -n qm rollback 4000 pre-ansible
 sudo -n qm start 4000
 ```
 
-The `pre-ansible` snapshot is created manually before the first deployment.
-The stage playbook does not create it. An existing stage snapshot already
-exists. On a fresh VM, make sure that it exists before you deploy:
+The `pre-ansible` snapshot must be created manually before an isolated
+deployment; the playbook does not create it. The historical stage had
+one. On a fresh isolated VM, check before creating it:
 
 ```
 sudo -n qm listsnapshot 4000

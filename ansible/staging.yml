@@ -1,5 +1,8 @@
 ---
-# This file must accompany every deployment before production cutover.
+# Explicit isolated rebuild/evaluation overrides; never use on the active router.
+# Bootstrap and guest convergence both use the hypervisor jump path in this mode.
+router_via_jump: true
+bootstrap_manage_vmbr2: true
 router_staging: true
 router_hostname: router-staging.int.jseba.dev
 router_lan_network: 192.168.0.0/24

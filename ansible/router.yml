@@ -4,17 +4,16 @@
   gather_facts: true
   become: true
   pre_tasks:
-    - name: Require an explicit production cutover decision
+    - name: Validate router platform and deployment topology
       ansible.builtin.assert:
         that:
           - ansible_facts['system'] == 'FreeBSD'
-          - router_staging | default(false) | bool or router_cutover_confirmed | default(false) | bool
           - not (router_staging | default(false) | bool) or router_lan_address != '172.16.0.1'
           - router_wan_interface == 'vtnet0'
           - router_lan_interface == 'vtnet1'
         fail_msg: >-
-          Production deployment requires router_cutover_confirmed=true.
-          Keep the LAN bridge isolated until the old gateway and DHCP server are disconnected.
+          Router management requires FreeBSD with WAN vtnet0 and LAN vtnet1.
+          An isolated staging deployment must not use the production gateway address.
       tags: [always]
   roles:
     - role: freebsd_system

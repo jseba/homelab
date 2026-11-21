@@ -1,6 +1,7 @@
 ---
-# Bootstrap the FreeBSD staging router VM for Ansible management using
-# FreeBSD's native nuageinit (NoCloud seed: user-data + network-config v2).
+# Bootstrap an isolated replacement/rebuild FreeBSD router VM for Ansible
+# management using native nuageinit (NoCloud seed: user-data + network-config v2).
+# The production router is already provisioned; use router.yml to converge it.
 #
 # Scope guard-rails:
 #   * runs only against the `proxmox` group over SSH + sudo;
@@ -19,14 +20,16 @@
 #     playbook up front and the VM must be shut down/started manually
 #     (no power operations are issued here). The new count is active at
 #     the next VM start;
-#   * the vmbr2 staging alias is runtime-only (not persisted); rerun this
-#     playbook after a hypervisor reboot to restore it.
+#   * the optional vmbr2 staging alias is runtime-only (not persisted), enabled
+#     explicitly by staging.yml for isolated rebuild access, not production SSH.
 #
 # The guest consumes the seed at firstboot once nuageinit_enable=YES and
 # /firstboot are present; provisioning those markers and the boot that reads
 # the seed happen outside this playbook.
 #
-# Run: just ansible-playbook bootstrap.yml (from the repository root or ansible/)
+# Run: just ansible-playbook bootstrap.yml -e @staging.yml
+# Use only for an isolated firstboot/rebuild target, never to reconverge the
+# active gateway or as a routine action after a production hypervisor reboot.
 
 - name: Stage native nuageinit seed for the FreeBSD router VM
   hosts: proxmox

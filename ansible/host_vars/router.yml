@@ -1,14 +1,14 @@
 ---
-# host_vars/router.yml — router service data and source-migration variables.
-# Shared topology lives in group_vars/routers.yml; staging overrides live in
-# ansible/staging.yml.
+# host_vars/router.yml — production router service data and migration provenance.
+# Shared topology lives in group_vars/routers.yml; explicit isolated rebuild
+# overrides live in ansible/staging.yml.
 
 # ---------------------------------------------------------------------------
 # Mode
 # ---------------------------------------------------------------------------
-# false = production cutover values below are active.
-# true  = staging overrides apply (isolated vmbr2 LAN, no production DHCP
-#         addresses, no Tailscale subnet/exit advertisement).
+# false = active production values below.
+# true  = explicit isolated rebuild overrides (no production DHCP addresses,
+#         no Tailscale subnet/exit advertisement); never use on the active router.
 router_staging: false
 
 # ---------------------------------------------------------------------------

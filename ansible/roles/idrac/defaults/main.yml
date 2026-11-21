@@ -1,0 +1,4 @@
+---
+idrac_bootstrap: false
+idrac_users: {}
+idrac_rotate_user_passwords: []

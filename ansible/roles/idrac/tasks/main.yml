@@ -1,0 +1,17 @@
+---
+- name: Validate controller and selected operation contracts
+  ansible.builtin.import_tasks: preflight.yml
+  tags: [always]
+
+- name: Verify a read-only connection and device identity
+  ansible.builtin.import_tasks: connection.yml
+  tags: [always]
+
+- name: Reconcile explicitly managed accounts
+  ansible.builtin.import_tasks: users.yml
+  when: "'idrac_baseline' not in ansible_run_tags"
+  tags: [idrac_users]
+
+- name: Capture the explicit initial attribute baseline
+  ansible.builtin.import_tasks: baseline.yml
+  tags: [never, idrac_baseline]

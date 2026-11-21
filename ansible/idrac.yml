@@ -1,0 +1,21 @@
+---
+- name: Manage Dell iDRAC accounts or capture an explicit baseline
+  hosts: idracs
+  connection: local
+  become: false
+  gather_facts: false
+  serial: 1
+  any_errors_fatal: true
+  module_defaults:
+    ansible.builtin.uri:
+      url_username: "{{ idrac_connection_user }}"
+      url_password: "{{ idrac_connection_password }}"
+      force_basic_auth: true
+      use_proxy: false
+      use_netrc: false
+      follow_redirects: none
+      validate_certs: "{{ idrac_validate_certs }}"
+      return_content: true
+      timeout: 30
+  roles:
+    - idrac

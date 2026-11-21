@@ -1,0 +1,109 @@
+---
+- name: Select the named ordinary account operation
+  ansible.builtin.set_fact:
+    idrac_phase: ordinary account reconciliation
+    idrac_ordinary_name: "{{ idrac_user_entry.key }}"
+    idrac_ordinary_state: "{{ idrac_user_entry.value.state | default('present') }}"
+    idrac_ordinary_role: "{{ idrac_user_entry.value.privilege | default('ReadOnly') }}"
+    idrac_ordinary_enabled: "{{ idrac_user_entry.value.enabled | default(true) }}"
+  no_log: true
+  diff: false
+
+- name: Freshly discover ordinary account existence before deciding whether to supply a password
+  ansible.builtin.include_tasks: accounts_read.yml
+
+- name: Determine selected password writes and existing properties
+  ansible.builtin.set_fact:
+    idrac_ordinary_password_write: >-
+      {{ idrac_ordinary_state == 'present' and
+         (not (idrac_accounts | idrac_account(idrac_ordinary_name)) or
+          idrac_ordinary_name in idrac_rotate_user_passwords) }}
+    idrac_ordinary_was_converged: >-
+      {{ idrac_accounts | idrac_account_matches(idrac_ordinary_name,
+         idrac_ordinary_state, idrac_ordinary_role, idrac_ordinary_enabled) }}
+  no_log: true
+  diff: false
+
+- name: Require any selected password before the ordinary operation
+  ansible.builtin.assert:
+    that:
+      - not idrac_ordinary_password_write or (idrac_secret.user_passwords.get(idrac_ordinary_name, '') is string and idrac_secret.user_passwords.get(idrac_ordinary_name, '') | length > 0)
+    quiet: true
+  no_log: true
+  diff: false
+
+- name: Converge only this named account with native Dell check mode
+  dellemc.openmanage.idrac_user:
+    idrac_ip: "{{ ansible_host }}"
+    idrac_user: automation
+    idrac_password: "{{ idrac_secret.admin_password }}"
+    validate_certs: "{{ idrac_validate_certs }}"
+    user_name: "{{ idrac_ordinary_name }}"
+    state: "{{ idrac_ordinary_state }}"
+    privilege: "{{ idrac_ordinary_role if idrac_ordinary_state == 'present' else omit }}"
+    enable: "{{ idrac_ordinary_enabled if idrac_ordinary_state == 'present' else omit }}"
+    user_password: "{{ idrac_secret.user_passwords[idrac_ordinary_name] if idrac_ordinary_password_write else omit }}"
+  register: idrac_ordinary_change
+  no_log: true
+  diff: false
+
+- name: Guard predicted ordinary account postconditions
+  ansible.builtin.set_fact:
+    idrac_ordinary_prediction: >-
+      {{ ansible_check_mode and (idrac_ordinary_change.changed or
+         idrac_ordinary_password_write or not idrac_ordinary_was_converged) }}
+  no_log: true
+  diff: false
+
+- name: Verify this account only after changes are applied
+  when: not idrac_ordinary_prediction
+  block:
+    - name: Select ordinary account verification phase
+      ansible.builtin.set_fact:
+        idrac_phase: fresh ordinary account and selected credential verification
+      no_log: true
+      diff: false
+
+    - name: Refresh the admin account view after the ordinary operation
+      ansible.builtin.include_tasks: accounts_read.yml
+
+    - name: Verify the named account existence, role, and enabled state
+      ansible.builtin.assert:
+        that:
+          - idrac_accounts | idrac_account_matches(idrac_ordinary_name, idrac_ordinary_state, idrac_ordinary_role, idrac_ordinary_enabled)
+        quiet: true
+      no_log: true
+      diff: false
+
+    - name: Verify new or explicitly reset enabled credentials when the role permits login
+      when:
+        - idrac_ordinary_password_write
+        - idrac_ordinary_enabled
+        - idrac_ordinary_role != 'None'
+      block:
+        - name: Independently probe the selected ordinary credentials on the protected Manager
+          ansible.builtin.uri:
+            url: "{{ idrac_origin }}/redfish/v1/Managers/iDRAC.Embedded.1"
+            url_username: "{{ idrac_ordinary_name }}"
+            url_password: "{{ idrac_secret.user_passwords[idrac_ordinary_name] }}"
+            method: GET
+            status_code: [200]
+          register: idrac_ordinary_verification
+          check_mode: false
+          no_log: true
+          diff: false
+
+        - name: Require the selected ordinary credential verification response
+          ansible.builtin.assert:
+            that:
+              - idrac_ordinary_verification | idrac_manager_valid
+            quiet: true
+          no_log: true
+          diff: false
+
+- name: Report an unapplied ordinary account prediction
+  ansible.builtin.debug:
+    msg: >-
+      {{ inventory_hostname }}: check mode predicts changes for ordinary account
+      {{ idrac_ordinary_name }}; unapplied login and account postconditions were skipped.
+  when: idrac_ordinary_prediction

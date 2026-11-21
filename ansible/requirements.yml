@@ -2,3 +2,5 @@
 collections:
   - name: community.general
   - name: community.sops
+  - name: dellemc.openmanage
+    version: 11.0.0

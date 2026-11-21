@@ -1,0 +1,40 @@
+---
+- name: Validate the selected controller-only workflow
+  block:
+    - name: Select read-only baseline precedence
+      ansible.builtin.set_fact:
+        idrac_baseline_selected: "{{ 'idrac_baseline' in ansible_run_tags }}"
+        idrac_phase: controller preflight
+        idrac_admin_prediction: false
+        idrac_root_prediction: false
+      no_log: true
+      diff: false
+
+    - name: Reject inherited token authentication and nonlocal execution
+      ansible.builtin.assert:
+        that:
+          - lookup('ansible.builtin.env', 'IDRAC_X_AUTH_TOKEN') | length == 0
+          - ansible_connection == 'local'
+          - not (ansible_become | default(false) | bool)
+          - idrac_admin_user == 'automation'
+          - groups['idracs'] | idrac_preflight(hostvars, idrac_credentials | default({}), inventory_hostname, idrac_users, idrac_rotate_user_passwords, idrac_baseline_selected, idrac_bootstrap)
+        quiet: true
+      no_log: true
+      diff: false
+
+    - name: Retain only this host's credentials for the selected workflow
+      ansible.builtin.set_fact:
+        idrac_secret: "{{ idrac_credentials[inventory_hostname] }}"
+        idrac_bootstrap_requested: "{{ idrac_bootstrap | bool }}"
+        idrac_connection_user: automation
+        idrac_connection_password: "{{ idrac_credentials[inventory_hostname].admin_password }}"
+        idrac_origin: "https://{{ ansible_host }}"
+      no_log: true
+      diff: false
+  rescue:
+    - name: Stop without exposing controller inputs
+      ansible.builtin.fail:
+        msg: >-
+          {{ inventory_hostname }}: controller preflight failed. Check the explicit
+          idrac inventory, encrypted credentials, catalog/reset contracts, and ensure
+          IDRAC_X_AUTH_TOKEN is unset. No account mutation was attempted.

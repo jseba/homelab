@@ -1,0 +1,105 @@
+---
+- name: Select root recovery authentication phase
+  ansible.builtin.set_fact:
+    idrac_phase: desired root recovery authentication classification
+  no_log: true
+  diff: false
+
+- name: Probe the desired root recovery password exactly once
+  ansible.builtin.uri:
+    url: "{{ idrac_origin }}/redfish/v1/Managers/iDRAC.Embedded.1"
+    url_username: root
+    url_password: "{{ idrac_secret.root_recovery_password }}"
+    method: GET
+    status_code: [200, 401]
+  register: idrac_recovery_probe
+  check_mode: false
+  no_log: true
+  diff: false
+
+- name: Permit rotation only for a classified recovery credential rejection
+  ansible.builtin.assert:
+    that:
+      - idrac_recovery_probe | idrac_manager_valid(true)
+    quiet: true
+  no_log: true
+  diff: false
+
+- name: Record recovery property prediction before mutation
+  ansible.builtin.set_fact:
+    idrac_root_was_admin: "{{ idrac_accounts | idrac_account_matches('root') }}"
+    idrac_phase: root recovery Administrator reconciliation through verified automation
+  no_log: true
+  diff: false
+
+- name: Keep root enabled as Administrator and rotate only a rejected desired password
+  dellemc.openmanage.idrac_user:
+    idrac_ip: "{{ ansible_host }}"
+    idrac_user: automation
+    idrac_password: "{{ idrac_secret.admin_password }}"
+    validate_certs: "{{ idrac_validate_certs }}"
+    user_name: root
+    user_password: "{{ idrac_secret.root_recovery_password if idrac_recovery_probe.status == 401 else omit }}"
+    privilege: Administrator
+    enable: true
+    state: present
+  register: idrac_root_change
+  no_log: true
+  diff: false
+
+- name: Guard postconditions of unapplied root changes
+  ansible.builtin.set_fact:
+    idrac_root_prediction: >-
+      {{ ansible_check_mode and (idrac_root_change.changed or
+         idrac_recovery_probe.status == 401 or not idrac_root_was_admin) }}
+  no_log: true
+  diff: false
+
+- name: Verify applied root recovery independently
+  when: not idrac_root_prediction
+  block:
+    - name: Select root recovery postcondition phase
+      ansible.builtin.set_fact:
+        idrac_phase: independent root recovery authentication and Administrator verification
+      no_log: true
+      diff: false
+
+    - name: Independently authenticate root after an actual password rotation
+      ansible.builtin.uri:
+        url: "{{ idrac_origin }}/redfish/v1/Managers/iDRAC.Embedded.1"
+        url_username: root
+        url_password: "{{ idrac_secret.root_recovery_password }}"
+        method: GET
+        status_code: [200]
+      register: idrac_recovery_verification
+      when: idrac_recovery_probe.status == 401
+      check_mode: false
+      no_log: true
+      diff: false
+
+    - name: Require the independent root protected Manager response after rotation
+      ansible.builtin.assert:
+        that:
+          - idrac_recovery_verification | idrac_manager_valid
+        quiet: true
+      when: idrac_recovery_probe.status == 401
+      no_log: true
+      diff: false
+
+    - name: Freshly read accounts through automation even if recovery password already worked
+      ansible.builtin.include_tasks: accounts_read.yml
+
+    - name: Require exactly one enabled root Administrator in the fresh account view
+      ansible.builtin.assert:
+        that:
+          - idrac_accounts | idrac_account_matches('root')
+        quiet: true
+      no_log: true
+      diff: false
+
+- name: Report unapplied root recovery changes
+  ansible.builtin.debug:
+    msg: >-
+      {{ inventory_hostname }}: check mode predicts root recovery password or property
+      changes; unapplied root login and account postconditions were not asserted.
+  when: idrac_root_prediction

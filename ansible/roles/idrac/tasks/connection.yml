@@ -1,0 +1,131 @@
+---
+- name: Establish a classified connection without credential guessing
+  block:
+    - name: Select automation authentication phase
+      ansible.builtin.set_fact:
+        idrac_phase: automation authentication; a 401 requires explicit bootstrap with the currently valid root password
+      no_log: true
+      diff: false
+
+    - name: Probe desired automation credentials exactly once on the protected Manager
+      ansible.builtin.uri:
+        url: "{{ idrac_origin }}/redfish/v1/Managers/iDRAC.Embedded.1"
+        method: GET
+        status_code: [200, 401]
+      register: idrac_automation_probe
+      check_mode: false
+      no_log: true
+      diff: false
+
+    - name: Classify only a genuine rejected credential response as fallback eligible
+      ansible.builtin.assert:
+        that:
+          - idrac_automation_probe | idrac_manager_valid(true)
+          - idrac_automation_probe.status == 200 or (idrac_bootstrap_requested and not idrac_baseline_selected)
+        quiet: true
+      no_log: true
+      diff: false
+
+    - name: Remember whether an explicit bootstrap fallback is necessary
+      ansible.builtin.set_fact:
+        idrac_bootstrap_fallback: "{{ idrac_automation_probe.status == 401 }}"
+      no_log: true
+      diff: false
+
+    - name: Authenticate the single supplied current root credential only for fallback
+      when: idrac_bootstrap_fallback
+      block:
+        - name: Select explicit bootstrap authentication phase
+          ansible.builtin.set_fact:
+            idrac_phase: explicit root bootstrap authentication
+          no_log: true
+          diff: false
+
+        - name: Require the currently valid root password before fallback
+          ansible.builtin.assert:
+            that:
+              - idrac_secret.bootstrap_password is defined
+              - idrac_secret.bootstrap_password is string
+              - idrac_secret.bootstrap_password | length > 0
+            quiet: true
+          no_log: true
+          diff: false
+
+        - name: Select supplied root credentials without trying alternate passwords
+          ansible.builtin.set_fact:
+            idrac_connection_user: root
+            idrac_connection_password: "{{ idrac_secret.bootstrap_password }}"
+          no_log: true
+          diff: false
+
+        - name: Probe supplied root credentials exactly once
+          ansible.builtin.uri:
+            url: "{{ idrac_origin }}/redfish/v1/Managers/iDRAC.Embedded.1"
+            method: GET
+            status_code: [200]
+          register: idrac_bootstrap_probe
+          check_mode: false
+          no_log: true
+          diff: false
+
+        - name: Require supported authenticated Manager before bootstrap
+          ansible.builtin.assert:
+            that:
+              - idrac_bootstrap_probe | idrac_manager_valid
+            quiet: true
+          no_log: true
+          diff: false
+
+    - name: Select device identity and account contract phase
+      ansible.builtin.set_fact:
+        idrac_phase: Dell service-tag identity, firmware, and account preflight
+      no_log: true
+      diff: false
+
+    - name: Verify the ComputerSystem identity through the authenticated connection
+      ansible.builtin.uri:
+        url: "{{ idrac_origin }}/redfish/v1/Systems/System.Embedded.1"
+        method: GET
+        status_code: [200]
+      register: idrac_system
+      check_mode: false
+      no_log: true
+      diff: false
+
+    - name: Require Dell manufacturer and the inventory service tag in SKU
+      ansible.builtin.assert:
+        that:
+          - idrac_system | idrac_identity_valid(inventory_hostname)
+        quiet: true
+      no_log: true
+      diff: false
+
+    - name: Discover current accounts before any possible account mutation
+      ansible.builtin.include_tasks: accounts_read.yml
+
+    - name: Validate all selected ordinary create and reset passwords before any mutation
+      ansible.builtin.assert:
+        that:
+          - idrac_accounts | idrac_passwords_ready(idrac_users, idrac_rotate_user_passwords, idrac_secret.user_passwords)
+        quiet: true
+      when: not idrac_baseline_selected
+      no_log: true
+      diff: false
+
+    - name: Require an already enabled automation Administrator for read-only baseline
+      ansible.builtin.assert:
+        that:
+          - not idrac_bootstrap_fallback
+          - idrac_accounts | idrac_account_matches('automation')
+        quiet: true
+      when: idrac_baseline_selected
+      no_log: true
+      diff: false
+  rescue:
+    - name: Stop the host at the classified connection phase
+      ansible.builtin.fail:
+        msg: >-
+          {{ inventory_hostname }}: {{ idrac_phase }} failed. No account mutation
+          was attempted. Only HTTP 401 from automation permits explicit bootstrap;
+          baseline capture always requires working automation Administrator access.
+          Transport, TLS, HTTP 403, identity, firmware, and response errors never trigger fallback.

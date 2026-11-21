@@ -1,0 +1,121 @@
+---
+- name: Capture only the supported initial time and NTP ownership group
+  block:
+    - name: Select explicit baseline capture phase
+      ansible.builtin.set_fact:
+        idrac_phase: read-only baseline attribute and registry validation
+        idrac_baseline_path: "{{ playbook_dir }}/../tofu/idrac/baselines/{{ inventory_hostname }}.json"
+      no_log: true
+      diff: false
+
+    - name: Require existing verified automation and no predicted administrator change
+      ansible.builtin.assert:
+        that:
+          - idrac_baseline_selected
+          - not idrac_bootstrap_fallback
+          - not idrac_admin_prediction
+          - idrac_connection_user == 'automation'
+          - idrac_accounts | idrac_account_matches('automation')
+        quiet: true
+      no_log: true
+      diff: false
+
+    - name: Read the current iDRAC attributes without changing settings
+      ansible.builtin.uri:
+        url: "{{ idrac_origin }}/redfish/v1/Managers/iDRAC.Embedded.1/Oem/Dell/DellAttributes/iDRAC.Embedded.1"
+        method: GET
+        status_code: [200]
+      register: idrac_baseline_attributes
+      check_mode: false
+      no_log: true
+      diff: false
+
+    - name: Validate the advertised ManagerAttributeRegistry identifier
+      ansible.builtin.set_fact:
+        idrac_registry_name: "{{ idrac_baseline_attributes.json | idrac_registry_id }}"
+      no_log: true
+      diff: false
+
+    - name: Discover advertised registry metadata links
+      ansible.builtin.uri:
+        url: "{{ idrac_origin }}/redfish/v1/Registries"
+        method: GET
+        status_code: [200]
+      register: idrac_baseline_registries
+      check_mode: false
+      no_log: true
+      diff: false
+
+    - name: Read the advertised ManagerAttributeRegistry metadata
+      ansible.builtin.uri:
+        url: "{{ idrac_origin }}{{ idrac_baseline_registries.json | idrac_registry_metadata_uri(idrac_registry_name) }}"
+        method: GET
+        status_code: [200]
+      register: idrac_baseline_registry_metadata
+      check_mode: false
+      no_log: true
+      diff: false
+
+    - name: Read the locally advertised English ManagerAttributeRegistry document
+      ansible.builtin.uri:
+        url: "{{ idrac_origin }}{{ idrac_baseline_registry_metadata.json | idrac_registry_uri(idrac_registry_name) }}"
+        method: GET
+        status_code: [200]
+      register: idrac_baseline_registry
+      check_mode: false
+      no_log: true
+      diff: false
+
+    - name: Require all five attributes to be present, non-null, and writable
+      ansible.builtin.set_fact:
+        idrac_baseline_map: "{{ idrac_baseline_attributes.json | idrac_baseline(idrac_baseline_registry.json) }}"
+      no_log: true
+      diff: false
+
+    - name: Select non-overwriting baseline persistence phase
+      ansible.builtin.set_fact:
+        idrac_phase: non-overwriting selected baseline persistence
+      no_log: true
+      diff: false
+
+    - name: Inspect the target without exposing other attributes
+      ansible.builtin.stat:
+        path: "{{ idrac_baseline_path }}"
+        follow: false
+      register: idrac_baseline_target
+
+    - name: Refuse recapture over an established desired baseline
+      ansible.builtin.assert:
+        that:
+          - not idrac_baseline_target.stat.exists
+        fail_msg: "Baseline already exists; change desired settings by explicitly editing the selected JSON, never recapture."
+        quiet: true
+
+    - name: Ensure the controller baseline directory exists
+      ansible.builtin.file:
+        path: "{{ idrac_baseline_path | dirname }}"
+        state: directory
+        mode: '0755'
+      register: idrac_baseline_directory
+
+    - name: Persist only the sorted selected plain attribute map, never overwrite
+      ansible.builtin.copy:
+        dest: "{{ idrac_baseline_path }}"
+        content: "{{ idrac_baseline_map | to_nice_json(sort_keys=true) }}\n"
+        mode: '0644'
+        force: false
+      when: not (ansible_check_mode and idrac_baseline_directory.changed)
+      diff: false
+      no_log: true
+
+    - name: Report a baseline prediction without claiming that it was saved
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }}: check mode validated the five writable attributes; baseline persistence is only predicted."
+      when: ansible_check_mode
+  rescue:
+    - name: Stop without dumping full attributes or account information
+      ansible.builtin.fail:
+        msg: >-
+          {{ inventory_hostname }}: {{ idrac_phase }} failed. No iDRAC setting or
+          account was changed. Required attributes cannot be omitted or substituted;
+          an established baseline cannot be overwritten by capture.

@@ -45,7 +45,7 @@ router_services_active_ra_prefix: "{{ router_lan_ipv6 | regex_replace('::1$', ':
 # dnsmasq does not delegate downstream prefixes.
 
 # Source static DHCP reservations (parsed from OPNsense config.xml dhcpd/lan/
-# staticmap — 29 entries). Applied in BOTH modes: production mode pins the
+# staticmap — 29 source entries), plus five Dell iDRAC9 reservations. Applied in BOTH modes: production mode pins the
 # source IP; staging mode registers MAC+hostname only (name resolves from the
 # dynamically assigned lease, no production addresses on the stage LAN).
 # Approved fix applied: ldap moved 172.16.48.5 -> 172.16.48.6 (collision with access).
@@ -166,6 +166,26 @@ router_services_dhcp_static_maps:
     hostname: storage-1
     ipaddr: 172.16.228.7
     description: Bulk Storage
+  - mac: 2c:ea:7f:75:1c:f5
+    hostname: idrac-4G0ZJ93
+    ipaddr: 172.16.12.243
+    description: Dell R740XD iDRAC9
+  - mac: f4:02:70:db:3e:44
+    hostname: idrac-1VNN543
+    ipaddr: 172.16.6.36
+    description: Dell R640 iDRAC9
+  - mac: 70:b5:e8:eb:e1:1e
+    hostname: idrac-B6JKZC3
+    ipaddr: 172.16.8.227
+    description: Dell R640 iDRAC9
+  - mac: 70:b5:e8:e2:3a:f4
+    hostname: idrac-7BM0G73
+    ipaddr: 172.16.1.74
+    description: Dell R640 iDRAC9
+  - mac: 2c:ea:7f:f3:db:c8
+    hostname: idrac-C0VTH63
+    ipaddr: 172.16.12.52
+    description: Dell R640 iDRAC9
 
 # ---------------------------------------------------------------------------
 # DNS static host overrides — enabled unbound overrides parsed from

@@ -1,0 +1,99 @@
+---
+- name: Converge administrators before ordinary accounts
+  block:
+    - name: Select automation reconciliation phase
+      ansible.builtin.set_fact:
+        idrac_phase: automation Administrator reconciliation
+        idrac_automation_was_admin: "{{ idrac_accounts | idrac_account_matches('automation') }}"
+      no_log: true
+      diff: false
+
+    - name: Create or repair automation using only the explicitly selected connection
+      dellemc.openmanage.idrac_user:
+        idrac_ip: "{{ ansible_host }}"
+        idrac_user: "{{ idrac_connection_user }}"
+        idrac_password: "{{ idrac_connection_password }}"
+        validate_certs: "{{ idrac_validate_certs }}"
+        user_name: automation
+        user_password: "{{ idrac_secret.admin_password if idrac_bootstrap_fallback else omit }}"
+        privilege: Administrator
+        enable: true
+        state: present
+      register: idrac_automation_change
+      no_log: true
+      diff: false
+
+    - name: Retain the unapplied administrator prediction guard
+      ansible.builtin.set_fact:
+        idrac_admin_prediction: >-
+          {{ ansible_check_mode and (idrac_bootstrap_fallback or
+             idrac_automation_change.changed or not idrac_automation_was_admin) }}
+      no_log: true
+      diff: false
+
+    - name: Verify and use automation only when it exists with applied properties
+      when: not idrac_admin_prediction
+      block:
+        - name: Select automation independent verification phase
+          ansible.builtin.set_fact:
+            idrac_phase: independent automation authentication and Administrator verification
+            idrac_connection_user: automation
+            idrac_connection_password: "{{ idrac_secret.admin_password }}"
+          no_log: true
+          diff: false
+
+        - name: Independently authenticate automation after an actual create or change
+          ansible.builtin.uri:
+            url: "{{ idrac_origin }}/redfish/v1/Managers/iDRAC.Embedded.1"
+            method: GET
+            status_code: [200]
+          register: idrac_automation_verification
+          when: idrac_automation_change.changed or idrac_bootstrap_fallback
+          check_mode: false
+          no_log: true
+          diff: false
+
+        - name: Require the independent protected Manager representation after change
+          ansible.builtin.assert:
+            that:
+              - idrac_automation_verification | idrac_manager_valid
+            quiet: true
+          when: idrac_automation_change.changed or idrac_bootstrap_fallback
+          no_log: true
+          diff: false
+
+        - name: Refresh accounts through the verified automation connection
+          ansible.builtin.include_tasks: accounts_read.yml
+
+        - name: Require exactly one enabled automation Administrator before touching root
+          ansible.builtin.assert:
+            that:
+              - idrac_accounts | idrac_account_matches('automation')
+            quiet: true
+          no_log: true
+          diff: false
+
+        - name: Reconcile and independently verify recovery root
+          ansible.builtin.include_tasks: root.yml
+
+        - name: Reconcile only explicitly named ordinary accounts
+          ansible.builtin.include_tasks: ordinary_user.yml
+          loop: "{{ idrac_users | dict2items }}"
+          loop_control:
+            loop_var: idrac_user_entry
+            label: "{{ idrac_user_entry.key }}"
+
+    - name: Report an unapplied automation prediction without claiming convergence
+      ansible.builtin.debug:
+        msg: >-
+          {{ inventory_hostname }}: check mode predicts automation creation or repair;
+          candidate verification, root rotation, ordinary users, and baseline capture
+          were not attempted using unapplied credentials or privileges.
+      when: idrac_admin_prediction
+  rescue:
+    - name: Stop without printing account module responses or credentials
+      ansible.builtin.fail:
+        msg: >-
+          {{ inventory_hostname }}: {{ idrac_phase }} failed. Account processing stopped;
+          inspect credentials and access through the explicit recovery workflow.
+          No alternate password attempts or undeclared-account purge were performed.

@@ -1,0 +1,48 @@
+---
+# Caller supplies an already authenticated connection. Never assume account slots.
+- name: Discover the advertised AccountService
+  ansible.builtin.uri:
+    url: "{{ idrac_origin }}/redfish/v1/"
+    method: GET
+    status_code: [200]
+  register: idrac_service_root
+  check_mode: false
+  no_log: true
+  diff: false
+
+- name: Read the advertised AccountService
+  ansible.builtin.uri:
+    url: "{{ idrac_origin }}{{ idrac_service_root.json.AccountService | idrac_path }}"
+    method: GET
+    status_code: [200]
+  register: idrac_account_service
+  check_mode: false
+  no_log: true
+  diff: false
+
+- name: Read the advertised Accounts collection
+  ansible.builtin.uri:
+    url: "{{ idrac_origin }}{{ idrac_account_service.json.Accounts | idrac_path }}"
+    method: GET
+    status_code: [200]
+  register: idrac_account_collection
+  check_mode: false
+  no_log: true
+  diff: false
+
+- name: Read every advertised account member
+  ansible.builtin.uri:
+    url: "{{ idrac_origin }}{{ item }}"
+    method: GET
+    status_code: [200]
+  loop: "{{ idrac_account_collection.json | idrac_member_links }}"
+  register: idrac_account_reads
+  check_mode: false
+  no_log: true
+  diff: false
+
+- name: Validate and retain account inventory only in controller memory
+  ansible.builtin.set_fact:
+    idrac_accounts: "{{ idrac_account_reads.results | idrac_accounts }}"
+  no_log: true
+  diff: false

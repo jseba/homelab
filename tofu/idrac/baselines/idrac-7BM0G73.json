@@ -1,0 +1,7 @@
+{
+    "NTPConfigGroup.1.NTP1": "",
+    "NTPConfigGroup.1.NTP2": "",
+    "NTPConfigGroup.1.NTP3": "",
+    "NTPConfigGroup.1.NTPEnable": "Disabled",
+    "Time.1.Timezone": "CST6CDT"
+}

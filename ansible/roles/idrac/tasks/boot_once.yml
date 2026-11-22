@@ -1,0 +1,116 @@
+---
+- name: Select only the requested one-time target
+  ansible.builtin.set_fact:
+    idrac_boot_override_target: "{{ 'UefiHttp' if idrac_boot_selected_action in ['arm_http', 'boot_once'] else 'BiosSetup' }}"
+  no_log: true
+
+- name: Refuse pending configuration and active or unknown job states
+  ansible.builtin.assert:
+    that:
+      - idrac_boot_pending_attributes | length == 0
+      - (idrac_boot_pending_sources.json.UefiBootSeq | default([]) | length) == 0
+      - (idrac_boot_pending_sources.json.Attributes | default({}) | length) == 0
+      - (idrac_boot_pending_sources.json | dict2items | rejectattr('key', 'match', '^@|^Id$|^Name$|^Description$|^AttributeRegistry$|^UefiBootSeq$|^Attributes$|^Actions$|^Oem$') | list | length) == 0
+      - not (idrac_boot_bios.ResetBiosToDefaultsPending | default(false))
+      - (idrac_boot_state.results[3].json.Boot | default({}) | dict2items | rejectattr('value', 'none') | rejectattr('value', 'equalto', []) | list | length) == 0
+      - (idrac_boot_state.results[3].json | dict2items | rejectattr('key', 'match', '^@|^Id$|^Name$|^Description$|^Boot$|^Actions$|^Oem$') | rejectattr('value', 'none') | list | length) == 0
+      - (idrac_boot_job_states | difference(['Completed', 'CompletedWithErrors', 'Failed', 'Cancelled', 'RebootCompleted']) | length) == 0
+      - idrac_boot_system.json.Boot.BootSourceOverrideEnabled == 'Disabled' or (idrac_boot_system.json.Boot.BootSourceOverrideEnabled == 'Once' and ((idrac_boot_system.json.Boot.BootSourceOverrideTarget == 'BiosSetup' and idrac_boot_selected_action == 'arm_setup') or (idrac_boot_system.json.Boot.BootSourceOverrideTarget == 'UefiHttp' and idrac_boot_selected_action in ['arm_http', 'boot_once'])))
+    quiet: true
+  no_log: true
+
+- name: Require existing HTTP network settings before staging or booting
+  ansible.builtin.assert:
+    that:
+      - idrac_boot_attributes.HttpDev1EnDis in ['Enabled', 'Disabled']
+      - idrac_boot_attributes.HttpDev1Interface == idrac_boot_nic
+      - idrac_boot_attributes.HttpDev1Protocol == 'IPv4'
+      - idrac_boot_attributes.HttpDev1DhcpEnDis == 'Enabled'
+      - idrac_boot_attributes.HttpDev1DnsDhcpEnDis == 'Enabled'
+      - idrac_boot_attributes.HttpDev1VlanEnDis == 'Disabled'
+      - idrac_boot_attributes.HttpDev1Uri == ''
+    quiet: true
+  when: idrac_boot_selected_action in ['arm_http', 'boot_once']
+  no_log: true
+
+- name: Require enabled HTTP and complete disk-first or opted-in diskless order before booting
+  ansible.builtin.assert:
+    that:
+      - idrac_boot_attributes.HttpDev1EnDis == 'Enabled'
+      - idrac_boot_attributes.PxeDev1EnDis == 'Disabled'
+      - idrac_boot_attributes.HddPlaceholder == 'Enabled'
+      - idrac_boot_proposal | length > 0
+      - idrac_boot_diskless is boolean
+      - not idrac_boot_diskless or (idrac_boot_allow_diskless | default(false))
+      - idrac_boot_system.json.Boot.BootOrder == idrac_boot_proposal
+    quiet: true
+  when: idrac_boot_selected_action == 'boot_once'
+  no_log: true
+
+- name: Prove the loader is reachable before arming HTTP boot
+  ansible.builtin.uri:
+    url: "{{ idrac_boot_loader_url | default('http://172.16.0.67/ipxe.efi') }}"
+    method: HEAD
+    url_username: "{{ omit }}"
+    url_password: "{{ omit }}"
+    force_basic_auth: false
+    status_code: [200]
+  register: idrac_boot_loader
+  when: idrac_boot_selected_action in ['arm_http', 'boot_once']
+  check_mode: false
+  no_log: true
+  diff: false
+
+- name: Require a nonempty loader response rather than an HTML fallback
+  ansible.builtin.assert:
+    that:
+      - idrac_boot_loader.content_type == 'application/octet-stream'
+      - idrac_boot_loader.content_length | int > 0
+    quiet: true
+  when: idrac_boot_selected_action in ['arm_http', 'boot_once']
+  no_log: true
+
+- name: Validate the explicit one-time override and reset capabilities
+  ansible.builtin.assert:
+    that:
+      - idrac_boot_override_target in idrac_boot_system.json.Boot['BootSourceOverrideTarget@Redfish.AllowableValues']
+      - idrac_boot_selected_action in ['arm_setup', 'arm_http'] or ((idrac_boot_system.json.PowerState == 'Off' and 'On' in idrac_boot_system.json.Actions['#ComputerSystem.Reset']['ResetType@Redfish.AllowableValues']) or (idrac_boot_system.json.PowerState == 'On' and 'ForceRestart' in idrac_boot_system.json.Actions['#ComputerSystem.Reset']['ResetType@Redfish.AllowableValues']))
+    quiet: true
+  no_log: true
+
+- name: Set only a one-time UEFI setup or HTTP override
+  ansible.builtin.uri:
+    url: "{{ idrac_origin }}{{ idrac_boot_system.json | idrac_path }}"
+    method: PATCH
+    body_format: json
+    body:
+      Boot:
+        BootSourceOverrideTarget: "{{ idrac_boot_override_target }}"
+        BootSourceOverrideEnabled: Once
+    status_code: [200, 202, 204]
+  when:
+    - not ansible_check_mode
+    - idrac_boot_system.json.Boot.BootSourceOverrideEnabled != 'Once' or idrac_boot_system.json.Boot.BootSourceOverrideTarget != idrac_boot_override_target
+  no_log: true
+  diff: false
+
+- name: Explicitly power on or restart for the selected one-time boot
+  ansible.builtin.uri:
+    url: "{{ idrac_origin }}{{ idrac_boot_system.json.Actions['#ComputerSystem.Reset'].target | idrac_path }}"
+    method: POST
+    body_format: json
+    body:
+      ResetType: "{{ 'On' if idrac_boot_system.json.PowerState == 'Off' else 'ForceRestart' }}"
+    status_code: [200, 202, 204]
+  when:
+    - not ansible_check_mode
+    - idrac_boot_selected_action not in ['arm_setup', 'arm_http']
+  no_log: true
+  diff: false
+
+- name: State the one-time operation without claiming check-mode writes
+  ansible.builtin.debug:
+    msg: >-
+      {{ inventory_hostname }}: {{ idrac_boot_selected_action }}
+      {{ 'validated only; no override or reset sent in check mode' if ansible_check_mode else 'requested' }}.
+      {{ 'Observe BIOS Setup in the iDRAC console before arming a provider apply.' if idrac_boot_selected_action == 'firmware_setup' else '' }}

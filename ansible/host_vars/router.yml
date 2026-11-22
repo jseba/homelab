@@ -15,9 +15,17 @@ router_staging: false
 router_services_jail_interface: vnet0
 
 # ---------------------------------------------------------------------------
-# dnsmasq — DHCPv4 + address-only DHCPv6 + RA + hostname DNS
+# dnsmasq — DHCPv4 + address-only DHCPv6 + hostname DNS (RA disabled)
 # ---------------------------------------------------------------------------
 router_services_dhcp_domain: int.jseba.dev
+# Keep disabled until working IPv6 routes and the advertised router are verified.
+router_services_ipv6_ra_enabled: false
+
+# Host NIC identities come only from the canonical R640 inventory group.
+router_services_pxe_enabled: true
+router_services_pxe_client_macs: "{{ groups.get('idrac_r640', []) | map('extract', hostvars, 'idrac_boot_mac') | list }}"
+router_services_pxe_ipxe_boot_url: https://pxe.factory.talos.dev/pxe/043f551f3cfc66b6751965f1639c940ddee5c63ea1b067f242e441d1d7d0508b/1.14.6/metal-amd64
+
 # Router self identity (source noregrecords=0 registered the router's own
 # hostname; A + AAAA + PTR via dnsmasq host-record).
 router_services_router_hostname: "{{ router_hostname }}"

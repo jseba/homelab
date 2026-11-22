@@ -2,3 +2,7 @@
 - name: Restart dnsmasq
   ansible.builtin.command:
     cmd: bastille cmd dnsmasq service dnsmasq restart
+
+- name: Reload HTTP boot nginx
+  ansible.builtin.command:
+    cmd: bastille cmd dnsmasq service nginx reload

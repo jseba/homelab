@@ -1,0 +1,40 @@
+---
+- name: Inspect or operate only a verified R640 using automation credentials
+  block:
+    - name: Validate the isolated operation and inventory contract
+      ansible.builtin.assert:
+        that:
+          - idrac_boot_action | default('inspect') in ['inspect', 'firmware_setup', 'arm_setup', 'arm_http', 'boot_once']
+          - idrac_boot_allow_diskless | default(false) is boolean
+          - ansible_connection == 'local'
+          - not (ansible_become | default(false) | bool)
+          - lookup('ansible.builtin.env', 'IDRAC_X_AUTH_TOKEN') | length == 0
+          - idrac_admin_user == 'automation'
+          - idrac_model == 'R640'
+          - groups['idracs'] | idrac_preflight(hostvars, idrac_credentials | default({}), inventory_hostname, {}, [], true, false)
+        quiet: true
+      no_log: true
+      diff: false
+
+    - name: Select only the SOPS automation credential without bootstrap fallback
+      ansible.builtin.set_fact:
+        idrac_connection_user: automation
+        idrac_connection_password: "{{ idrac_credentials[inventory_hostname].admin_password }}"
+        idrac_origin: "https://{{ ansible_host }}"
+        idrac_boot_selected_action: "{{ idrac_boot_action | default('inspect') }}"
+      no_log: true
+      diff: false
+
+    - name: Read and verify all boot state before any operation
+      ansible.builtin.include_tasks: boot_inspect.yml
+
+    - name: Perform only the explicitly selected one-time operation
+      ansible.builtin.include_tasks: boot_once.yml
+      when: idrac_boot_selected_action != 'inspect'
+  rescue:
+    - name: Stop without disclosing authenticated responses
+      ansible.builtin.fail:
+        msg: >-
+          {{ inventory_hostname }}: boot operation failed closed. Inspect identity,
+          pending settings, jobs and connectivity read-only before retrying. No
+          persistent BIOS/order reconciliation or automatic cleanup is performed.

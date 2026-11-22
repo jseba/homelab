@@ -18,18 +18,36 @@ all:
           idrac_mac: f4:02:70:db:3e:44
           idrac_model: R640
           idrac_validate_certs: false
+          idrac_boot_mac: e4:43:4b:da:c2:8c
+          idrac_system_uuid: 4c4c4544-0056-4e10-804e-b1c04f353433
         idrac-B6JKZC3:
           ansible_host: 172.16.8.227
           idrac_mac: 70:b5:e8:eb:e1:1e
           idrac_model: R640
           idrac_validate_certs: false
+          idrac_boot_mac: ec:0d:9a:a4:97:2a
+          idrac_system_uuid: 4c4c4544-0036-4a10-804b-c2c04f5a4333
         idrac-7BM0G73:
           ansible_host: 172.16.1.74
           idrac_mac: 70:b5:e8:e2:3a:f4
           idrac_model: R640
           idrac_validate_certs: false
+          idrac_boot_mac: ec:0d:9a:9f:f8:a0
+          idrac_system_uuid: 4c4c4544-0042-4d10-8030-b7c04f473733
         idrac-C0VTH63:
           ansible_host: 172.16.12.52
           idrac_mac: 2c:ea:7f:f3:db:c8
           idrac_model: R640
           idrac_validate_certs: false
+          idrac_boot_mac: ec:0d:9a:9f:de:38
+          idrac_system_uuid: 4c4c4544-0030-5610-8054-c3c04f483633
+      children:
+        idrac_r640:
+          vars:
+            idrac_boot_nic: NIC.Integrated.1-1-1
+            idrac_boot_allow_diskless: true
+          hosts:
+            idrac-1VNN543: {}
+            idrac-B6JKZC3: {}
+            idrac-7BM0G73: {}
+            idrac-C0VTH63: {}

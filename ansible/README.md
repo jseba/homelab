@@ -982,38 +982,84 @@ these historical checks; they do not replace live acceptance evidence.
 
 ## PXE Network Boot
 
-PXE and TFTP are disabled by default. To enable them, supply an x86_64 UEFI
-loader and set `router_services_pxe_enabled: true`. Set
-`router_services_pxe_bootfile` to its path relative to
-`router_services_pxe_tftp_root` (default `/usr/local/share/tftp`).
-The bootfile must be a regular file. The root must be an absolute path other
-than `/`. Neither path can contain a `..` component, comma, or newline.
+The role defaults to disabled; production host variables enable HTTP boot
+only for host NIC MACs derived from `idrac_r640` in the canonical iDRAC
+inventory. Always load **both** inventories (global defaults are unchanged):
 
-The host path for the loader is
-`<router_bastille_root>/jails/dnsmasq/root<tftp-root>/<bootfile>`.
-Give the dnsmasq runtime user read permission for the loader and traversal
-permission for its parent directories. The role creates the TFTP root as
-`root:wheel` with mode `0755`. It does not manage or delete boot assets.
-Missing assets stop the play before the dnsmasq configuration is rendered.
+```sh
+just ansible-playbook -i inventory.yml -i idrac-inventory.yml router.yml --limit router --tags router_dnsmasq
+```
 
-For iPXE without an embedded script, set
-`router_services_pxe_ipxe_boot_url` to an existing script on an independently
-managed HTTP(S) service. The URL cannot contain commas or newlines. With the
-default empty URL, iPXE receives no boot filename, which prevents a
-chainload loop. The role does not provide a web server or Talos assets.
+The existing dnsmasq jail also runs nginx, listening only on its mode-derived
+LAN IPv4 port 80. Only GET/HEAD `/ipxe.efi` is served; other paths return 404.
+There is no TFTP, proxyDHCP, new jail, or firewall opening. The loader is
+downloaded by the router from `https://boot.ipxe.org/x86_64-efi/ipxe.efi`
+with TLS verification and pinned SHA-256
+`36181cff986a155f96b9153a3f08f1254e9ef1d78395ef3ba5d1e56b498ef033`.
+Its host path is
+`<router_bastille_root>/jails/dnsmasq/root/usr/local/share/httpboot/ipxe.efi`,
+owned by `root:wheel` with mode `0644` under a `0755` directory.
+Checksum/download failures stop before DHCP changes. A changed upstream
+artifact requires deliberate review of the pin, never automatic acceptance.
 
-Clients that report architecture 7 or 9 receive the UEFI loader. Other
-architectures and clients without option 93 retain normal DHCP without a
-boot filename. The dnsmasq jail address is the next-server address.
-Disabling PXE again removes the TFTP listener and boot advertisement after
-the configuration restart, but leaves the assets in place.
-Use `staging.yml` only for an isolated staging target. Enabling PXE on
-production requires a separately approved change.
+Enabled configuration requires a loaded, nonempty R640 group, a nonempty
+duplicate-free list of full unicast MACs, nonempty HTTP(S) loader/script
+URLs without commas or whitespace, a full SHA-256 checksum, and a safe
+absolute HTTP root other than `/` without traversal. nginx is validated,
+started/reloaded and probed locally before boot advertisements are rendered;
+dnsmasq still passes `--test` before restart.
 
-Real UEFI execution and Talos bootstrap require externally supplied assets.
-The loader must satisfy the target firmware's security policy.
+Allowlisted HTTP firmware must report architecture 16 and `HTTPClient`:
+it receives option 60 `HTTPClient` and the local loader URL in both option
+67 and the BOOTP file field. `dhcp-no-override` prevents duplicate option 67.
+Allowlisted iPXE clients reporting architecture 7, 9 or 16 instead receive
+the exact Factory Talos v1.14.6 script configured in `host_vars/router.yml`.
+The script, kernel and initramfs remain on verified upstream HTTPS; no join
+material is cached locally. iPXE never receives the loader again.
+Other MACs (including iDRACs and the R740XD), legacy BIOS, ARM and conventional
+UEFI PXE firmware retain ordinary DHCP without boot advertisements.
+
+To withdraw boot advertisements and then stop/disable nginx, rerun the same
+scoped command with `-e router_services_pxe_enabled=false`; persist that flag
+in host variables when rolling back. Assets remain on disk, and disabled
+runs do not download assets or create the HTTP root.
+
+Before powering on a server, prove the served hash, HTTP GET/HEAD response,
+DNS, and actual DHCP OFFER selection (including negative cases), and confirm
+no UDP 69 listener. These are not boot proof: the canary must demonstrate
+firmware HTTP -> iPXE HTTPS -> Talos maintenance mode and matching Omni
+identity before another host proceeds. Persistent BIOS/disk-first boot
+policy belongs to OpenTofu; Ansible operations are inspection and explicit
+one-time boot only. Enrollment preserves every disk and does not install
+Talos or create/assign a cluster. Use `staging.yml` only on isolated targets.
 
 ## Verification and Limits
+
+### IPv6 router advertisements
+
+`router_services_ipv6_ra_enabled` defaults to `true` in `router_dnsmasq` for
+generic role users, but production `host_vars/router.yml` explicitly sets it
+to `false`. False removes both `enable-ra` and the SLAAC/`ra-names` range:
+the [dnsmasq manual](https://thekelleys.org.uk/dnsmasq/docs/dnsmasq-man.html)
+states that `slaac` itself enables advertisements, so removing only
+`enable-ra` is insufficient. DNS, DHCPv4, the stateful DHCPv6 pool and
+DHCPv6 DNS/search options remain enabled. The existing template restart
+handler applies the change; do not stop the whole dnsmasq service.
+
+Keep production RA disabled until actual IPv6 routes to external destinations
+and the correct advertised router are verified. Re-enablement is an explicit
+reviewed configuration change, never automatic. dnsmasq normally advertises
+its own relevant link-local address as the default router; the jail's address
+must not be mistaken for the host router's address.
+
+Disabling advertisements does not immediately invalidate existing client
+state. Upstream dnsmasq's [SIGTERM handler](https://github.com/imp/dnsmasq/blob/master/src/dnsmasq.c)
+exits without sending a zero-lifetime withdrawal. Existing default routes,
+SLAAC addresses and RDNSS may remain until their previously advertised
+lifetimes expire; DHCPv6 leases/DNS remain intentionally available. Check
+client route lifetimes and fresh boot behavior rather than assuming a service
+restart flushes clients.
+
 
 Historical stage checks, from an isolated Linux client (not production proof):
 

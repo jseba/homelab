@@ -25,3 +25,4 @@ crash.log
 crash.*.log
 /tofu/kanidm/.plans/
 /tofu/idrac/.plans/
+__pycache__

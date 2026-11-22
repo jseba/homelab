@@ -1,0 +1,248 @@
+---
+- name: Read the protected Manager
+  ansible.builtin.uri:
+    url: "{{ idrac_origin }}/redfish/v1/Managers/iDRAC.Embedded.1"
+    method: GET
+    status_code: [200]
+  register: idrac_boot_manager
+  check_mode: false
+  no_log: true
+  diff: false
+
+- name: Require the supported Manager
+  ansible.builtin.assert:
+    that: ["idrac_boot_manager | idrac_manager_valid"]
+    quiet: true
+  no_log: true
+
+- name: Read the ComputerSystem
+  ansible.builtin.uri:
+    url: "{{ idrac_origin }}/redfish/v1/Systems/System.Embedded.1"
+    method: GET
+    status_code: [200]
+  register: idrac_boot_system
+  check_mode: false
+  no_log: true
+  diff: false
+
+- name: Require matching R640 service tag and UUID
+  ansible.builtin.assert:
+    that:
+      - idrac_boot_system | idrac_identity_valid(inventory_hostname)
+      - idrac_boot_system.json.Model == 'PowerEdge R640'
+      - idrac_boot_system.json.UUID | lower == idrac_system_uuid | lower
+      - idrac_boot_system.json.PowerState in ['On', 'Off']
+    quiet: true
+  no_log: true
+
+- name: Read advertised BIOS, secure boot, options and Ethernet collections
+  ansible.builtin.uri:
+    url: "{{ idrac_origin }}{{ item | idrac_path }}"
+    method: GET
+    status_code: [200]
+  loop:
+    - "{{ idrac_boot_system.json.Bios }}"
+    - "{{ idrac_boot_system.json.SecureBoot }}"
+    - "{{ idrac_boot_system.json.Boot.BootOptions }}"
+    - "{{ idrac_boot_system.json.EthernetInterfaces }}"
+  register: idrac_boot_collections
+  check_mode: false
+  no_log: true
+  diff: false
+
+- name: Retain the current BIOS and validated member links
+  ansible.builtin.set_fact:
+    idrac_boot_bios: "{{ idrac_boot_collections.results[0].json }}"
+    idrac_boot_option_links: "{{ idrac_boot_collections.results[2].json | idrac_member_links }}"
+    idrac_boot_nic_links: "{{ idrac_boot_collections.results[3].json | idrac_member_links }}"
+  no_log: true
+  diff: false
+
+- name: Require existing UEFI and disabled Secure Boot
+  ansible.builtin.assert:
+    that:
+      - idrac_boot_bios.Attributes.BootMode == 'Uefi'
+      - idrac_boot_system.json.Boot.BootSourceOverrideMode == 'UEFI'
+      - idrac_boot_collections.results[1].json.SecureBootEnable == false
+      - (idrac_boot_nic_links | select('equalto', '/redfish/v1/Systems/System.Embedded.1/EthernetInterfaces/' ~ idrac_boot_nic) | list | length) == 1
+    quiet: true
+  no_log: true
+
+- name: Read the selected advertised host interface
+  ansible.builtin.uri:
+    url: "{{ idrac_origin }}{{ (idrac_boot_nic_links | select('equalto', '/redfish/v1/Systems/System.Embedded.1/EthernetInterfaces/' ~ idrac_boot_nic) | first) | idrac_path }}"
+    method: GET
+    status_code: [200]
+  register: idrac_boot_interface
+  check_mode: false
+  no_log: true
+  diff: false
+
+- name: Require the exact selected physical NIC MAC
+  ansible.builtin.assert:
+    that:
+      - idrac_boot_interface.json.Id == idrac_boot_nic
+      - idrac_boot_interface.json.MACAddress | lower == idrac_boot_mac | lower
+    quiet: true
+  no_log: true
+
+- name: Read each actual boot option
+  ansible.builtin.uri:
+    url: "{{ idrac_origin }}{{ item | idrac_path }}"
+    method: GET
+    status_code: [200]
+  loop: "{{ idrac_boot_option_links }}"
+  register: idrac_boot_options
+  check_mode: false
+  no_log: true
+  diff: false
+
+- name: Read pending BIOS, advertised Dell boot sources and jobs
+  ansible.builtin.uri:
+    url: "{{ idrac_origin }}{{ item | idrac_path }}"
+    method: GET
+    status_code: [200]
+  loop:
+    - "{{ idrac_boot_bios['@Redfish.Settings'].SettingsObject }}"
+    - "{{ idrac_boot_system.json.Links.Oem.Dell.DellBootSources }}"
+    - /redfish/v1/Registries
+    - "{{ idrac_boot_system.json['@Redfish.Settings'].SettingsObject }}"
+  register: idrac_boot_state
+  check_mode: false
+  no_log: true
+  diff: false
+
+- name: Read pending OEM boot sources
+  ansible.builtin.uri:
+    url: "{{ idrac_origin }}{{ idrac_boot_state.results[1].json['@Redfish.Settings'].SettingsObject | idrac_path }}"
+    method: GET
+    status_code: [200]
+  register: idrac_boot_pending_sources
+  check_mode: false
+  no_log: true
+  diff: false
+
+- name: Read the job collection advertised by pending BIOS settings
+  ansible.builtin.uri:
+    url: "{{ idrac_origin }}{{ idrac_boot_state.results[0].json.Oem.Dell.Jobs | idrac_path }}"
+    method: GET
+    status_code: [200]
+  register: idrac_boot_job_collection
+  check_mode: false
+  no_log: true
+  diff: false
+
+- name: Read each advertised job
+  ansible.builtin.uri:
+    url: "{{ idrac_origin }}{{ item | idrac_path }}"
+    method: GET
+    status_code: [200]
+  loop: "{{ idrac_boot_job_collection.json | idrac_member_links }}"
+  register: idrac_boot_jobs
+  check_mode: false
+  no_log: true
+  diff: false
+
+- name: Read advertised BIOS registry metadata
+  ansible.builtin.uri:
+    url: "{{ idrac_origin }}{{ item | idrac_path }}"
+    method: GET
+    status_code: [200]
+  loop: "{{ idrac_boot_state.results[2].json | idrac_member_links }}"
+  register: idrac_boot_registry_metadata
+  check_mode: false
+  no_log: true
+  diff: false
+
+- name: Select one matching BIOS registry metadata document
+  ansible.builtin.set_fact:
+    idrac_boot_registry_matches: "{{ idrac_boot_registry_metadata.results | map(attribute='json') | selectattr('Registry', 'defined') | selectattr('Registry', 'match', '^BiosAttributeRegistry([.v]?[0-9]|$)') | list }}"
+  no_log: true
+
+- name: Require one English local registry location
+  ansible.builtin.assert:
+    that:
+      - idrac_boot_registry_matches | length == 1
+      - idrac_boot_registry_matches[0].Id is match('^BiosAttributeRegistry[.]v[0-9]+_[0-9]+_[0-9]+$')
+      - (idrac_boot_registry_matches[0].Location | selectattr('Language', 'equalto', 'en') | list | length) == 1
+    quiet: true
+  no_log: true
+
+- name: Read the advertised English BIOS registry
+  ansible.builtin.uri:
+    url: "{{ idrac_origin }}{{ (idrac_boot_registry_matches[0].Location | selectattr('Language', 'equalto', 'en') | first).Uri | idrac_path }}"
+    method: GET
+    status_code: [200]
+  register: idrac_boot_registry
+  check_mode: false
+  no_log: true
+  diff: false
+
+- name: Require the BIOS registry payload rather than unrelated metadata
+  ansible.builtin.assert:
+    that:
+      - idrac_boot_registry.json.Id == idrac_boot_bios.AttributeRegistry
+      - idrac_boot_registry.json.RegistryEntries.Attributes is sequence
+      - idrac_boot_registry.json.RegistryEntries.Attributes is not string
+      - idrac_boot_registry.json.RegistryEntries.Attributes | length > 0
+    quiet: true
+  no_log: true
+
+- name: Prepare sanitized inspection state
+  ansible.builtin.set_fact:
+    idrac_boot_attributes: "{{ idrac_boot_bios.Attributes }}"
+    idrac_boot_pending_attributes: "{{ idrac_boot_state.results[0].json.Attributes }}"
+    idrac_boot_sources: "{{ idrac_boot_state.results[1].json }}"
+    idrac_boot_job_states: "{{ idrac_boot_jobs.results | map(attribute='json.JobState') | list }}"
+    idrac_boot_proposal: []
+    idrac_boot_diskless: null
+  no_log: true
+  diff: false
+
+- name: Propose a complete reviewed order only when firmware entries exist
+  when:
+    - idrac_boot_attributes.HttpDev1EnDis == 'Enabled'
+    - idrac_boot_attributes.HddPlaceholder == 'Enabled'
+  block:
+    - name: Reconcile real firmware records without writing desired configuration
+      ansible.builtin.set_fact:
+        idrac_boot_proposal: "{{ idrac_boot_system.json | idrac_boot_order(idrac_boot_options.results | map(attribute='json') | list, idrac_boot_sources, idrac_boot_nic, idrac_boot_allow_diskless | default(false)) }}"
+      no_log: true
+
+    - name: Identify enrollment without any enumerated disk boot entry
+      ansible.builtin.set_fact:
+        idrac_boot_diskless: "{{ (idrac_boot_options.results | map(attribute='json') | selectattr('BootOptionReference', 'equalto', idrac_boot_proposal[0]) | first).DisplayName is match('(?i)^HTTP Device 1(?:\\s|:|$)') }}"
+      no_log: true
+  rescue:
+    - name: Report that strict order discovery is not yet satisfied
+      ansible.builtin.debug:
+        msg: "Boot entries are missing or inconsistent, or diskless enrollment is not explicitly allowed; no complete proposal is available. Review read-only discovery after the BIOS policy apply."
+
+- name: Report initial missing firmware prerequisites without strict ordering
+  ansible.builtin.debug:
+    msg: "HTTP Device 1 or the disk placeholder is disabled; inspect will not propose an order until the reviewed Tofu BIOS policy is applied."
+  when: idrac_boot_attributes.HttpDev1EnDis != 'Enabled' or idrac_boot_attributes.HddPlaceholder != 'Enabled'
+
+- name: Report only sanitized boot identity and state
+  ansible.builtin.debug:
+    msg:
+      service_tag: "{{ idrac_boot_system.json.SKU }}"
+      uuid: "{{ idrac_boot_system.json.UUID }}"
+      model: "{{ idrac_boot_system.json.Model }}"
+      nic: "{{ idrac_boot_nic }}"
+      mac: "{{ idrac_boot_interface.json.MACAddress }}"
+      power: "{{ idrac_boot_system.json.PowerState }}"
+      http_enabled: "{{ idrac_boot_attributes.HttpDev1EnDis }}"
+      http_nic: "{{ idrac_boot_attributes.HttpDev1Interface }}"
+      pxe_enabled: "{{ idrac_boot_attributes.PxeDev1EnDis }}"
+      disk_placeholder: "{{ idrac_boot_attributes.HddPlaceholder }}"
+      boot_order: "{{ idrac_boot_system.json.Boot.BootOrder }}"
+      allow_diskless: "{{ idrac_boot_allow_diskless | default(false) }}"
+      no_disk_boot_entry: "{{ idrac_boot_diskless }}"
+      disk_discovery_policy: "New disk boot entries require explicit rediscovery and reviewed persistent reordering before another boot_once; no disk or boot entry is created by inspection."
+      override: "{{ idrac_boot_system.json.Boot.BootSourceOverrideEnabled }}"
+      pending_attribute_names: "{{ idrac_boot_pending_attributes.keys() | list }}"
+      pending_boot_source_attributes: "{{ idrac_boot_pending_sources.json.Attributes.keys() | list }}"
+      pending_system_fields: "{{ idrac_boot_state.results[3].json | dict2items | rejectattr('key', 'match', '^@|^Id$|^Name$|^Description$|^Actions$|^Oem$') | map(attribute='key') | list }}"
+      job_states: "{{ idrac_boot_job_states }}"
+      proposed_boot_order: "{{ idrac_boot_proposal }}"

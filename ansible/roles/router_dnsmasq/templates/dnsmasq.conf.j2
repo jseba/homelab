@@ -1,5 +1,5 @@
 # Managed by Ansible (roles/router_dnsmasq). Do not edit.
-# dnsmasq: DHCPv4 + address-only DHCPv6 + RA + local-zone DNS authority.
+# dnsmasq: DHCPv4 + address-only DHCPv6 + optional RA + local-zone DNS authority.
 # Upstream recursion goes to the unbound jail; local zones and private
 # reverse ranges are never forwarded (loop safety) so unbound may stub them
 # back here.
@@ -79,31 +79,33 @@ dhcp-host={{ m.mac }},{{ m.hostname }}
 {% endif %}
 
 {% if router_services_pxe_enabled | bool %}
-# --- PXE / TFTP network boot (x86_64 UEFI only; operator-supplied assets) ---
-enable-tftp={{ router_services_jail_interface }}
-tftp-root={{ router_services_pxe_tftp_root }}
-# option:client-arch (RFC 4578 option 93): 7 is the current IANA x86_64 UEFI
-# assignment; 9 is the historical x86-64 EFI mapping that some firmware sends.
+# --- Allowlisted UEFI HTTP firmware -> iPXE -> HTTPS Factory script ---
+# Keep BOOTP file populated and avoid a duplicate forced option 67.
+dhcp-no-override
+{% for mac in router_services_pxe_client_macs %}
+dhcp-mac=set:talos-r640,{{ mac }}
+{% endfor %}
+dhcp-match=set:uefi-http-x86_64,option:client-arch,16
+dhcp-vendorclass=set:http-client,HTTPClient
 dhcp-match=set:uefi-x86_64,option:client-arch,7
 dhcp-match=set:uefi-x86_64,option:client-arch,9
-# Tag iPXE clients so they never receive the EFI loader again (chainload loop).
+dhcp-match=set:uefi-x86_64,option:client-arch,16
 dhcp-userclass=set:ipxe,iPXE
-dhcp-boot=tag:uefi-x86_64,tag:!ipxe,{{ router_services_pxe_bootfile }},,{{ router_jail_dnsmasq_ipv4 }}
-{% if router_services_pxe_ipxe_boot_url | length > 0 %}
-dhcp-boot=tag:uefi-x86_64,tag:ipxe,{{ router_services_pxe_ipxe_boot_url }}
-{% else %}
-# No script URL configured: iPXE requests get no boot filename, avoiding a
-# chainload loop until router_services_pxe_ipxe_boot_url is supplied.
-{% endif %}
+dhcp-option-force=tag:talos-r640,tag:uefi-http-x86_64,tag:http-client,tag:!ipxe,option:vendor-class,HTTPClient
+dhcp-option-force=tag:talos-r640,tag:uefi-http-x86_64,tag:http-client,tag:!ipxe,option:bootfile-name,http://{{ router_jail_dnsmasq_ipv4 }}/ipxe.efi
+dhcp-boot=tag:talos-r640,tag:uefi-http-x86_64,tag:http-client,tag:!ipxe,http://{{ router_jail_dnsmasq_ipv4 }}/ipxe.efi
+dhcp-boot=tag:talos-r640,tag:uefi-x86_64,tag:ipxe,{{ router_services_pxe_ipxe_boot_url }}
 {% endif %}
 
 # --- DHCPv6 (address-only, no prefix delegation) + Router Advertisements ---
+{% if router_services_ipv6_ra_enabled | bool %}
 enable-ra
 # RA: SLAAC prefix (A bit) + DNS names for dual-stack SLAAC hosts.
 dhcp-range={{ router_services_active_ra_prefix }},slaac,ra-names
+{% endif %}
 # Stateful DHCPv6 address pool preserves the active Kea pool <ula>:1::/80.
 dhcp-range={{ router_services_active_dhcp_v6_pool_start }},{{ router_services_active_dhcp_v6_pool_end }},{{ router_services_dhcp_v6_lease_time }}
-# Advertise the gateway as resolver (RDNSS/DHCPv6), not dnsmasq itself; the
-# host redirects gateway :53 to AdGuard Home.
+# DHCPv6 advertises the gateway as resolver, not dnsmasq itself; when RA is
+# enabled this also supplies RDNSS. The host redirects :53 to AdGuard Home.
 dhcp-option=option6:dns-server,[{{ router_lan_ipv6 }}]
 dhcp-option=option6:domain-search,{{ router_services_dhcp_domain }}

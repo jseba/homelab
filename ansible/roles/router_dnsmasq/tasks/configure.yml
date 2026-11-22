@@ -18,76 +18,120 @@
       - "{{ router_jail_unbound_ipv4 }}"
       - "{{ router_jail_unbound_ipv6 }}"
 
-# dnsmasq: DHCPv4/v6, RA, local-zone DNS authority jail.
-
-# PXE stays opt-in: when router_services_pxe_enabled is false this block is
-# skipped entirely (no assertions, no TFTP directory or asset checks) and the
-# rendered configuration contains no PXE/TFTP directives.
-- name: Provision PXE TFTP boundary (enabled only)
+# HTTP must be healthy before any boot advertisement is rendered.
+- name: Provision allowlisted UEFI HTTP boot
   when: router_services_pxe_enabled | bool
   block:
-    - name: Validate PXE boot filename
+    - name: Validate R640 inventory and MAC allowlist
       ansible.builtin.assert:
         that:
-          - router_services_pxe_bootfile | length > 0
-          - not router_services_pxe_bootfile.startswith('/')
-          - router_services_pxe_bootfile is not search('(^|/)\.\.(/|$)')
-          - router_services_pxe_bootfile is not search('[,\r\n]')
-        fail_msg: >-
-          Invalid router_services_pxe_bootfile={{ router_services_pxe_bootfile }}:
-          must be a nonempty filename relative to router_services_pxe_tftp_root,
-          with no '..' path component and no comma or newline characters
-          (dnsmasq directives are line-oriented and comma-delimited).
+          - groups.get('idrac_r640', []) | length > 0
+          - router_services_pxe_client_macs is sequence
+          - router_services_pxe_client_macs is not string
+          - router_services_pxe_client_macs is not mapping
+          - router_services_pxe_client_macs | length > 0
+          - router_services_pxe_client_macs | map('lower') | unique | length == router_services_pxe_client_macs | length
+        fail_msg: Load both inventories and supply a nonempty, duplicate-free R640 boot MAC list.
 
-    - name: Validate PXE TFTP root
+    - name: Validate full unicast boot MACs
       ansible.builtin.assert:
         that:
-          - router_services_pxe_tftp_root.startswith('/')
-          - (router_services_pxe_tftp_root | realpath) != '/'
-          - router_services_pxe_tftp_root is not search('(^|/)\.\.(/|$)')
-          - router_services_pxe_tftp_root is not search('[,\r\n]')
-        fail_msg: >-
-          Invalid router_services_pxe_tftp_root={{ router_services_pxe_tftp_root }}:
-          must be an absolute path other than '/', with no '..' path component
-          and no comma or newline characters (dnsmasq directives are
-          line-oriented and comma-delimited).
+          - item is string
+          - item is match('^[0-9A-Fa-f][02468aAcCeE](:[0-9A-Fa-f]{2}){5}\Z')
+          - item | lower != '00:00:00:00:00:00'
+        fail_msg: Boot clients must use full six-octet unicast MACs, without wildcards.
+      loop: "{{ router_services_pxe_client_macs }}"
 
-    - name: Validate PXE iPXE boot URL
+    - name: Validate boot script and loader URLs
       ansible.builtin.assert:
         that:
-          - router_services_pxe_ipxe_boot_url | length == 0
-            or router_services_pxe_ipxe_boot_url.startswith('http://')
-            or router_services_pxe_ipxe_boot_url.startswith('https://')
-          - router_services_pxe_ipxe_boot_url is not search('[,\r\n]')
-        fail_msg: >-
-          Invalid router_services_pxe_ipxe_boot_url={{ router_services_pxe_ipxe_boot_url }}:
-          when nonempty it must start with http:// or https:// and must not
-          contain comma or newline characters.
+          - item is string
+          - item is match('^https?://[^/,\s]+(?:/[^,\s]*)?\Z')
+        fail_msg: Boot URLs must be nonempty HTTP(S) URLs without commas or whitespace.
+      loop:
+        - "{{ router_services_pxe_ipxe_boot_url }}"
+        - "{{ router_services_pxe_loader_url }}"
 
-    - name: Ensure PXE TFTP root directory exists in dnsmasq jail
+    - name: Validate loader checksum and safe HTTP root
+      ansible.builtin.assert:
+        that:
+          - router_services_pxe_loader_checksum is match('^sha256:[0-9A-Fa-f]{64}\Z')
+          - router_services_pxe_http_root is match('^/[A-Za-z0-9_./-]+\Z')
+          - router_services_pxe_http_root is not search('(^|/)\.\.?(/|$)')
+          - router_services_pxe_http_root is not search('//|/$')
+        fail_msg: Require a pinned SHA-256 and a safe absolute HTTP directory other than root.
+
+    - name: Prepare nginx in the existing dnsmasq jail
+      ansible.builtin.include_role:
+        name: bastille
+        tasks_from: service
+        public: false
+        apply:
+          tags:
+            - router_dnsmasq
+      vars:
+        bastille_service_name: dnsmasq
+        bastille_service_packages: [nginx]
+        bastille_service_binaries: [/usr/local/sbin/nginx]
+        bastille_service_rc_entries:
+          - { key: nginx_enable, value: "YES" }
+        bastille_service_nameservers:
+          - "{{ router_jail_unbound_ipv4 }}"
+          - "{{ router_jail_unbound_ipv6 }}"
+
+    - name: Create HTTP loader directory
       ansible.builtin.file:
-        path: "{{ router_bastille_root }}/jails/dnsmasq/root{{ router_services_pxe_tftp_root }}"
+        path: "{{ router_bastille_root }}/jails/dnsmasq/root{{ router_services_pxe_http_root }}"
         state: directory
         owner: root
         group: wheel
         mode: "0755"
 
-    - name: Check PXE boot asset on the host
-      ansible.builtin.stat:
-        path: "{{ router_bastille_root }}/jails/dnsmasq/root{{ router_services_pxe_tftp_root }}/{{ router_services_pxe_bootfile }}"
-        get_checksum: false
-      register: router_services_pxe_boot_asset
+    - name: Download and verify pinned iPXE loader from the router
+      ansible.builtin.get_url:
+        url: "{{ router_services_pxe_loader_url }}"
+        dest: "{{ router_bastille_root }}/jails/dnsmasq/root{{ router_services_pxe_http_root }}/ipxe.efi"
+        checksum: "{{ router_services_pxe_loader_checksum }}"
+        validate_certs: true
+        owner: root
+        group: wheel
+        mode: "0644"
 
-    - name: Require supplied PXE boot asset
-      ansible.builtin.assert:
-        that:
-          - router_services_pxe_boot_asset.stat.exists | default(false)
-          - router_services_pxe_boot_asset.stat.isreg | default(false)
-        fail_msg: >-
-          Missing PXE boot asset {{ router_bastille_root }}/jails/dnsmasq/root{{ router_services_pxe_tftp_root }}/{{ router_services_pxe_bootfile }}:
-          the operator must supply the x86_64 EFI loader as a regular file at
-          this path before enabling PXE
-          (router_services_pxe_bootfile={{ router_services_pxe_bootfile }}).
+    - name: Render dedicated HTTP loader server
+      ansible.builtin.template:
+        src: httpboot-nginx.conf.j2
+        dest: "{{ router_bastille_root }}/jails/dnsmasq/root/usr/local/etc/nginx/nginx.conf"
+        owner: root
+        group: wheel
+        mode: "0644"
+      notify: "router_dnsmasq : Reload HTTP boot nginx"
+
+    - name: Validate HTTP loader server configuration
+      ansible.builtin.command:
+        argv: [bastille, cmd, dnsmasq, /usr/local/sbin/nginx, -t]
+      changed_when: false
+
+    - name: Start HTTP loader server if stopped
+      ansible.builtin.shell:
+        cmd: bastille cmd dnsmasq service nginx status || bastille cmd dnsmasq service nginx start
+      register: router_services_pxe_nginx_status
+      changed_when: "'nginx is not running' in router_services_pxe_nginx_status.stdout"
+
+    - name: Apply validated HTTP configuration before DHCP
+      ansible.builtin.meta: flush_handlers
+
+    - name: Prove local HTTP loader availability before advertising boot
+      ansible.builtin.uri:
+        url: "http://{{ router_jail_dnsmasq_ipv4 }}/ipxe.efi"
+        method: HEAD
+        follow_redirects: none
+        use_proxy: false
+        status_code: 200
+      register: router_services_pxe_http_probe
+      failed_when: >-
+        router_services_pxe_http_probe.status | default(0) != 200 or
+        router_services_pxe_http_probe.content_type | default('') != 'application/octet-stream' or
+        router_services_pxe_http_probe.content_length | default(0) | int <= 0
 
 - name: Render dnsmasq configuration into jail
   ansible.builtin.template:
@@ -111,3 +155,34 @@
 
 - name: Flush dnsmasq restart handler
   ansible.builtin.meta: flush_handlers
+
+# Withdraw DHCP boot advertisements before stopping the HTTP service.
+- name: Disable HTTP boot service without removing retained assets
+  when: not (router_services_pxe_enabled | bool)
+  block:
+    - name: Check whether nginx is installed in the jail
+      ansible.builtin.stat:
+        path: "{{ router_bastille_root }}/jails/dnsmasq/root/usr/local/etc/rc.d/nginx"
+      register: router_services_pxe_nginx_rc
+
+    - name: Inspect installed HTTP boot service status
+      ansible.builtin.command:
+        cmd: bastille cmd dnsmasq service nginx onestatus
+      register: router_services_pxe_nginx_running
+      changed_when: false
+      failed_when: router_services_pxe_nginx_running.rc not in [0, 1]
+      when: router_services_pxe_nginx_rc.stat.exists
+
+    - name: Stop running HTTP boot service
+      ansible.builtin.command:
+        cmd: bastille cmd dnsmasq service nginx onestop
+      when:
+        - router_services_pxe_nginx_rc.stat.exists
+        - router_services_pxe_nginx_running.rc == 0
+
+    - name: Disable installed HTTP boot service at jail startup
+      ansible.builtin.lineinfile:
+        path: "{{ router_bastille_root }}/jails/dnsmasq/root/etc/rc.conf"
+        regexp: '^nginx_enable='
+        line: 'nginx_enable="NO"'
+      when: router_services_pxe_nginx_rc.stat.exists

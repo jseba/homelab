@@ -1,0 +1,32 @@
+# Managed by Ansible (roles/router_dnsmasq). Loader only; no join material.
+user www;
+worker_processes 1;
+pid /var/run/nginx.pid;
+error_log /var/log/nginx/error.log;
+
+events {
+    worker_connections 128;
+}
+
+http {
+    default_type application/octet-stream;
+    access_log /var/log/nginx/access.log;
+    sendfile on;
+    server_tokens off;
+
+    server {
+        listen {{ router_jail_dnsmasq_ipv4 }}:80;
+        server_name _;
+        root {{ router_services_pxe_http_root }};
+        autoindex off;
+
+        location = /ipxe.efi {
+            if ($request_method !~ ^(GET|HEAD)$) { return 405; }
+            try_files /ipxe.efi =404;
+        }
+
+        location / {
+            return 404;
+        }
+    }
+}

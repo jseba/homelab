@@ -231,6 +231,75 @@ def baseline(attributes_body, registry_body):
     return dict(sorted(selected.items()))
 
 
+def boot_order(system, options, sources, nic, allow_diskless=False):
+    """Propose a complete disk-before-HTTP order from reconciled live records.
+
+    Dell's OEM names and FQDDs supply the classification; BootOptionReference
+    supplies the only IDs we return. Neither labels nor indices fabricate IDs.
+
+    Explicit diskless enrollment permits HTTP first only when no disk boot entry
+    exists. Newly enumerated disks require rediscovery and reviewed reordering.
+    """
+    require(isinstance(allow_diskless, bool))
+    require(isinstance(system, Mapping) and isinstance(sources, Mapping))
+    require(isinstance(nic, str) and re.fullmatch(r"NIC\.[A-Za-z0-9_.-]+", nic))
+    require(isinstance(system.get("Boot"), Mapping))
+    order = system.get("Boot", {}).get("BootOrder")
+    require(isinstance(order, list) and bool(order))
+    require(all(isinstance(ref, str) and re.fullmatch(r"Boot[0-9A-Fa-f]{4}", ref)
+                for ref in order))
+    require(len(order) == len(set(order)))
+    require(isinstance(options, list) and len(options) == len(order))
+    records = {}
+    for option in options:
+        require(isinstance(option, Mapping))
+        ref = option.get("BootOptionReference")
+        require(ref in order and ref not in records)
+        require(text(option.get("DisplayName")) and text(option.get("UefiDevicePath")))
+        require(option.get("Id", ref) == ref)
+        records[ref] = option
+    attributes = sources.get("Attributes", {})
+    require(isinstance(attributes, Mapping))
+    sequence = sources.get("UefiBootSeq", attributes.get("UefiBootSeq"))
+    require(isinstance(sequence, list) and len(sequence) == len(order))
+    indexed = {}
+    for entry in sequence:
+        require(isinstance(entry, Mapping))
+        index = entry.get("Index")
+        require(isinstance(index, int) and not isinstance(index, bool))
+        require(index not in indexed and text(entry.get("Id")) and text(entry.get("Name")))
+        indexed[index] = entry
+    require(set(indexed) == set(range(len(order))))
+    require(len({entry["Id"] for entry in sequence}) == len(order))
+    disks, http = [], []
+    for index, ref in enumerate(order):
+        option, entry = records[ref], indexed[index]
+        fqdd = entry["Name"]
+        require(entry["Id"].split("#")[-2:-1] == [fqdd])
+        if "BootOptionReference" in entry:
+            require(entry["BootOptionReference"] == ref)
+        name = option["DisplayName"]
+        require(bool(re.match(r"^HTTP Device 1(?:\s|:|$)", name, re.I))
+                == (fqdd == "NIC.HttpDevice.1-1"))
+        if re.match(r"^(?:Disk|RAID|AHCI|NVMe)\.", fqdd, re.I) or re.search(
+                r"(?:^|/)HD\(", option["UefiDevicePath"], re.I):
+            disks.append(ref)
+            require(entry.get("Enabled") is True)
+        if re.match(r"^HTTP Device 1(?:\s|:|$)", name, re.I):
+            require(entry.get("Enabled") is True)
+            related = option.get("RelatedItem", [])
+            require(isinstance(related, list))
+            associations = [path(item).rsplit("/", 1)[-1] for item in related]
+            nic_associations = [value for value in associations if value.startswith("NIC.")]
+            require(nic_associations == [nic])
+            require(fqdd == "NIC.HttpDevice.1-1")
+            http.append(ref)
+    require((bool(disks) or allow_diskless) and len(http) == 1 and http[0] not in disks)
+    # Preserve each class's live relative order, including USB disks and all
+    # remaining entries. HTTP follows disks, or leads explicit diskless enrollment.
+    return disks + http + [ref for ref in order if ref not in disks and ref not in http]
+
+
 class FilterModule:
     def filters(self):
         return {
@@ -247,4 +316,5 @@ class FilterModule:
             "idrac_registry_metadata_uri": registry_metadata_uri,
             "idrac_registry_uri": registry_uri,
             "idrac_baseline": baseline,
+            "idrac_boot_order": boot_order,
         }

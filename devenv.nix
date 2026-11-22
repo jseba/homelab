@@ -12,6 +12,8 @@
     ansible
     just
     opentofu
+    talosctl
+    omnictl
 
     # Development tools.
     bun

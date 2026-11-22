@@ -1,4 +1,3 @@
-set working-directory := "ansible"
 set positional-arguments
 
 # SOPS loads Secure Enclave identities from its standard age keys file on macOS.
@@ -11,27 +10,27 @@ default:
 
 # Run an ad-hoc Ansible command.
 ansible *args:
-    @ansible "$@"
+    @cd ansible && ansible "$@"
 
 # Run an Ansible playbook.
 ansible-playbook *args:
-    @ansible-playbook "$@"
+    @cd ansible && ansible-playbook "$@"
 
 # Inspect the Ansible inventory. Output can contain decrypted secrets.
 ansible-inventory *args:
-    @ansible-inventory "$@"
+    @cd ansible && ansible-inventory "$@"
 
 # Manage Ansible collections.
 ansible-galaxy *args:
-    @ansible-galaxy "$@"
+    @cd ansible && ansible-galaxy "$@"
 
 # Manage Kanidm identities with OpenTofu.
 tofu-kanidm *args:
-    @bash ../tofu/kanidm/tofu.sh "$@"
+    @bash tofu/kanidm/tofu.sh "$@"
 
 # Manage Dell iDRAC settings with encrypted OpenTofu state.
 tofu-idrac *args:
-    @bash ../tofu/idrac/tofu.sh "$@"
+    @bash tofu/idrac/tofu.sh "$@"
 
 # Create or edit encrypted files with the same age identity command.
 sops *args:

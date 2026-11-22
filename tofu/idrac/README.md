@@ -1,8 +1,9 @@
 # Dell iDRAC9 settings
 
-This standalone root owns only the fixed attribute maps captured in
-`baselines/<inventory_hostname>.json`. Ansible exclusively owns accounts. No BIOS,
-boot, power, firmware, storage, or network reconfiguration is managed here.
+This standalone root owns the fixed Manager attribute maps captured in
+`baselines/<inventory_hostname>.json` and the R640 HTTP BIOS/boot-order policy.
+Ansible exclusively owns accounts and explicit one-time boot/power operations.
+No storage initialization, Talos installation, or cluster creation is authorized.
 Endpoints and the administrator name come directly from
 `../../ansible/idrac-inventory.yml`; do not maintain another device catalog.
 Credentials are ephemeral SOPS values used only in provider configuration, never
@@ -45,7 +46,7 @@ Subsequent desired setting changes are deliberate baseline edits, not recaptures
 recipients including offline recovery. Keep it with the encrypted state; never
 replace it to bypass a decryption failure or reuse Kanidm's key.
 
-Always invoke `just idrac-tofu`, which supplies the key without shell tracing,
+Always invoke `just tofu-idrac`, which supplies the key without shell tracing,
 uses restrictive permissions, and refuses to override nonempty `TF_ENCRYPTION`.
 `IDRAC_TOFU_STATE_KEY_FILE` may select an existing **absolute** key-file path.
 State and saved plans enforce native AES-GCM encryption from their first write;
@@ -65,13 +66,13 @@ python3 -c 'import json,secrets; print(json.dumps({"passphrase": secrets.token_h
     > tofu/idrac/state-key.sops.yaml
 ```
 
-## Read-only adoption
+## Read-only Manager adoption
 
 After all five real snapshots and credentials exist:
 
 ```sh
-just idrac-tofu init
-just idrac-tofu validate
+just tofu-idrac init
+just tofu-idrac validate
 ```
 
 Commit this root's generated `.terraform.lock.hcl`. Provider versions are exact:
@@ -83,19 +84,19 @@ prior values rather than report drift. Baseline capture rejects them initially,
 but this is not a guarantee of drift detection if firmware later removes an
 attribute or returns null. Never suppress differences with `ignore_changes`.
 
-Import each device with its exact baseline key list, never ordinary creation
-(which PATCHes) and never an unfiltered import (which imports all attributes):
+Import each Manager-attribute resource with its exact baseline key list, never
+ordinary creation (which PATCHes) or unfiltered import (which imports all attributes):
 
 ```sh
 for host in idrac-4G0ZJ93 idrac-1VNN543 idrac-B6JKZC3 idrac-7BM0G73 idrac-C0VTH63; do
   import_id=$(jq -cn --arg host "$host" \
     --slurpfile baseline "tofu/idrac/baselines/$host.json" \
     '{redfish_alias: $host, attributes: ($baseline[0] | keys)}')
-  just idrac-tofu import "redfish_dell_idrac_attributes.this[\"$host\"]" "$import_id"
+  just tofu-idrac import "redfish_dell_idrac_attributes.this[\"$host\"]" "$import_id"
 done
 mkdir -p tofu/idrac/.plans
-just idrac-tofu plan -out=.plans/adopt.tfplan
-just idrac-tofu show .plans/adopt.tfplan
+just tofu-idrac plan -target=redfish_dell_idrac_attributes.this -out=.plans/adopt.tfplan
+just tofu-idrac show .plans/adopt.tfplan
 ```
 
 Review for **no attribute-value changes**, no account management, and no
@@ -112,14 +113,252 @@ authorize resource creation/deletion or any additional setting changes.
 
 ```sh
 # Only after review, if connection normalization is necessary:
-just idrac-tofu apply .plans/adopt.tfplan
-just idrac-tofu plan -detailed-exitcode
-just idrac-tofu state list
+just tofu-idrac apply .plans/adopt.tfplan
+just tofu-idrac plan -target=redfish_dell_idrac_attributes.this -detailed-exitcode
+just tofu-idrac state list
 ```
 
 Expect exit 0 and five `redfish_dell_idrac_attributes.this[...]` instances. The
 local `terraform_data.catalog` guard validates even an empty catalog; it has no
 device-side behavior.
+
+## R640 HTTP boot policy and staged adoption
+
+The flat `idracs.hosts` catalog remains the five-host Manager scope. R640 BIOS
+resources select `idrac_model: R640`; the catalog guard requires exactly matching
+`idrac_r640` child membership, unique host boot MACs/system UUIDs, and that group's
+selected NIC FQDD. Missing identities are errors, not reasons to skip a host.
+The R740XD is not part of this boot policy.
+
+`redfish_bios.r640` owns only the nine explicit HTTP/placeholder/PXE keys in
+`bios.tf`. Use normal reviewed creation, **not** unfiltered BIOS import. The pinned
+native provider compares current values, PATCHes changed keys, resets, waits for
+the BIOS job, and refreshes live values. Persistent BIOS and order configuration
+must never be duplicated by Ansible, shell hooks, or Manager attribute maps.
+
+Do not apply the full root during initial adoption: all four BIOS instances are
+declared, while boot-order instances appear only when reviewed files exist.
+Absence of an order file is a temporary adoption stage, not completed enrollment.
+Never remove a reviewed file to suppress drift. Final acceptance requires all
+four files and all eight BIOS/order resource instances.
+
+**Hardware exception, 2026-11-21:** `idrac-1VNN543` rejected power-up at the
+hardware level: Lifecycle `CPUA0023` and SEL report **CPU 1 is absent**, six seconds
+after the accepted power-up request. It remains off with its one-time BIOS Setup
+override armed; no persistent BIOS/order apply was attempted. Physical CPU
+detection repair is required before resuming that host. The operator selected
+`idrac-7BM0G73` as the replacement canary, followed by `idrac-B6JKZC3` and
+`idrac-C0VTH63`; this exception does not constitute four-host convergence.
+
+**Canary checkpoint, 2026-11-22:** `idrac-7BM0G73` has all nine live BIOS
+policy values and both native BIOS/boot-order resources adopted. The approved temporary
+`SetBootOrderFqdd1`/`SetBootOrderFqdd2` seed used the inventoried RAID controller
+and actual HTTP FQDD. Job `JID_953309532040` completed at 100%, but both command
+attributes self-cleared to `""`, producing provider 1.6.1 inconsistent-result
+errors. The command keys were removed and a fresh reviewed native cleanup applied
+without another reset or configuration job. Do not retry the seed plan.
+
+The firmware UEFI sequence and Redfish BootOptions contain only `Boot0002`
+(HTTP Device 1), recorded in the reviewed canary order file. The PERC has two
+physical drives and zero virtual volumes; no storage was initialized.
+[Dell's 14G boot-options paper, section 3.2.3](https://dl.dell.com/manuals/all-products/esuprt_software/esuprt_it_ops_datcentr_mgmt/dell-management-solution-resources_white-papers12_en-us.pdf)
+conditions HDD placeholder creation on finding a partition. The operator
+therefore approved diskless enrollment, not creation of storage or boot IDs.
+
+The guarded one-time boot loaded the pinned loader, HTTPS kernel/initramfs and
+Talos v1.14.6 maintenance mode. Omni verified the matching UUID/MAC, connected,
+maintenance and unassigned, with a connected Link. The override was consumed;
+the targeted plan for both native resources returned **no changes**.
+
+The earlier TLS `0216eb8f` failure was an unusable IPv6 cross-certificate path,
+not a bad clock. After operator-approved RA disablement, three valid router
+solicitations produced zero advertisements, and a fresh boot fetched the CA
+cross-certificate over IPv4. DNS/DHCP remained available; the loader pin and
+trust roots did not change. Existing clients may retain old RA-derived state.
+The excluded R740XD remained off with its original `Boot0000`, `Boot0004`,
+`Boot0005` order and disabled override.
+
+After router live proof and working Omni read access, proceed one host at a time,
+honoring the hardware exception above: current canary `idrac-7BM0G73`, then
+`idrac-B6JKZC3` and `idrac-C0VTH63`. Inspect through `idrac-boot.yml`, use
+`firmware_setup`, and observe BIOS Setup in the console before first adoption.
+The operator-approved apply sequence now uses `arm_http`, not `arm_setup`,
+immediately before each reviewed native provider apply. This requests HTTP boot
+rather than holding System Setup open. Initial Talos boot can precede
+the separate persistent-order apply; enrollment is not complete until both
+resources, the reviewed current order, consumed override and Omni maintenance
+status pass.
+
+Disk entries always precede HTTP when present. The operator explicitly enabled
+`idrac_boot_allow_diskless: true` for this R640 group: hosts with no disk boot
+entry may use their complete actual HTTP-only order without creating a volume,
+partition or synthetic boot option. The helper remains strict by default.
+Discover and explicitly order newly provisioned disks before later disk boot;
+an HTTP-only file is not a promise that future disks will be prioritized.
+
+`just ansible-playbook -i idrac-inventory.yml idrac-boot.yml --limit "$host"`
+defaults to GET-only `inspect`. Select an operation with `-e idrac_boot_action=...`:
+
+| Action | One-time effect |
+|---|---|
+| `inspect` | Verify identity, firmware, pending work and jobs; report actual order and a read-only proposal, allowing diskless order only with explicit opt-in. |
+| `firmware_setup` | Arm UEFI BIOS Setup once; power on or restart. Observe the console before continuing. |
+| `arm_setup` | Arm UEFI BIOS Setup once without resetting; an inspection utility, not the normal provider-apply target. |
+| `arm_http` | Arm HTTP once without resetting; may precede HTTP enablement or disk-order adoption. Requires correct existing NIC/network settings, reachable loader and no pending work/active jobs. |
+| `boot_once` | Require the applied complete HTTP policy (disk-first when entries exist), no pending work/active jobs and a reachable loader; arm UEFI HTTP once and power on or restart. |
+
+Check mode sends no PATCH/reset. Both the live BIOS boot mode and system override
+mode must already be UEFI. Ansible writes only the one-time target and `Once`,
+never the already-correct mode. It never writes persistent BIOS or order,
+explicitly submits configuration jobs, clears pending work, or writes desired JSON.
+
+Dell can generate BIOSConfiguration jobs in response to boot-override PATCHes.
+Inspect those jobs and pending settings; never bypass the active-job guard.
+Omitting an unchanged mode follows [Dell's own client](https://github.com/dell/dellemc-openmanage-ansible-modules/blob/679b094ee139f8900ba844721a8df116d33af962/plugins/modules/idrac_boot.py#L432-L434),
+but does not establish that automatic jobs are prevented.
+The loader probe defaults to `http://172.16.0.67/ipxe.efi`; override only its address
+with `-e idrac_boot_loader_url=...` when using another deployment topology.
+
+```sh
+host=idrac-7BM0G73
+mkdir -p tofu/idrac/.plans
+just tofu-idrac plan -parallelism=1 "-target=redfish_bios.r640[\"$host\"]" "-out=.plans/$host-bios.tfplan"
+just tofu-idrac show ".plans/$host-bios.tfplan"
+# After reviewing the saved plan, arm HTTP without resetting:
+just ansible-playbook -i idrac-inventory.yml idrac-boot.yml --limit "$host" -e idrac_boot_action=arm_http
+just tofu-idrac apply -parallelism=1 ".plans/$host-bios.tfplan"
+```
+
+Each targeted plan must affect only the selected resource/host and catalog
+bookkeeping, never other BIOS instances, Manager settings, or accounts. Initial
+BIOS changes should be limited to HTTP enablement, HDD placeholder enablement,
+and PXE disablement. Do not use a collection-wide BIOS dependency to sequence
+orders: adoption deliberately consists of two separate per-host applies.
+
+After BIOS apply, inspect the actual BootOptions and OEM indices. Review the
+read-only proposed complete reference list and deliberately save it as
+`boot-orders/<inventory_hostname>.json`. No example IDs are supplied: never guess
+`BootXXXX` references or regenerate desired files on refresh. Keep every actual
+disk (including USB) in its original relative order, then selected HTTP Device 1,
+then remaining entries. Absence of disks requires explicit diskless opt-in;
+otherwise require an actual disk/controller placeholder. Never initialize
+storage or invent entries to satisfy ordering.
+
+```sh
+just tofu-idrac plan -parallelism=1 "-target=redfish_boot_order.r640[\"$host\"]" "-out=.plans/$host-boot-order.tfplan"
+just tofu-idrac show ".plans/$host-boot-order.tfplan"
+# Review and arm HTTP again without resetting:
+just ansible-playbook -i idrac-inventory.yml idrac-boot.yml --limit "$host" -e idrac_boot_action=arm_http
+just tofu-idrac apply -parallelism=1 ".plans/$host-boot-order.tfplan"
+```
+
+Order files must be nonempty JSON arrays of unique string `BootXXXX` IDs; nulls,
+objects, malformed JSON/references, and duplicates fail preconditions. The native
+provider additionally requires the complete ID set to match current options.
+New/removed IDs require read-only rediscovery and explicit desired-file edits,
+never live-order passthrough, `ignore_changes`, or state surgery.
+
+On any job/reset failure or timeout, stop that host, inspect live settings/jobs
+read-only, and create a fresh reviewed plan before retrying. Never clear pending
+work or bypass persistent configuration ownership with API writes. A setup-held
+BIOS job on `7BM0G73` remained at 34% until the native apply timed out; do not
+repeat that reset target as a convergence test. The separately approved recovery
+was exact-job scoped, not a reusable active-job bypass.
+
+The [pinned BIOS helper](https://github.com/dell/terraform-provider-redfish/blob/v1.6.1/redfish/provider/resource_redfish_bios.go)
+uses the same reconciliation path for creation and update. It PATCHes changed
+values, then resets without first waiting for Dell's job to become Scheduled.
+Its monitor checks TaskState, not Dell JobState; a timeout can also hide monitor
+GET errors. Inspect the exact task, Dell job, current/pending values and LC state
+instead of assuming the job failed or retrying the configuration.
+On B6, job `JID_953925011689` remained Scheduled/0% after timeout, with a healthy
+Starting task and enabled LC. The operator authorized one exact-job HTTP reboot
+after scope verification; normal active-job guards remain unchanged.
+That reboot completed the job at 100% with TaskState Completed/OK, cleared the
+pending BIOS values, and reached unassigned Talos v1.14.6 maintenance with the
+matching UUID/MAC in Omni. The one-shot recovery playbook was removed; native
+adoption uses a fresh reviewed plan, not a replay of the timed-out plan.
+
+C0 job `JID_954009661533` likewise remained Scheduled/0%, task Starting/OK,
+while the console reached the old PXE failure/no-boot screen. The operator
+separately authorized one exact-job HTTP reboot while the native apply was still
+monitoring. Fresh identity, the exact pending map, task and sole active job were
+checked before the single reset. It completed at 100% with TaskState Completed/OK;
+the original native BIOS apply then succeeded without replaying configuration.
+The temporary recovery playbook was deleted. Normal pending/job guards were not
+relaxed.
+
+After verified complete current order, `boot_once` can consume an HTTP override still
+armed by a native adoption that needed no reset. Verify the matching UUID/MAC in
+Omni as connected Talos v1.14.6, unassigned maintenance mode before the next host.
+Preserve all disks and leave enrolled machines powered on.
+
+The installed `omnictl` 1.12.4 JSON output uses lowercase field names, not
+protobuf camelCase/snake_case. Project only safe fields; never print raw
+MachineStatus because its schematic can contain join credentials:
+
+```sh
+just omnictl get machinestatus -o json | jq -c '
+  (if type == "array" then .[] else . end) |
+  {id:.metadata.id, connected:.spec.connected, maintenance:.spec.maintenance,
+   cluster:(.spec.cluster // ""), talos_version:.spec.talosversion,
+   nic_macs:[.spec.network.networklinks[] | .hardwareaddress]}'
+```
+
+
+After all four hosts converge, run a full untargeted encrypted plan with
+`-parallelism=1 -detailed-exitcode`; require exit 0, all eight new resources, and
+the five unchanged Manager resources. Prove live BIOS/order refresh only in an
+isolated state copy: change recorded canary HTTP enablement to `__drift_probe__`
+and change its recorded order (reverse multiple references, or duplicate its
+sole real reference when diskless) while incrementing serial, without printing or
+saving plaintext state. The copy's plan must show live values in `resource_drift`
+and no desired device changes. Never apply that probe plan or alter real hardware
+to test drift detection.
+
+### Verified checkpoint: CPU repair deferred
+
+`7BM0G73`, `B6JKZC3`, and `C0VTH63` are powered on in network-booted Talos
+v1.14.6. Omni verified each matching system UUID and selected NIC MAC, connected,
+unassigned maintenance mode, and a connected Link. Each host's two-resource
+native plan has no changes; pending BIOS/OEM settings are empty and its one-time
+override is consumed.
+
+All three reviewed complete orders are HTTP-only under the explicit diskless
+approval. No storage was initialized. New disk entries require rediscovery and
+deliberate disk-first reordering before disk boot.
+
+| Host | Actual reviewed order | Final capture (seconds) | Loader GETs | UDP 69 | RA | Kernel drops |
+|---|---|---:|---:|---:|---:|---:|
+| `idrac-7BM0G73` | `["Boot0002"]` | — | — | — | — | — |
+| `idrac-B6JKZC3` | `["Boot0000"]` | 420 | 1 | 0 | 0 | 0 |
+| `idrac-C0VTH63` | `["Boot0005"]` | 600 | 1 | 0 | 0 | 0 |
+
+Canary boot evidence is recorded above; dashes are capture counts not recorded
+here, not a missing canary boot proof. C0's fresh kernel/initramfs were followed
+by a new maintenance console frame with 33-second uptime. A stale pre-reset
+canvas is not fresh boot acceptance.
+
+The full untargeted `.plans/pxe-checkpoint.tfplan` returned **exit 2**, solely
+the creation of `redfish_bios.r640["idrac-1VNN543"]`. **Do not apply this
+checkpoint plan while that host is deferred.** All five Manager resources are
+unchanged; state contains three BIOS and three boot-order instances, plus the
+catalog guard. The primary state encryption envelope passed validation.
+This is not four-host/eight-resource convergence: the fourth host remains off
+with its existing BIOS Setup-once override pending physical CPU 1 detection repair.
+Its boot-order file is deliberately absent; no IDs were invented.
+
+The isolated encrypted-copy refresh proof passed against native provider 1.6.1:
+live BIOS replaced `__drift_probe__` with `Enabled`, and live order replaced
+`["Boot0002", "Boot0002"]` with `["Boot0002"]`. Its sole planned action matched
+the original checkpoint's deferred CPU host. No probe plan was applied and the
+original encrypted state hash was unchanged. No plaintext state was saved.
+
+The excluded R740XD was rechecked off with its original order and disabled
+override. No installation, cluster assignment, storage mutation, or new join
+token was issued. Own GUI logout requests were not acknowledged; owned local
+browsers/listeners and temporary helpers were closed/removed, without evicting
+other remote sessions.
 
 ## Single-writer Git workflow and proof
 

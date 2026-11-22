@@ -1,9 +1,10 @@
 # Dell iDRAC9 settings
 
 This standalone root owns the fixed Manager attribute maps captured in
-`baselines/<inventory_hostname>.json` and the R640 HTTP BIOS/boot-order policy.
-Ansible exclusively owns accounts and explicit one-time boot/power operations.
-No storage initialization, Talos installation, or cluster creation is authorized.
+`baselines/<inventory_hostname>.json`, RAID0 virtual disks on the initially
+provisioned R640s and the R640 HTTP BIOS/boot-order policy. Ansible exclusively
+owns accounts and explicit one-time boot/power operations.
+
 Endpoints and the administrator name come directly from
 `../../ansible/idrac-inventory.yml`; do not maintain another device catalog.
 Credentials are ephemeral SOPS values used only in provider configuration, never
@@ -359,6 +360,113 @@ override. No installation, cluster assignment, storage mutation, or new join
 token was issued. Own GUI logout requests were not acknowledged; owned local
 browsers/listeners and temporary helpers were closed/removed, without evicting
 other remote sessions.
+
+## R640 RAID0 storage
+
+`storage.tf` discovers the H740P and selects exactly bays 0 and 1 by stable
+drive ID, then uses the discovered drive names required by Redfish volume
+creation. Missing drives, controller mismatch, RAID mode mismatch, or empty or
+duplicate names block planning. Optional firmware identity fields are not
+selectors. Initial provisioning targets the three ready R640s and excludes
+`idrac-1VNN543` until its pending hardware is installed; `idrac-4G0ZJ93`
+(R740XD) is excluded. After hardware installation, remove the explicit
+`idrac-1VNN543` exclusion in `storage.tf` and complete discovery before planning
+that node.
+
+The provider's 1.6.1 Update operation does not change RAID level or member
+drives, and Read does not refresh `raid_type`; an in-place update is not topology
+reconciliation. Intentional RAID/member/controller changes require fresh
+inspection and a reviewed
+`-replace='redfish_storage_volume.r640_raid0["HOST"]'`.
+
+### One-time operator cutover
+
+This procedure is separate from recurring HCL. Do not automate deletion,
+foreign-configuration clearing, power-on, or reboots.
+
+1. Power on each R640 and complete POST/inventory collection outside Tofu.
+   Require both expected bays. In the controller Volumes collection,
+   `@Redfish.OperationApplyTimeSupport.SupportedValues` must include
+   `Immediate`. If it does not, stop; do not fall back to `OnReset`.
+2. Inspect the H740P only. Record existing volume/member IDs and foreign/Ready
+   state. Confirm the selected disks are 800GB-class SATA SSDs (observed about
+   799.5GB). Missing capacity/media/protocol requires physical identification;
+   conflicting type or capacity stops the cutover.
+3. Classify ownership before deletion by comparing actual volume URIs with
+   wrapped Tofu state. A managed desired volume bypasses manual deletion; an
+   intentional topology change uses reviewed Tofu replacement. Preserve and
+   import an identical unmanaged `r640-raid0` only after verifying actual
+   RAID0, both expected members, and full capacity; name alone is insufficient:
+
+   ```sh
+   just tofu-idrac import 'redfish_storage_volume.r640_raid0["HOST"]' \
+     '{"id":"ACTUAL_VOLUME_ODATA_ID","redfish_alias":"HOST","system_id":"System.Embedded.1"}'
+   ```
+
+   Preserve tracked/imported volumes; never clear a controller around a volume
+   selected for preservation. Only conflicting unmanaged layouts proceed below.
+4. For conflicting unmanaged layouts, in iDRAC **Storage → Overview → Virtual
+   Disks**, select H740P and use **Delete** on each conflicting untracked volume.
+   Use **Apply Now** only when supported. Wait for each job; never stack
+   deletion/reset jobs. Skip cleanup if the controller is empty and both disks
+   are Ready.
+5. Only for that destructive-cutover branch, clear foreign configuration if
+   present: **Storage → Overview → Controllers**, select H740P, **Clear
+   Configuration**, then **Apply** in immediate mode when supported. Never
+   import foreign configuration. Wait for completion; require zero old volumes,
+   no foreign state, and both disks Ready before creation. This is Dell's
+   foreign-clear action, not BOSS **Reset Configuration**. The cited 7.x guide
+   does not establish installed 6.x UI behavior; if labels differ, use its
+   Online Help to identify the same operation. If reboot is required, stop for
+   separate operator preparation.
+6. Generate and review a fresh encrypted plan after cleanup. Never apply a
+   stale pre-cleanup plan or repeat deletion/foreign clearing on routine applies.
+
+Dell references: [virtual-disk actions](https://www.dell.com/support/manuals/en-us/idrac9-lifecycle-controller-v7.x-series/idrac9_7.xx_ug/managing-virtual-disks-using-web-interface?guid=guid-b8602b62-52c3-413d-866d-133c6877822e&lang=en-us),
+[foreign-clear controls](https://www.dell.com/support/manuals/en-us/poweredge-r640/idrac9_7.xx_ug_14g/clearing-foreign-configuration-using-web-interface?guid=guid-cb5b4354-03de-4922-9238-aad077986661&lang=en-us).
+
+### Plan and rollout proof
+
+Use the encrypted wrapper, not bare Tofu. The repository recipe is
+`just tofu-idrac`:
+
+```sh
+just tofu-idrac validate
+mkdir -p tofu/idrac/.plans
+just tofu-idrac plan -out=.plans/r640-storage.tfplan
+just tofu-idrac show -json .plans/r640-storage.tfplan |
+  jq '[.resource_changes[] | select(.type == "redfish_storage_volume") |
+    {address, actions: .change.actions,
+     controller: .change.after.storage_controller_id,
+     name: .change.after.volume_name, raid: .change.after.raid_type,
+     drives: .change.after.drives, apply_time: .change.after.settings_apply_time}]'
+```
+
+The initial set intentionally excludes `idrac-1VNN543` because pending hardware
+is not ready for power-on. After its installation, remove the explicit exclusion
+and require successful discovery before including it. Require exactly three
+initial volume instances, verified H740P, two discovered names, RAID0 and
+Immediate, no R740XD storage, and no attribute value changes. A create-only
+plan does not prove old/foreign layouts are gone.
+
+Only after operator preparation, cutover, and review of a fresh plan:
+
+```sh
+just tofu-idrac apply -parallelism=1 .plans/r640-storage.tfplan
+just tofu-idrac plan -detailed-exitcode
+```
+
+Require completed jobs and second-plan exit 0. Independently verify each
+controller has exactly one `r640-raid0`, actual `RAIDType = RAID0` (legacy
+`VolumeType = NonRedundant` only if RAIDType is absent), both exact bay member
+links, and 1,500,000,000,000 through 1,599,070,011,392 bytes capacity. The
+provider does not refresh RAID topology. On failure/timeout, inspect job and
+actual volume state before retrying; if creation succeeded without state,
+verify the matching volume and import it using the alias-only format above.
+
+Code validation is not rollout proof: do not claim configured arrays until
+disks are present, operator preparation is complete, and actual topology is
+independently verified.
 
 ## Single-writer Git workflow and proof
 

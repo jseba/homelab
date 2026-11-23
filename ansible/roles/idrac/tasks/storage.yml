@@ -1,0 +1,72 @@
+---
+- name: Validate the explicit action and retain the initial three-host authorization
+  ansible.builtin.assert:
+    that:
+      - idrac_storage_action in ['inspect', 'apply']
+      - idrac_storage_excluded_hosts is sequence
+      - idrac_storage_excluded_hosts is not string
+      - idrac_storage_excluded_hosts | select('string') | list | length == idrac_storage_excluded_hosts | length
+      - idrac_storage_excluded_hosts | unique | list | length == idrac_storage_excluded_hosts | length
+      - "'idrac-1VNN543' in idrac_storage_excluded_hosts"
+      - idrac_storage_excluded_hosts | difference(groups.get('idrac_r640', [])) | length == 0
+      - inventory_hostname in groups.get('idrac_r640', [])
+      - idrac_model == 'R640'
+      - idrac_storage_job_timeout is integer
+      - idrac_storage_job_timeout > 0
+      - idrac_storage_poll_interval is integer
+      - idrac_storage_poll_interval > 0
+      - idrac_storage_job_timeout >= idrac_storage_poll_interval
+    quiet: true
+
+- name: Leave excluded machines untouched even when explicitly limited
+  ansible.builtin.meta: end_host
+  when: inventory_hostname in idrac_storage_excluded_hosts
+
+- name: Reuse protected automation authentication and canonical catalog validation
+  ansible.builtin.include_tasks: settings_preflight.yml
+
+- name: Inspect and optionally create without any deletion, clearing or power operation
+  no_log: true
+  diff: false
+  block:
+    - name: Discover complete fresh storage, pending settings and jobs using GET only
+      ansible.builtin.include_tasks: storage_discover.yml
+
+    - name: Consume actual discovery with the fixed create-only policy
+      ansible.builtin.set_fact:
+        idrac_storage_plan: "{{ idrac_storage_state | idrac_storage_plan(idrac_storage_action, ansible_check_mode) }}"
+
+    - name: Initialize this invocation without inheriting an earlier create outcome
+      ansible.builtin.set_fact:
+        idrac_storage_created: false
+
+    - name: Create only for explicit apply outside check mode
+      ansible.builtin.include_tasks: storage_apply.yml
+      when: idrac_storage_plan.create
+  rescue:
+    - name: Stop without automatic repair or disclosure of controller responses
+      ansible.builtin.fail:
+        msg: >-
+          {{ inventory_hostname }}: storage policy discovery, creation or verification
+          failed. Inspect actual topology, every pending namespace and jobs before
+          retrying. Conflicting layouts, foreign configuration, non-Ready empty
+          disks, missing identity or Immediate support require separate operator
+          preparation. This workflow never deletes, clears, imports foreign state,
+          initializes existing volumes, resets a controller, cancels jobs or powers a host.
+      no_log: false
+
+- name: Report only the verified storage policy outcome
+  ansible.builtin.debug:
+    msg:
+      action: "{{ idrac_storage_action }}"
+      controller: "{{ idrac_storage_plan.controller }}"
+      volume: "{{ idrac_storage_plan.volume }}"
+      drive_names: "{{ idrac_storage_plan.drive_names }}"
+      apply_time: "{{ idrac_storage_plan.apply_time }}"
+      converged: "{{ idrac_storage_plan.converged }}"
+      would_create: "{{ idrac_storage_plan.would_create }}"
+      check_mode: "{{ ansible_check_mode }}"
+  changed_when: >-
+    idrac_storage_action == 'apply' and
+    (idrac_storage_created | default(false) or
+     (ansible_check_mode and idrac_storage_plan.would_create))

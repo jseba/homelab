@@ -1,0 +1,83 @@
+---
+- name: Read the exact operator-selected task before authorizing its one deletion
+  ansible.builtin.uri:
+    url: "{{ idrac_origin }}/redfish/v1/TaskService/Tasks/{{ idrac_bios_requeue_job_id }}"
+    method: GET
+    status_code: [200, 202]
+  register: idrac_settings_requeue_task
+  check_mode: false
+  no_log: true
+  diff: false
+
+- name: Retain the protected pre-deletion observation and exact owned pending delta
+  ansible.builtin.set_fact:
+    idrac_settings_requeue_observation:
+      system: "{{ idrac_boot_system.json }}"
+      bios: "{{ idrac_boot_bios }}"
+      pending_bios: "{{ idrac_boot_pending_attributes }}"
+      sources: "{{ idrac_boot_sources }}"
+      pending_sources: "{{ idrac_boot_pending_sources.json }}"
+      pending_system: "{{ idrac_boot_state.results[3].json }}"
+      jobs: "{{ idrac_boot_jobs.results | map(attribute='json') | list }}"
+    idrac_settings_bios_requeue_pending: "{{ idrac_boot_pending_attributes }}"
+  no_log: true
+  diff: false
+
+- name: Require exact sole Scheduled zero-progress BIOS job and healthy Starting task
+  ansible.builtin.assert:
+    that:
+      - idrac_settings_action == 'apply' and not ansible_check_mode
+      - idrac_allow_reboot is boolean and idrac_allow_reboot
+      - idrac_bios_existing_job_id | length == 0
+      - idrac_settings_requeue_observation | idrac_settings_requeue(idrac_bios_attributes, idrac_bios_requeue_job_id, idrac_settings_requeue_task.json)
+    quiet: true
+  no_log: true
+
+- name: Delete only the explicitly authorized exact scheduled job once
+  dellemc.openmanage.idrac_lifecycle_controller_jobs:
+    idrac_ip: "{{ ansible_host }}"
+    idrac_user: "{{ idrac_connection_user }}"
+    idrac_password: "{{ idrac_connection_password }}"
+    validate_certs: "{{ idrac_validate_certs }}"
+    ca_path: "{{ idrac_ca_path | default(omit) }}"
+    job_id: "{{ idrac_bios_requeue_job_id }}"
+  register: idrac_settings_requeue_result
+  no_log: true
+  diff: false
+
+- name: Observe deletion of that exact job without resubmitting deletion
+  ansible.builtin.uri:
+    url: "{{ idrac_origin }}/redfish/v1/Managers/iDRAC.Embedded.1/Oem/Dell/Jobs/{{ idrac_bios_requeue_job_id }}"
+    method: GET
+    status_code: [200, 404]
+  register: idrac_settings_deleted_job
+  until: idrac_settings_deleted_job.status | default(0) == 404
+  retries: "{{ (idrac_settings_readiness_timeout | int) // (idrac_settings_poll_interval | int) }}"
+  delay: "{{ idrac_settings_poll_interval }}"
+  check_mode: false
+  no_log: true
+  diff: false
+
+- name: Refresh protected identity and every pending namespace after deletion
+  ansible.builtin.include_tasks: boot_inspect.yml
+
+- name: Allow only an empty queue and the exact prior owned pending values before restaging
+  ansible.builtin.assert:
+    that:
+      - >-
+        {'system': idrac_boot_system.json,
+         'bios': idrac_boot_bios,
+         'pending_bios': idrac_boot_pending_attributes,
+         'sources': idrac_boot_sources,
+         'pending_sources': idrac_boot_pending_sources.json,
+         'pending_system': idrac_boot_state.results[3].json,
+         'jobs': idrac_boot_jobs.results | map(attribute='json') | list}
+        | idrac_settings_requeue_pending(idrac_bios_attributes, idrac_settings_bios_requeue_pending)
+    quiet: true
+  no_log: true
+
+- name: Recompute only the original still-unapplied owned BIOS delta
+  ansible.builtin.set_fact:
+    idrac_settings_bios_diff: "{{ idrac_boot_attributes | idrac_settings_diff(idrac_bios_attributes) }}"
+    idrac_settings_job_id: ''
+  no_log: true

@@ -1,0 +1,170 @@
+---
+- name: Clear persistent-order convergence before fresh evaluation
+  ansible.builtin.set_fact:
+    idrac_settings_order_converged: false
+    idrac_settings_order_desired: []
+    idrac_settings_order_complete: false
+  no_log: true
+
+- name: Find the deliberately reviewed host order without creating a file
+  ansible.builtin.stat:
+    path: "{{ idrac_boot_order_dir | default(role_path ~ '/../../idrac-boot-orders') }}/{{ inventory_hostname }}.json"
+  register: idrac_settings_order_file
+  check_mode: false
+
+- name: Report incomplete adoption when no reviewed order exists
+  ansible.builtin.debug:
+    msg:
+      complete: false
+      converged: false
+      reason: 'No reviewed boot-order file exists; inspect BIOS discovery and deliberately record actual references before applying this stage.'
+  when: not idrac_settings_order_file.stat.exists
+
+- name: Refuse applying an unreviewed persistent order
+  ansible.builtin.assert:
+    that: [idrac_settings_order_file.stat.exists]
+    fail_msg: 'Persistent order apply requires a reviewed complete host JSON file. BIOS-only initial adoption uses --tags idrac_bios.'
+    quiet: true
+  when: idrac_settings_action == 'apply'
+
+- name: Reconcile only a reviewed existing order
+  when: idrac_settings_order_file.stat.exists
+  block:
+    - name: Require a regular reviewed order file
+      ansible.builtin.assert:
+        that: [idrac_settings_order_file.stat.isreg]
+        quiet: true
+
+    - name: Read and strictly validate the complete desired order against actual firmware
+      ansible.builtin.set_fact:
+        idrac_settings_order_desired: >-
+          {{ lookup('ansible.builtin.file', idrac_settings_order_file.stat.path) | from_json
+             | idrac_reviewed_order(idrac_boot_system.json,
+                                    idrac_boot_options.results | map(attribute='json') | list,
+                                    idrac_boot_sources, idrac_boot_nic,
+                                    idrac_boot_allow_diskless | default(false)) }}
+        idrac_settings_order_complete: true
+      no_log: true
+      diff: false
+
+    - name: Report only the reviewed reference-list difference
+      ansible.builtin.debug:
+        msg:
+          complete: true
+          current: "{{ idrac_boot_system.json.Boot.BootOrder }}"
+          desired: "{{ idrac_settings_order_desired }}"
+          differs: "{{ idrac_boot_system.json.Boot.BootOrder != idrac_settings_order_desired }}"
+
+    - name: Reject stale operator job reuse when the reviewed order already matches
+      ansible.builtin.assert:
+        that:
+          - idrac_boot_order_existing_job_id | length == 0 or idrac_boot_system.json.Boot.BootOrder != idrac_settings_order_desired
+        quiet: true
+      when: idrac_settings_action == 'apply' and not ansible_check_mode
+
+    - name: Apply a differing reviewed order only with explicit reboot permission
+      when:
+        - idrac_settings_action == 'apply'
+        - not ansible_check_mode
+        - idrac_boot_system.json.Boot.BootOrder != idrac_settings_order_desired
+      block:
+        - name: Require reboot permission before staging any persistent order
+          ansible.builtin.assert:
+            that:
+              - idrac_allow_reboot is boolean and idrac_allow_reboot
+              - idrac_host_reset_type in ['GracefulRestart', 'ForceRestart']
+              - idrac_boot_system.json.PowerState == 'On'
+              - idrac_host_reset_type in idrac_boot_system.json.Actions['#ComputerSystem.Reset']['ResetType@Redfish.AllowableValues']
+            quiet: true
+
+        - name: Refresh protected identity and configuration before staging
+          ansible.builtin.include_tasks: boot_inspect.yml
+
+        - name: Revalidate the reviewed list against fresh actual firmware
+          ansible.builtin.assert:
+            that:
+              - >-
+                idrac_settings_order_desired
+                | idrac_reviewed_order(idrac_boot_system.json,
+                                       idrac_boot_options.results | map(attribute='json') | list,
+                                       idrac_boot_sources, idrac_boot_nic,
+                                       idrac_boot_allow_diskless | default(false))
+                == idrac_settings_order_desired
+            quiet: true
+          no_log: true
+
+        - name: Select the protected persistent-order stage
+          ansible.builtin.set_fact:
+            idrac_settings_stage: order
+            idrac_settings_desired: "{{ idrac_settings_order_desired }}"
+            idrac_settings_job_id: "{{ idrac_boot_order_existing_job_id }}"
+            idrac_settings_import_binding: null
+          no_log: true
+
+        - name: Validate normal disk boot or explicit HTTP enrollment before changed order staging
+          ansible.builtin.include_tasks: settings_override_inspect.yml
+          vars:
+            idrac_settings_require_http_armed: false
+
+        - name: Guard every active job and pending namespace before invoking the module
+          ansible.builtin.include_tasks: settings_stage_guard.yml
+          vars:
+            idrac_settings_guard_job_id: "{{ idrac_boot_order_existing_job_id }}"
+
+        - name: Arm explicitly requested HTTP before creating persistent-order work
+          ansible.builtin.include_tasks: settings_arm_http.yml
+          when:
+            - idrac_settings_http_boot
+            - idrac_boot_system.json.Boot.BootOrder != idrac_settings_order_desired
+
+        - name: Snapshot every existing job identity before creating any new work
+          ansible.builtin.set_fact:
+            idrac_settings_order_previous_job_ids: "{{ idrac_boot_jobs.results | map(attribute='json.Id') | list }}"
+          no_log: true
+
+        - name: Stage only the complete BootOrder without a module reset
+          dellemc.openmanage.idrac_boot:
+            idrac_ip: "{{ ansible_host }}"
+            idrac_user: "{{ idrac_connection_user }}"
+            idrac_password: "{{ idrac_connection_password }}"
+            validate_certs: "{{ idrac_validate_certs }}"
+            ca_path: "{{ idrac_ca_path | default(omit) }}"
+            resource_id: System.Embedded.1
+            boot_order: "{{ idrac_settings_order_desired }}"
+            reset_type: none
+            job_wait: false
+          register: idrac_settings_order_stage_result
+          when:
+            - idrac_boot_order_existing_job_id | length == 0
+            - idrac_boot_system.json.Boot.BootOrder != idrac_settings_order_desired
+          no_log: true
+          diff: false
+
+        - name: Resolve new job ownership or independently prove immediate persistence
+          ansible.builtin.include_tasks: settings_order_discover_job.yml
+          when:
+            - idrac_boot_order_existing_job_id | length == 0
+            - not (idrac_settings_order_stage_result.skipped | default(false))
+
+        - name: Wait for readiness, explicitly reset, and verify job and task completion
+          ansible.builtin.include_tasks: settings_job.yml
+          when: idrac_settings_job_id | length > 0
+
+    - name: Evaluate persistent-order convergence from actual inspected values only
+      ansible.builtin.set_fact:
+        idrac_settings_order_converged: >-
+          {{ {'system': idrac_boot_system.json,
+              'bios': idrac_boot_bios,
+              'pending_bios': idrac_boot_pending_attributes,
+              'sources': idrac_boot_sources,
+              'pending_sources': idrac_boot_pending_sources.json,
+              'pending_system': idrac_boot_state.results[3].json,
+              'jobs': idrac_boot_jobs.results | map(attribute='json') | list}
+             | idrac_settings_converged(idrac_settings_order_desired, 'order') }}
+      no_log: true
+
+    - name: Require actual persistent-order convergence after apply
+      ansible.builtin.assert:
+        that: [idrac_settings_order_converged]
+        quiet: true
+      when: idrac_settings_action == 'apply' and not ansible_check_mode

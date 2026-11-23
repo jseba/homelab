@@ -18,7 +18,7 @@ all:
           idrac_mac: f4:02:70:db:3e:44
           idrac_model: R640
           idrac_validate_certs: false
-          idrac_boot_mac: e4:43:4b:da:c2:8c
+          idrac_boot_mac: ec:0d:9a:9f:de:70
           idrac_system_uuid: 4c4c4544-0056-4e10-804e-b1c04f353433
         idrac-B6JKZC3:
           ansible_host: 172.16.8.227

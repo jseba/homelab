@@ -1,0 +1,103 @@
+---
+- name: Require an explicit BIOS-only maintenance import rather than unsafe module cleanup
+  ansible.builtin.assert:
+    that:
+      - idrac_settings_action == 'apply'
+      - not ansible_check_mode
+      - idrac_allow_reboot is boolean and idrac_allow_reboot
+      - idrac_settings_bios_staged_attributes is mapping
+      - idrac_settings_bios_staged_attributes | length > 0
+      - idrac_settings_bios_staged_attributes.keys() | difference(idrac_bios_attributes.keys()) | length == 0
+      - idrac_settings_bios_staged_attributes.values() | select('string') | list | length == idrac_settings_bios_staged_attributes | length
+      - idrac_settings_bios_staged_attributes == (idrac_boot_attributes | idrac_settings_diff(idrac_bios_attributes))
+      - idrac_settings_bios_previous_job_ids is sequence
+      - idrac_settings_bios_previous_job_ids is not string
+    quiet: true
+  no_log: true
+  diff: false
+
+- name: Import only the changed BIOS attributes without automatic power control
+  block:
+    - name: Allocate a private temporary local SCP directory
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: .idrac-bios
+      register: idrac_settings_bios_scp_directory
+      no_log: true
+      diff: false
+
+    - name: Render only the reviewed changed BIOS component
+      ansible.builtin.template:
+        src: bios-scp.xml.j2
+        dest: "{{ idrac_settings_bios_scp_directory.path }}/bios.xml"
+        mode: "0600"
+      no_log: true
+      diff: false
+
+
+    - name: Arm HTTP only for explicitly requested enrollment before the SCP blocks configuration
+      ansible.builtin.include_tasks: settings_arm_http.yml
+      when: idrac_settings_http_boot
+    # The import_buffer parameter omits ShutdownType in collection 11.0.0.
+    # The local-file route is required for NoReboot to reach the Dell API.
+    - name: Submit the BIOS-only SCP with NoReboot and no module-managed job wait
+      dellemc.openmanage.idrac_server_config_profile:
+        idrac_ip: "{{ ansible_host }}"
+        idrac_user: "{{ idrac_connection_user }}"
+        idrac_password: "{{ idrac_connection_password }}"
+        validate_certs: "{{ idrac_validate_certs }}"
+        command: import
+        share_name: "{{ idrac_settings_bios_scp_directory.path }}"
+        scp_file: bios.xml
+        scp_components: [BIOS]
+        shutdown_type: NoReboot
+        end_host_power_state: "On"
+        job_wait: false
+      register: idrac_settings_bios_scp_result
+      no_log: true
+      diff: false
+
+    - name: Read only the documented returned job identities
+      ansible.builtin.set_fact:
+        idrac_settings_bios_scp_ids: >-
+          {{ [idrac_settings_bios_scp_result.scp_status.Data.jobid | default(''),
+              idrac_settings_bios_scp_result.scp_status.Job.JobId | default('')]
+             | reject('equalto', '') | unique | list }}
+      no_log: true
+      diff: false
+
+    - name: Reject missing, reused or inconsistent job identities before any reset
+      ansible.builtin.assert:
+        that:
+          - idrac_settings_bios_scp_ids | length == 1
+          - idrac_settings_bios_scp_ids[0] is string
+          - idrac_settings_bios_scp_ids[0] is match('^JID_[0-9]+$')
+          - idrac_settings_bios_scp_ids[0] not in idrac_settings_bios_previous_job_ids
+          - idrac_settings_bios_scp_ids[0] != idrac_bios_requeue_job_id
+        quiet: true
+      no_log: true
+      diff: false
+
+    - name: Bind the exact new import job to this run's BIOS-only payload
+      ansible.builtin.set_fact:
+        idrac_settings_bios_stage_result:
+          job_id: "{{ idrac_settings_bios_scp_ids[0] }}"
+          job_type: ImportConfiguration
+          staged_attributes: "{{ idrac_settings_bios_staged_attributes }}"
+      no_log: true
+      diff: false
+
+    - name: Report the exact created BIOS-only import without exposing module arguments
+      ansible.builtin.debug:
+        msg:
+          bios_import_job_id: "{{ idrac_settings_bios_stage_result.job_id }}"
+          backend: bios-only-scp-noreboot
+          reset_requested: false
+  always:
+    - name: Remove the temporary BIOS-only SCP without retaining credentials or live profiles
+      ansible.builtin.file:
+        path: "{{ idrac_settings_bios_scp_directory.path }}"
+        state: absent
+      when: idrac_settings_bios_scp_directory.path is defined
+      no_log: true
+      diff: false

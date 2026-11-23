@@ -74,43 +74,63 @@
   ansible.builtin.assert:
     that:
       - idrac_boot_override_target in idrac_boot_system.json.Boot['BootSourceOverrideTarget@Redfish.AllowableValues']
-      - idrac_boot_selected_action in ['arm_setup', 'arm_http'] or ((idrac_boot_system.json.PowerState == 'Off' and 'On' in idrac_boot_system.json.Actions['#ComputerSystem.Reset']['ResetType@Redfish.AllowableValues']) or (idrac_boot_system.json.PowerState == 'On' and 'ForceRestart' in idrac_boot_system.json.Actions['#ComputerSystem.Reset']['ResetType@Redfish.AllowableValues']))
+      - idrac_boot_selected_action in ['arm_setup', 'arm_http'] or (idrac_host_reset_type | default('GracefulRestart')) in ['GracefulRestart', 'ForceRestart']
+      - idrac_boot_selected_action in ['arm_setup', 'arm_http'] or ((idrac_boot_system.json.PowerState == 'Off' and 'On' in idrac_boot_system.json.Actions['#ComputerSystem.Reset']['ResetType@Redfish.AllowableValues']) or (idrac_boot_system.json.PowerState == 'On' and (idrac_host_reset_type | default('GracefulRestart')) in idrac_boot_system.json.Actions['#ComputerSystem.Reset']['ResetType@Redfish.AllowableValues']))
     quiet: true
   no_log: true
 
-- name: Set only a one-time UEFI setup or HTTP override
-  ansible.builtin.uri:
-    url: "{{ idrac_origin }}{{ idrac_boot_system.json | idrac_path }}"
-    method: PATCH
-    body_format: json
-    body:
-      Boot:
-        BootSourceOverrideTarget: "{{ idrac_boot_override_target }}"
-        BootSourceOverrideEnabled: Once
-    status_code: [200, 202, 204]
+- name: Arm only the one-time override without module-managed reset or mode changes
+  dellemc.openmanage.idrac_boot:
+    idrac_ip: "{{ ansible_host }}"
+    idrac_user: "{{ idrac_connection_user }}"
+    idrac_password: "{{ idrac_connection_password }}"
+    validate_certs: "{{ idrac_validate_certs }}"
+    resource_id: System.Embedded.1
+    boot_source_override_target: "{{ 'uefi_http' if idrac_boot_override_target == 'UefiHttp' else 'bios_setup' }}"
+    boot_source_override_enabled: once
+    reset_type: none
+    job_wait: false
+  register: idrac_boot_override_result
   when:
     - not ansible_check_mode
     - idrac_boot_system.json.Boot.BootSourceOverrideEnabled != 'Once' or idrac_boot_system.json.Boot.BootSourceOverrideTarget != idrac_boot_override_target
   no_log: true
   diff: false
 
-- name: Explicitly power on or restart for the selected one-time boot
+- name: Independently read the armed override before any power request
   ansible.builtin.uri:
-    url: "{{ idrac_origin }}{{ idrac_boot_system.json.Actions['#ComputerSystem.Reset'].target | idrac_path }}"
-    method: POST
-    body_format: json
-    body:
-      ResetType: "{{ 'On' if idrac_boot_system.json.PowerState == 'Off' else 'ForceRestart' }}"
-    status_code: [200, 202, 204]
-  when:
-    - not ansible_check_mode
-    - idrac_boot_selected_action not in ['arm_setup', 'arm_http']
+    url: "{{ idrac_origin }}{{ idrac_boot_system.json | idrac_path }}"
+    method: GET
+    status_code: [200]
+  register: idrac_boot_armed_system
+  check_mode: false
   no_log: true
   diff: false
+
+- name: Require the actual one-time target instead of trusting module output
+  ansible.builtin.assert:
+    that:
+      - idrac_boot_armed_system | idrac_identity_valid(inventory_hostname)
+      - idrac_boot_armed_system.json.Model == 'PowerEdge R640'
+      - idrac_boot_armed_system.json.UUID | lower == idrac_system_uuid | lower
+      - idrac_boot_armed_system.json.Boot.BootSourceOverrideMode == 'UEFI'
+      - idrac_boot_armed_system.json.Boot.BootSourceOverrideEnabled == 'Once'
+      - idrac_boot_armed_system.json.Boot.BootSourceOverrideTarget == idrac_boot_override_target
+    quiet: true
+  when: not ansible_check_mode
+  no_log: true
+  diff: false
+
+- name: Explicitly power on or restart through the guarded host-only actuator
+  ansible.builtin.include_tasks: power.yml
+  vars:
+    idrac_requested_reset_type: "{{ 'On' if idrac_boot_armed_system.json.PowerState == 'Off' else (idrac_host_reset_type | default('GracefulRestart')) }}"
+  when: idrac_boot_selected_action not in ['arm_setup', 'arm_http']
 
 - name: State the one-time operation without claiming check-mode writes
   ansible.builtin.debug:
     msg: >-
       {{ inventory_hostname }}: {{ idrac_boot_selected_action }}
       {{ 'validated only; no override or reset sent in check mode' if ansible_check_mode else 'requested' }}.
-      {{ 'Observe BIOS Setup in the iDRAC console before arming a provider apply.' if idrac_boot_selected_action == 'firmware_setup' else '' }}
+      {{ 'Observe BIOS Setup in the iDRAC console before applying persistent policy.' if idrac_boot_selected_action == 'firmware_setup' else '' }}
+      {{ 'A power request is not proof that a restart completed; verify the console and resulting boot state.' if idrac_boot_selected_action not in ['arm_setup', 'arm_http'] else '' }}

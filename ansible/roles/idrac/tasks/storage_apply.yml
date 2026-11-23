@@ -1,0 +1,94 @@
+---
+# Backend audit: dellemc.openmanage 11.0.0 redfish_storage_volume.py
+# volume_payload:437-475 merges its documented oem dict at the request root.
+# perform_volume_create_modify:723-750 selects POST only with controller_id.
+# configure_raid_operation:802-814 and main:982-1016 do not reach DELETE,
+# initialization or reboot with these fixed present/Immediate/no-reboot arguments.
+# The transport creates/deletes only its own authentication session (redfish.py:199-221).
+# idrac_storage_volume is NOT used: its create path imports SCP without NoReboot.
+- name: Rediscover every namespace immediately before authorizing a create
+  ansible.builtin.include_tasks: storage_discover.yml
+
+- name: Consume the fresh snapshot rather than a stale inspection plan
+  ansible.builtin.set_fact:
+    idrac_storage_plan: "{{ idrac_storage_state | idrac_storage_plan(idrac_storage_action, ansible_check_mode) }}"
+
+- name: Retain the exact pre-create job identities
+  ansible.builtin.set_fact:
+    idrac_storage_previous_job_ids: "{{ idrac_storage_plan.previous_job_ids }}"
+    idrac_storage_created: false
+    idrac_storage_owned_job: {}
+
+- name: Create only a fresh empty H740P with the validated fixed full policy
+  when: idrac_storage_plan.create
+  block:
+    - name: Submit a single standard Redfish collection create without power or cleanup
+      dellemc.openmanage.redfish_storage_volume:
+        baseuri: "{{ ansible_host }}"
+        username: "{{ idrac_connection_user }}"
+        password: "{{ idrac_connection_password }}"
+        validate_certs: "{{ idrac_validate_certs }}"
+        state: "{{ idrac_storage_plan.module_args.state }}"
+        controller_id: "{{ idrac_storage_plan.module_args.controller_id }}"
+        name: "{{ idrac_storage_plan.module_args.name }}"
+        raid_type: "{{ idrac_storage_plan.module_args.raid_type }}"
+        encrypted: "{{ idrac_storage_plan.module_args.encrypted }}"
+        apply_time: "{{ idrac_storage_plan.module_args.apply_time }}"
+        reboot_server: false
+        force_reboot: false
+        job_wait: false
+        job_wait_timeout: "{{ idrac_storage_job_timeout }}"
+        oem: "{{ idrac_storage_plan.module_args.oem }}"
+      environment:
+        HTTP_PROXY: ""
+        HTTPS_PROXY: ""
+        ALL_PROXY: ""
+        http_proxy: ""
+        https_proxy: ""
+        all_proxy: ""
+        NO_PROXY: "{{ ansible_host }}"
+        no_proxy: "{{ ansible_host }}"
+      register: idrac_storage_create_result
+      # Never call even a check-mode module: inspect/check must remain GET-only.
+      when:
+        - idrac_storage_action == 'apply'
+        - not ansible_check_mode
+
+    - name: Bind any asynchronous result to a newly returned exact job
+      ansible.builtin.set_fact:
+        idrac_storage_owned_job: >-
+          {{ idrac_storage_create_result |
+             idrac_storage_job_result(idrac_storage_previous_job_ids) }}
+      when: idrac_storage_create_result.task is defined
+
+    - name: Independently wait boundedly for that exact realtime no-reboot job
+      ansible.builtin.uri:
+        url: "{{ idrac_origin }}{{ idrac_storage_owned_job.uri | idrac_path }}"
+        method: GET
+        status_code: [200]
+      register: idrac_storage_job
+      until: idrac_storage_job.json | idrac_storage_job_complete(idrac_storage_owned_job.id)
+      retries: "{{ (idrac_storage_job_timeout | int) // (idrac_storage_poll_interval | int) }}"
+      delay: "{{ idrac_storage_poll_interval }}"
+      check_mode: false
+      when: idrac_storage_owned_job | length > 0
+
+    - name: Independently rediscover actual members, cache, encryption, size and pending work
+      ansible.builtin.include_tasks: storage_discover.yml
+
+    - name: Require actual complete convergence rather than a module or job echo
+      ansible.builtin.set_fact:
+        idrac_storage_plan: "{{ idrac_storage_state | idrac_storage_plan('inspect', false) }}"
+
+    - name: Reject partial creation, unexplained new jobs or a no-job asynchronous result
+      ansible.builtin.assert:
+        that:
+          - idrac_storage_plan.converged
+          - >-
+            (idrac_storage_plan.previous_job_ids | difference(idrac_storage_previous_job_ids) | sort)
+            == ([idrac_storage_owned_job.id] if idrac_storage_owned_job | length > 0 else [])
+        quiet: true
+
+    - name: Record a create only after independent full-policy verification
+      ansible.builtin.set_fact:
+        idrac_storage_created: true

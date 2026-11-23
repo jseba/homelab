@@ -4,7 +4,7 @@
     - name: Select explicit baseline capture phase
       ansible.builtin.set_fact:
         idrac_phase: read-only baseline attribute and registry validation
-        idrac_baseline_path: "{{ playbook_dir }}/../tofu/idrac/baselines/{{ inventory_hostname }}.json"
+        idrac_baseline_path: "{{ idrac_manager_baseline_dir }}/{{ inventory_hostname }}.json"
       no_log: true
       diff: false
 

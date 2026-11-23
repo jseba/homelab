@@ -1,0 +1,59 @@
+---
+- name: Require explicit enrollment and reboot permission before one-time HTTP arming
+  ansible.builtin.assert:
+    that:
+      - idrac_settings_http_boot is boolean and idrac_settings_http_boot
+      - idrac_allow_reboot is boolean and idrac_allow_reboot
+      - idrac_settings_action == 'apply' and not ansible_check_mode
+    quiet: true
+  no_log: true
+
+- name: Independently inspect identity, UEFI and the existing override before arming
+  ansible.builtin.include_tasks: settings_override_inspect.yml
+  vars:
+    idrac_settings_require_http_armed: false
+
+- name: Read the selected physical interface again before sending any override
+  ansible.builtin.uri:
+    url: "{{ idrac_origin }}{{ idrac_boot_interface.json | idrac_path }}"
+    method: GET
+    status_code: [200]
+  register: idrac_settings_override_interface
+  check_mode: false
+  no_log: true
+  diff: false
+
+- name: Require the exact selected NIC MAC and advertised HTTP override capability
+  ansible.builtin.assert:
+    that:
+      - idrac_settings_override_interface.json.Id == idrac_boot_nic
+      - idrac_settings_override_interface.json.MACAddress | lower == idrac_boot_mac | lower
+      - "'UefiHttp' in idrac_settings_override_system.json.Boot['BootSourceOverrideTarget@Redfish.AllowableValues']"
+    quiet: true
+  no_log: true
+
+- name: Arm only one-time HTTP without mode, persistent-order or reset changes
+  dellemc.openmanage.idrac_boot:
+    idrac_ip: "{{ ansible_host }}"
+    idrac_user: "{{ idrac_connection_user }}"
+    idrac_password: "{{ idrac_connection_password }}"
+    validate_certs: "{{ idrac_validate_certs }}"
+    ca_path: "{{ idrac_ca_path | default(omit) }}"
+    resource_id: System.Embedded.1
+    boot_source_override_target: uefi_http
+    boot_source_override_enabled: once
+    reset_type: none
+    job_wait: false
+  register: idrac_settings_http_arm_result
+  when:
+    - idrac_settings_action == 'apply' and not ansible_check_mode
+    - idrac_settings_http_boot is boolean and idrac_settings_http_boot
+    - idrac_allow_reboot is boolean and idrac_allow_reboot
+    - idrac_settings_override_system.json.Boot.BootSourceOverrideEnabled == 'Disabled'
+  no_log: true
+  diff: false
+
+- name: Verify the actual one-time HTTP override independently before SCP can pause
+  ansible.builtin.include_tasks: settings_override_inspect.yml
+  vars:
+    idrac_settings_require_http_armed: true

@@ -220,7 +220,7 @@
 
 - name: Report initial missing firmware prerequisites without strict ordering
   ansible.builtin.debug:
-    msg: "HTTP Device 1 or the disk placeholder is disabled; inspect will not propose an order until the reviewed Tofu BIOS policy is applied."
+    msg: "HTTP Device 1 or the disk placeholder is disabled; inspect will not propose an order until the reviewed Ansible BIOS policy is applied."
   when: idrac_boot_attributes.HttpDev1EnDis != 'Enabled' or idrac_boot_attributes.HddPlaceholder != 'Enabled'
 
 - name: Report only sanitized boot identity and state

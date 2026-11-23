@@ -13,6 +13,13 @@ this cleanup does not restore data, adopt devices, or shut down the old
 controller. [CUTOVER.md](CUTOVER.md) retains the later-phase gates.
 Documentation does not authorize their execution.
 
+## Dell iDRAC
+
+[IDRAC.md](IDRAC.md) covers the Ansible/OpenManage account, persistent settings,
+one-time boot/power, and separately authorized RAID0 storage workflows. Use the
+explicit `idrac-inventory.yml`; these operations are separate from the router
+runbook below. Ordinary enrollment/settings/boot runs never create arrays.
+
 ## Scope
 
 The new router replaces the OPNsense services:
@@ -1029,9 +1036,10 @@ DNS, and actual DHCP OFFER selection (including negative cases), and confirm
 no UDP 69 listener. These are not boot proof: the canary must demonstrate
 firmware HTTP -> iPXE HTTPS -> Talos maintenance mode and matching Omni
 identity before another host proceeds. Persistent BIOS/disk-first boot
-policy belongs to OpenTofu; Ansible operations are inspection and explicit
-one-time boot only. Enrollment preserves every disk and does not install
-Talos or create/assign a cluster. Use `staging.yml` only on isolated targets.
+policy and explicit one-time operations belong to Ansible/OpenManage.
+Enrollment preserves every disk and does not install Talos or create/assign
+a cluster; RAID creation is a separate opt-in storage workflow, not enrollment.
+Use `staging.yml` only on isolated targets.
 
 ## Verification and Limits
 

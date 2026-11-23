@@ -35,7 +35,7 @@ def path(value):
         value = value.get("@odata.id")
     require(isinstance(value, str))
     # Advertised links must not send Basic credentials to another authority.
-    require(re.fullmatch(r"/redfish/v1/[A-Za-z0-9_./-]+", value) is not None)
+    require(re.fullmatch(r"/redfish/v1/[A-Za-z0-9_./:-]+", value) is not None)
     require(".." not in value and "//" not in value)
     return value
 
@@ -300,6 +300,303 @@ def boot_order(system, options, sources, nic, allow_diskless=False):
     return disks + http + [ref for ref in order if ref not in disks and ref not in http]
 
 
+def settings_diff(current, desired):
+    """Return only explicitly owned BIOS values that differ from live firmware."""
+    require(isinstance(current, Mapping) and isinstance(desired, Mapping) and bool(desired))
+    allowed = {
+        "HttpDev1EnDis", "HddPlaceholder", "PxeDev1EnDis", "HttpDev1Interface",
+        "HttpDev1Protocol", "HttpDev1DhcpEnDis", "HttpDev1DnsDhcpEnDis",
+        "HttpDev1VlanEnDis", "HttpDev1Uri",
+    }
+    require(set(desired) <= allowed)
+    require(all(key in current and isinstance(value, str) for key, value in desired.items()))
+    return {key: value for key, value in desired.items() if current[key] != value}
+
+
+def reviewed_order(desired, system, options, sources, nic, allow_diskless=False):
+    """A reviewed file must describe the complete, strictly reconciled policy."""
+    require(isinstance(desired, list) and bool(desired))
+    require(all(isinstance(ref, str) and re.fullmatch(r"Boot[0-9A-Fa-f]{4}", ref)
+                for ref in desired))
+    require(len(desired) == len(set(desired)))
+    require(desired == boot_order(system, options, sources, nic, allow_diskless))
+    return desired
+
+
+def settings_override(system, http_boot, armed=False):
+    """Normal maintenance preserves disk boot; HTTP requires explicit opt-in."""
+    require(isinstance(http_boot, bool) and isinstance(armed, bool))
+    require(isinstance(system, Mapping) and isinstance(system.get("Boot"), Mapping))
+    boot = system["Boot"]
+    require(boot.get("BootSourceOverrideMode") == "UEFI")
+    enabled, target = boot.get("BootSourceOverrideEnabled"), boot.get("BootSourceOverrideTarget")
+    if not http_boot:
+        require(enabled == "Disabled")
+    elif armed:
+        require(enabled == "Once" and target == "UefiHttp")
+    else:
+        require(enabled == "Disabled" or (enabled == "Once" and target == "UefiHttp"))
+    return True
+
+
+def bios_stage_attributes(changed, bios, registry):
+    """Stage only a real changed owned key with explicit registry writability."""
+    require(isinstance(bios, Mapping) and isinstance(registry, Mapping))
+    require(text(bios.get("AttributeRegistry"))
+            and registry.get("Id") == bios["AttributeRegistry"])
+    require(settings_diff(bios.get("Attributes"), changed) == changed)
+    registry_entries = registry.get("RegistryEntries")
+    require(isinstance(registry_entries, Mapping))
+    entries = registry_entries.get("Attributes")
+    require(isinstance(entries, list) and all(isinstance(entry, Mapping) for entry in entries))
+    for key in changed:
+        matches = [entry for entry in entries if entry.get("AttributeName") == key]
+        require(len(matches) == 1)
+        readonly = [matches[0][name] for name in ("ReadOnly", "Readonly") if name in matches[0]]
+        require(readonly and all(flag is False for flag in readonly))
+    return dict(changed)
+
+
+def settings_job(job, job_id, phase, owned_import=None):
+    """Validate one exact configuration job; never infer ownership from a state."""
+    require(isinstance(job_id, str) and re.fullmatch(r"JID_[0-9]+", job_id))
+    require(isinstance(job, Mapping) and job.get("Id") == job_id)
+    if owned_import is None:
+        require(job.get("JobType") == "BIOSConfiguration")
+    else:
+        require(isinstance(owned_import, Mapping))
+        require(owned_import.get("job_id") == job_id)
+        require(job.get("JobType") == "ImportConfiguration")
+        previous_ids = owned_import.get("previous_job_ids")
+        attributes = owned_import.get("attributes")
+        require(isinstance(previous_ids, list) and job_id not in previous_ids)
+        require(all(text(value) for value in previous_ids))
+        require(isinstance(attributes, Mapping) and bool(attributes))
+        require(settings_diff({key: None for key in attributes}, attributes) == attributes)
+    require(phase in {"owned", "ready", "complete"})
+    state = job.get("JobState")
+    require(state in {"New", "Scheduling", "Scheduled", "Starting", "Running", "Completed"}
+            or (owned_import is not None and state == "Paused"))
+    status = job.get("Status", {})
+    require(isinstance(status, Mapping) and status.get("Health", "OK") == "OK")
+    require(job.get("TaskStatus", "OK") == "OK")
+    if phase == "ready":
+        if owned_import is None:
+            return state == "Scheduled"
+        # Dell NoReboot imports are staged at 20% with SYS296 or the documented
+        # pause phrase. Running alone is never readiness.
+        return (job.get("PercentComplete") == 20
+                and (job.get("MessageId") == "SYS296"
+                     or "paused, waiting for reboot" in str(job.get("Message", "")).casefold())
+                and state in {"Starting", "Running", "Scheduled", "Paused"})
+    if phase == "complete":
+        return state == "Completed" and job.get("PercentComplete") == 100
+    return True
+
+
+def _neutral_boot_sequence(live, pending):
+    """Compare entry order and contents without firmware's absolute indices."""
+    ordered = []
+    for entries in (live, pending):
+        require(isinstance(entries, list) and bool(entries))
+        require(all(isinstance(entry, Mapping) and text(entry.get("Name"))
+                    and isinstance(entry.get("Index"), int)
+                    and not isinstance(entry["Index"], bool)
+                    and entry["Index"] >= 0 for entry in entries))
+        require(len({entry["Name"] for entry in entries}) == len(entries))
+        require(len({entry["Index"] for entry in entries}) == len(entries))
+        ordered.append([
+            {key: value for key, value in entry.items() if key != "Index"}
+            for entry in sorted(entries, key=lambda entry: entry["Index"])
+        ])
+    require(ordered[0] == ordered[1])
+
+
+def settings_guard(state, desired, stage, existing_job_id="", owned_import=None):
+    """Reject unrelated pending work, including before a module can delete jobs.
+
+    Exact-ID adoption is narrower than permission to share an active job: the
+    sole active BIOS job and all staged values must belong to this desired diff.
+    """
+    require(stage in {"bios", "order"} and isinstance(state, Mapping))
+    system, bios = state.get("system"), state.get("bios")
+    pending = state.get("pending_bios")
+    sources, pending_sources = state.get("sources"), state.get("pending_sources")
+    pending_system, jobs = state.get("pending_system"), state.get("jobs")
+    require(all(isinstance(body, Mapping) for body in
+                (system, bios, pending, sources, pending_sources, pending_system)))
+    require(isinstance(jobs, list))
+    require(not bios.get("ResetBiosToDefaultsPending", False))
+    current = bios.get("Attributes")
+    require(isinstance(current, Mapping))
+    terminal = {"Completed", "CompletedWithErrors", "Failed", "Cancelled", "RebootCompleted"}
+    active = []
+    for job in jobs:
+        require(isinstance(job, Mapping) and text(job.get("Id")) and text(job.get("JobState")))
+        if job["JobState"] not in terminal:
+            active.append(job)
+    require(len({job["Id"] for job in jobs}) == len(jobs))
+    adopting = bool(existing_job_id)
+    require(owned_import is None or (adopting and stage == "bios"))
+    if adopting:
+        require(len(active) == 1)
+        settings_job(active[0], existing_job_id, "owned", owned_import)
+        target = active[0].get("TargetSettingsURI")
+        if target is not None:
+            allowed_targets = (
+                {"/redfish/v1/Systems/System.Embedded.1/Bios/Settings"} if stage == "bios" else
+                {"/redfish/v1/Systems/System.Embedded.1/Settings",
+                 "/redfish/v1/Systems/System.Embedded.1",
+                 "/redfish/v1/Systems/System.Embedded.1/Oem/Dell/DellBootSources/Settings"}
+            )
+            require(path(target) in allowed_targets)
+    else:
+        require(not active)
+    if stage == "bios":
+        changed = settings_diff(current, desired)
+        if adopting:
+            require(bool(changed))
+            if owned_import is not None:
+                require(owned_import["attributes"] == changed)
+            if pending or owned_import is None:
+                require(all(key in pending and pending[key] == value for key, value in changed.items()))
+        for key, value in pending.items():
+            require(adopting and (
+                (key in desired and value == desired[key]) or
+                (key == "BootMode" and value == current.get(key) == "Uefi")
+            ))
+    else:
+        require(isinstance(desired, list) and bool(desired))
+        require(not pending)
+    metadata = {"Id", "Name", "Description", "Actions", "Oem", "AttributeRegistry"}
+    source_payload = {key: value for key, value in pending_sources.items()
+                      if not key.startswith("@") and key not in metadata}
+    attributes = source_payload.pop("Attributes", {})
+    sequence = source_payload.pop("UefiBootSeq", [])
+    require(isinstance(attributes, Mapping))
+    require(not source_payload)
+    if attributes:
+        require(not sequence and set(attributes) == {"UefiBootSeq"})
+        sequence = attributes["UefiBootSeq"]
+    require(isinstance(sequence, list))
+    if sequence:
+        require(adopting and (stage == "order" or owned_import is not None))
+        source_attributes = sources.get("Attributes", {})
+        require(isinstance(source_attributes, Mapping))
+        live = sources.get("UefiBootSeq", source_attributes.get("UefiBootSeq"))
+        require(isinstance(live, list))
+        if stage == "bios":
+            _neutral_boot_sequence(live, sequence)
+        else:
+            live_order = system.get("Boot", {}).get("BootOrder")
+            require(isinstance(live_order, list) and len(live) == len(live_order))
+            for entries in (live, sequence):
+                require(len(entries) == len(desired))
+                require(all(isinstance(entry, Mapping) and text(entry.get("Name"))
+                            and isinstance(entry.get("Index"), int)
+                            and not isinstance(entry["Index"], bool) for entry in entries))
+                require({entry["Index"] for entry in entries} == set(range(len(desired))))
+                require(len({entry["Name"] for entry in entries}) == len(desired))
+            by_name = {entry["Name"]: live_order[entry["Index"]] for entry in live}
+            for entry in sequence:
+                require(by_name.get(entry["Name"]) == desired[entry["Index"]])
+                previous = next(item for item in live if item["Name"] == entry["Name"])
+                require({key: value for key, value in entry.items() if key != "Index"}
+                        == {key: value for key, value in previous.items() if key != "Index"})
+    boot = pending_system.get("Boot", {})
+    require(isinstance(boot, Mapping))
+    pending_order = None
+    for key, value in boot.items():
+        if value is None or value == []:
+            continue
+        if key == "BootSourceOverrideMode":
+            require(value == system.get("Boot", {}).get(key) == "UEFI")
+        elif key == "BootOrder":
+            require(adopting and stage == "order" and value == desired)
+            pending_order = value
+        else:
+            require(False)
+    require(all(value is None for key, value in pending_system.items()
+                if not key.startswith("@") and key not in metadata | {"Boot"}))
+    if adopting and stage == "order":
+        require(desired != system.get("Boot", {}).get("BootOrder"))
+        require(pending_order == desired or bool(sequence))
+    return True
+
+
+def settings_requeue(state, desired, job_id, task):
+    """Authorize deletion of only the explicit unchanged Scheduled/0 BIOS job."""
+    settings_guard(state, desired, "bios", job_id)
+    job = next(job for job in state["jobs"] if job["Id"] == job_id)
+    require(job["JobState"] == "Scheduled" and job.get("PercentComplete") == 0)
+    require(job.get("MessageId", "JCP001") == "JCP001")
+    require(isinstance(task, Mapping) and task.get("Id") == job_id)
+    require(task.get("TaskState") == "Starting" and task.get("TaskStatus") == "OK"
+            and task.get("PercentComplete") == 0)
+    changed = settings_diff(state["bios"]["Attributes"], desired)
+    previous = state["pending_bios"]
+    require({key: value for key, value in previous.items() if key != "BootMode"} == changed)
+    return True
+
+
+def settings_requeue_pending(state, desired, previous_pending):
+    """A deleted own job may leave only its exact previously reviewed delta."""
+    require(isinstance(previous_pending, Mapping) and bool(previous_pending))
+    changed = settings_diff(state["bios"]["Attributes"], desired)
+    require(bool(changed))
+    require({key: value for key, value in previous_pending.items() if key != "BootMode"} == changed)
+    if "BootMode" in previous_pending:
+        require(previous_pending["BootMode"] == state["bios"]["Attributes"].get("BootMode") == "Uefi")
+    require(state.get("pending_bios") == {} or state.get("pending_bios") == previous_pending)
+    clean = dict(state)
+    clean["pending_bios"] = {}
+    settings_guard(clean, desired, "bios")
+    return True
+
+
+def new_settings_job(jobs, previous_ids, returned_id=""):
+    """Identify only a newly created, sole owned configuration job after staging.
+
+    A missing module job echo is not evidence that no job exists. Empty means
+    discovery is still pending, never permission to restage or reset.
+    """
+    require(isinstance(previous_ids, list))
+    require(all(isinstance(value, str) and re.fullmatch(r"JID_[0-9]+", value)
+                for value in previous_ids))
+    require(len(previous_ids) == len(set(previous_ids)))
+    require(isinstance(returned_id, str))
+    if returned_id:
+        require(re.fullmatch(r"JID_[0-9]+", returned_id) and returned_id not in previous_ids)
+    require(isinstance(jobs, list))
+    require(all(isinstance(job, Mapping) and text(job.get("Id"))
+                and text(job.get("JobState")) for job in jobs))
+    require(len({job["Id"] for job in jobs}) == len(jobs))
+    terminal = {"Completed", "CompletedWithErrors", "Failed", "Cancelled", "RebootCompleted"}
+    active = [job for job in jobs if job["JobState"] not in terminal]
+    new = [job for job in jobs if job["Id"] not in previous_ids]
+    require(len(active) <= 1 and len(new) <= 1)
+    require(all(job["Id"] not in previous_ids for job in active))
+    if not new:
+        require(not active)
+        return ""
+    candidate = new[0]
+    require(not returned_id or candidate["Id"] == returned_id)
+    settings_job(candidate, candidate["Id"], "owned")
+    require(candidate in active)
+    return candidate["Id"]
+
+
+def settings_converged(state, desired, stage):
+    """Convergence means actual desired values with no pending or active work."""
+    try:
+        settings_guard(state, desired, stage)
+        if stage == "bios":
+            return not settings_diff(state["bios"]["Attributes"], desired)
+        return state["system"]["Boot"]["BootOrder"] == desired
+    except (AnsibleFilterError, KeyError, TypeError, ValueError):
+        return False
+
+
 class FilterModule:
     def filters(self):
         return {
@@ -317,4 +614,14 @@ class FilterModule:
             "idrac_registry_uri": registry_uri,
             "idrac_baseline": baseline,
             "idrac_boot_order": boot_order,
+            "idrac_settings_diff": settings_diff,
+            "idrac_reviewed_order": reviewed_order,
+            "idrac_settings_job": settings_job,
+            "idrac_settings_guard": settings_guard,
+            "idrac_settings_converged": settings_converged,
+            "idrac_new_settings_job": new_settings_job,
+            "idrac_settings_requeue": settings_requeue,
+            "idrac_settings_requeue_pending": settings_requeue_pending,
+            "idrac_bios_stage_attributes": bios_stage_attributes,
+            "idrac_settings_override": settings_override,
         }

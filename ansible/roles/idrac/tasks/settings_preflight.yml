@@ -1,0 +1,112 @@
+---
+- name: Establish the single-owner settings and controller contract
+  tags: [always]
+  block:
+    - name: Validate protected automation access and explicit maintenance controls
+      ansible.builtin.assert:
+        that:
+          - ansible_connection == 'local'
+          - not (ansible_become | default(false) | bool)
+          - lookup('ansible.builtin.env', 'IDRAC_X_AUTH_TOKEN') | length == 0
+          - idrac_admin_user == 'automation'
+          - not (idrac_bootstrap | bool)
+          - groups['idracs'] | idrac_preflight(hostvars, idrac_credentials | default({}), inventory_hostname, {}, [], true, false)
+          - idrac_settings_action in ['inspect', 'apply']
+          - idrac_allow_reboot is boolean
+          - idrac_host_reset_type in ['GracefulRestart', 'ForceRestart']
+          - idrac_settings_http_boot is boolean
+          - idrac_bios_existing_job_id is string
+          - idrac_bios_existing_job_id is match('^(JID_[0-9]+)?$')
+          - idrac_bios_requeue_job_id is string
+          - idrac_bios_requeue_job_id is match('^(JID_[0-9]+)?$')
+          - not (idrac_bios_existing_job_id and idrac_bios_requeue_job_id)
+          - idrac_boot_order_existing_job_id is string
+          - idrac_boot_order_existing_job_id is match('^(JID_[0-9]+)?$')
+          - idrac_settings_poll_interval is integer
+          - idrac_settings_poll_interval > 0
+          - idrac_settings_readiness_timeout is integer
+          - idrac_settings_readiness_timeout >= idrac_settings_poll_interval
+          - idrac_settings_job_timeout is integer
+          - idrac_settings_job_timeout >= idrac_settings_poll_interval
+        quiet: true
+      no_log: true
+      diff: false
+
+    - name: Retain the canonical R640 policy scope without omitting incomplete hosts
+      ansible.builtin.set_fact:
+        idrac_settings_r640_hosts: "{{ groups['idracs'] | map('extract', hostvars) | selectattr('idrac_model', 'equalto', 'R640') | map(attribute='inventory_hostname') | list }}"
+      no_log: true
+      diff: false
+
+    - name: Require exact boot-group membership and unique physical identities
+      ansible.builtin.assert:
+        that:
+          - idrac_settings_r640_hosts | length > 0
+          - idrac_settings_r640_hosts | sort == groups.get('idrac_r640', []) | sort
+          - (idrac_settings_r640_hosts | map('extract', hostvars, 'idrac_boot_mac') | map('lower') | unique | list | length) == idrac_settings_r640_hosts | length
+          - (idrac_settings_r640_hosts | map('extract', hostvars, 'idrac_system_uuid') | map('lower') | unique | list | length) == idrac_settings_r640_hosts | length
+          - (idrac_settings_r640_hosts | map('extract', hostvars, 'idrac_boot_nic') | unique | list | length) == 1
+        quiet: true
+      no_log: true
+      diff: false
+
+    - name: Validate every selected physical NIC and system identity before settings writes
+      ansible.builtin.assert:
+        that:
+          - hostvars[item].idrac_boot_mac is string
+          - hostvars[item].idrac_boot_mac is match('^[0-9A-Fa-f][02468AaCcEe](:[0-9A-Fa-f]{2}){5}$')
+          - hostvars[item].idrac_boot_mac | lower != '00:00:00:00:00:00'
+          - hostvars[item].idrac_boot_mac | lower != hostvars[item].idrac_mac | lower
+          - hostvars[item].idrac_system_uuid is string
+          - hostvars[item].idrac_system_uuid is match('^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$')
+          - hostvars[item].idrac_system_uuid | lower != '00000000-0000-0000-0000-000000000000'
+          - hostvars[item].idrac_boot_nic is match('^NIC[.][A-Za-z0-9_.-]+$')
+        quiet: true
+      loop: "{{ idrac_settings_r640_hosts }}"
+      no_log: true
+      diff: false
+
+    - name: Select only existing automation credentials without bootstrap fallback
+      ansible.builtin.set_fact:
+        idrac_connection_user: automation
+        idrac_connection_password: "{{ idrac_credentials[inventory_hostname].admin_password }}"
+        idrac_origin: "https://{{ ansible_host }}"
+      no_log: true
+      diff: false
+
+    - name: Read the supported Manager and ComputerSystem before any settings mutation
+      ansible.builtin.uri:
+        url: "{{ idrac_origin }}{{ item }}"
+        method: GET
+        status_code: [200]
+      loop:
+        - /redfish/v1/Managers/iDRAC.Embedded.1
+        - /redfish/v1/Systems/System.Embedded.1
+      register: idrac_settings_identity
+      check_mode: false
+      no_log: true
+      diff: false
+
+    - name: Retain authenticated identity responses for the selected stages
+      ansible.builtin.set_fact:
+        idrac_settings_manager: "{{ idrac_settings_identity.results[0] }}"
+        idrac_settings_system: "{{ idrac_settings_identity.results[1] }}"
+      no_log: true
+      diff: false
+
+    - name: Require supported firmware, exact service tag and matching model
+      ansible.builtin.assert:
+        that:
+          - idrac_settings_manager | idrac_manager_valid
+          - idrac_settings_system | idrac_identity_valid(inventory_hostname)
+          - idrac_settings_system.json.Model | lower == ('PowerEdge ' ~ idrac_model) | lower
+        quiet: true
+      no_log: true
+      diff: false
+  rescue:
+    - name: Stop before settings writes without disclosing controller inputs
+      ansible.builtin.fail:
+        msg: >-
+          {{ inventory_hostname }}: settings preflight failed. Verify the canonical
+          inventory, automation credentials, physical identities and maintenance
+          controls. Bootstrap, token fallback and implicit forced restarts are forbidden.

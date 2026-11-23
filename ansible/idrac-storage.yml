@@ -1,0 +1,24 @@
+---
+- name: Inspect or explicitly create the approved R640 RAID0 policy
+  hosts: idrac_r640
+  connection: local
+  become: false
+  gather_facts: false
+  serial: 1
+  any_errors_fatal: true
+  module_defaults:
+    ansible.builtin.uri:
+      url_username: "{{ idrac_connection_user }}"
+      url_password: "{{ idrac_connection_password }}"
+      force_basic_auth: true
+      use_proxy: false
+      use_netrc: false
+      follow_redirects: none
+      validate_certs: "{{ idrac_validate_certs }}"
+      return_content: true
+      timeout: 30
+  tasks:
+    - name: Import only the separate storage policy without settings or account writes
+      ansible.builtin.import_role:
+        name: idrac
+        tasks_from: storage

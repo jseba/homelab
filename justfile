@@ -28,10 +28,6 @@ ansible-galaxy *args:
 tofu-kanidm *args:
     @bash tofu/kanidm/tofu.sh "$@"
 
-# Manage Dell iDRAC settings with encrypted OpenTofu state.
-tofu-idrac *args:
-    @bash tofu/idrac/tofu.sh "$@"
-
 # Create or edit encrypted files with the same age identity command.
 sops *args:
     @sops "$@"

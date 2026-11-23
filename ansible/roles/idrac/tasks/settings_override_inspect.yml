@@ -1,0 +1,20 @@
+---
+- name: Read the actual system override without changing paused configuration work
+  ansible.builtin.uri:
+    url: "{{ idrac_origin }}{{ idrac_boot_system.json | idrac_path }}"
+    method: GET
+    status_code: [200]
+  register: idrac_settings_override_system
+  check_mode: false
+  no_log: true
+  diff: false
+
+- name: Require the exact R640 identity and explicitly selected boot safety policy
+  ansible.builtin.assert:
+    that:
+      - idrac_settings_override_system | idrac_identity_valid(inventory_hostname)
+      - idrac_settings_override_system.json.Model == 'PowerEdge R640'
+      - idrac_settings_override_system.json.UUID | lower == idrac_system_uuid | lower
+      - idrac_settings_override_system.json | idrac_settings_override(idrac_settings_http_boot, idrac_settings_require_http_armed | default(false))
+    quiet: true
+  no_log: true

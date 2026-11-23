@@ -1,0 +1,74 @@
+---
+- name: Require an explicit host-only power request using established authentication
+  ansible.builtin.assert:
+    that:
+      - idrac_requested_reset_type in ['On', 'GracefulRestart', 'ForceRestart']
+      - ansible_connection == 'local'
+      - not (ansible_become | default(false) | bool)
+      - idrac_origin == 'https://' ~ ansible_host
+      - idrac_connection_user == 'automation'
+      - idrac_connection_password is string
+      - idrac_connection_password | length > 0
+      - lookup('ansible.builtin.env', 'IDRAC_X_AUTH_TOKEN') | length == 0
+      - idrac_model == 'R640'
+    quiet: true
+  no_log: true
+  diff: false
+
+- name: Read fresh ComputerSystem state before the requested host power action
+  ansible.builtin.uri:
+    url: "{{ idrac_origin }}/redfish/v1/Systems/System.Embedded.1"
+    method: GET
+    status_code: [200]
+  register: idrac_power_system
+  check_mode: false
+  no_log: true
+  diff: false
+
+- name: Require the exact supported host identity and advertised reset capability
+  ansible.builtin.assert:
+    that:
+      - idrac_power_system | idrac_identity_valid(inventory_hostname)
+      - idrac_power_system.json.Model == 'PowerEdge R640'
+      - idrac_power_system.json.UUID | lower == idrac_system_uuid | lower
+      - idrac_power_system.json.Id == 'System.Embedded.1'
+      - (idrac_power_system.json | idrac_path) == '/redfish/v1/Systems/System.Embedded.1'
+      - idrac_power_system.json['@odata.type'] is match('^#ComputerSystem[.]v[0-9_]+[.]ComputerSystem$')
+      - idrac_power_system.json.PowerState in ['On', 'Off']
+      - (idrac_power_system.json.Actions['#ComputerSystem.Reset'].target | idrac_path) == '/redfish/v1/Systems/System.Embedded.1/Actions/ComputerSystem.Reset'
+      - idrac_requested_reset_type in idrac_power_system.json.Actions['#ComputerSystem.Reset']['ResetType@Redfish.AllowableValues']
+      - (idrac_requested_reset_type == 'On' and idrac_power_system.json.PowerState == 'Off') or (idrac_requested_reset_type in ['GracefulRestart', 'ForceRestart'] and idrac_power_system.json.PowerState == 'On')
+    quiet: true
+  no_log: true
+  diff: false
+
+- name: Submit only the explicit ComputerSystem power action without fallback
+  dellemc.openmanage.redfish_powerstate:
+    baseuri: "{{ ansible_host }}"
+    username: "{{ idrac_connection_user }}"
+    password: "{{ idrac_connection_password }}"
+    validate_certs: "{{ idrac_validate_certs }}"
+    resource_id: System.Embedded.1
+    reset_type: "{{ idrac_requested_reset_type }}"
+  register: idrac_power_result
+  when: not ansible_check_mode
+  no_log: true
+  diff: false
+
+- name: Require acceptance rather than a silently skipped or inapplicable power action
+  ansible.builtin.assert:
+    that:
+      - not (idrac_power_result.skipped | default(false))
+      - not (idrac_power_result.unreachable | default(false))
+      - not (idrac_power_result.failed | default(false))
+      - idrac_power_result.changed | default(false)
+    quiet: true
+  when: not ansible_check_mode
+  no_log: true
+  diff: false
+
+- name: Report only power request acceptance without asserting reboot completion
+  ansible.builtin.debug:
+    msg: >-
+      {{ inventory_hostname }}: {{ idrac_requested_reset_type }}
+      {{ 'validated only; no host power write in check mode' if ansible_check_mode else 'accepted; independently observe the resulting boot or configuration job completion' }}.

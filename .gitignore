@@ -18,11 +18,9 @@ devenv.local.yaml
 .terraform/
 *.tfstate
 *.tfstate.*
-!/tofu/idrac/terraform.tfstate
 .terraform.tfstate.lock.info
 *.tfplan
 crash.log
 crash.*.log
 /tofu/kanidm/.plans/
-/tofu/idrac/.plans/
 __pycache__

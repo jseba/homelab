@@ -1,0 +1,34 @@
+---
+- name: Read fresh actual system, firmware entries, pending work and every job
+  ansible.builtin.include_tasks: boot_inspect.yml
+
+- name: Require the reviewed complete order still matches actual NIC and disk records
+  ansible.builtin.assert:
+    that:
+      - >-
+        idrac_settings_order_desired
+        | idrac_reviewed_order(idrac_boot_system.json,
+                               idrac_boot_options.results | map(attribute='json') | list,
+                               idrac_boot_sources, idrac_boot_nic,
+                               idrac_boot_allow_diskless | default(false))
+        == idrac_settings_order_desired
+    quiet: true
+  no_log: true
+
+- name: Retain a fresh read-only observation rather than the module boot echo
+  ansible.builtin.set_fact:
+    idrac_settings_order_observation:
+      system: "{{ idrac_boot_system.json }}"
+      bios: "{{ idrac_boot_bios }}"
+      pending_bios: "{{ idrac_boot_pending_attributes }}"
+      sources: "{{ idrac_boot_sources }}"
+      pending_sources: "{{ idrac_boot_pending_sources.json }}"
+      pending_system: "{{ idrac_boot_state.results[3].json }}"
+      jobs: "{{ idrac_boot_jobs.results | map(attribute='json') | list }}"
+  no_log: true
+  diff: false
+
+- name: Recognize independent immediate persistence only with no pending or active work
+  ansible.builtin.set_fact:
+    idrac_settings_order_converged: "{{ idrac_settings_order_observation | idrac_settings_converged(idrac_settings_order_desired, 'order') }}"
+  no_log: true

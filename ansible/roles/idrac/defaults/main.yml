@@ -2,3 +2,34 @@
 idrac_bootstrap: false
 idrac_users: {}
 idrac_rotate_user_passwords: []
+
+# Inspection never stages settings. Reboot-required changes need explicit maintenance permission.
+idrac_settings_action: inspect
+idrac_allow_reboot: false
+idrac_settings_http_boot: false
+idrac_host_reset_type: GracefulRestart
+idrac_bios_existing_job_id: ""
+idrac_bios_requeue_job_id: ""
+idrac_boot_order_existing_job_id: ""
+idrac_settings_job_timeout: 1800
+idrac_settings_readiness_timeout: 120
+idrac_settings_poll_interval: 5
+idrac_manager_baseline_dir: "{{ role_path }}/../../idrac-baselines"
+idrac_boot_order_dir: "{{ role_path }}/../../idrac-boot-orders"
+idrac_bios_attributes:
+  HttpDev1EnDis: Enabled
+  HddPlaceholder: Enabled
+  PxeDev1EnDis: Disabled
+  HttpDev1Interface: "{{ idrac_boot_nic }}"
+  HttpDev1Protocol: IPv4
+  HttpDev1DhcpEnDis: Enabled
+  HttpDev1DnsDhcpEnDis: Enabled
+  HttpDev1VlanEnDis: Disabled
+  HttpDev1Uri: ""
+
+# Storage is an independent, explicit create-only operation; never part of settings.
+idrac_storage_action: inspect
+idrac_storage_excluded_hosts:
+  - idrac-1VNN543
+idrac_storage_job_timeout: 1200
+idrac_storage_poll_interval: 5

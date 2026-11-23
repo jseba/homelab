@@ -1,0 +1,21 @@
+---
+- name: Project pending differences without retaining field values in the report
+  ansible.builtin.set_fact:
+    idrac_storage_pending_diagnostics: "{{ idrac_storage_state | idrac_storage_pending_diagnostics }}"
+
+- name: Report only pending resource paths and JSON shapes before policy evaluation
+  ansible.builtin.debug:
+    msg: "{{ idrac_storage_pending_diagnostics }}"
+  when: idrac_storage_pending_diagnostics | length > 0
+  no_log: false
+
+- name: Evaluate the fresh snapshot and retain only a safe policy rejection reason
+  ansible.builtin.set_fact:
+    idrac_storage_evaluation: >-
+      {{ idrac_storage_state | idrac_storage_plan_diagnostics(
+         idrac_storage_plan_action | default(idrac_storage_action), ansible_check_mode) }}
+
+- name: Reject storage snapshot outside policy
+  ansible.builtin.assert:
+    that: idrac_storage_evaluation.error == ''
+    quiet: true

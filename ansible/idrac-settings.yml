@@ -17,6 +17,23 @@
       validate_certs: "{{ idrac_validate_certs }}"
       return_content: true
       timeout: 30
+    kosmos.idrac.idrac_settings:
+      host: "{{ ansible_host }}"
+      password: "{{ idrac_connection_password }}"
+      service_tag: "{{ inventory_hostname[6:] }}"
+      system_uuid: "{{ idrac_system_uuid }}"
+      nic: "{{ idrac_boot_nic }}"
+      mac: "{{ idrac_boot_mac }}"
+      validate_certs: "{{ idrac_validate_certs }}"
+      ca_path: "{{ idrac_ca_path | default(omit) }}"
+      action: "{{ idrac_settings_action }}"
+      allow_reboot: "{{ idrac_allow_reboot }}"
+      reset_type: "{{ idrac_host_reset_type }}"
+      http_boot: "{{ idrac_settings_http_boot }}"
+      allow_diskless: "{{ idrac_boot_allow_diskless | default(false) }}"
+      readiness_timeout: "{{ idrac_settings_readiness_timeout }}"
+      job_timeout: "{{ idrac_settings_job_timeout }}"
+      poll_interval: "{{ idrac_settings_poll_interval }}"
   tasks:
     - name: Import only the persistent settings entrypoint without account rotation
       ansible.builtin.import_role:

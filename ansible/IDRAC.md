@@ -1,11 +1,11 @@
 # Dell iDRAC — Ansible/OpenManage operations
 
-Ansible is the sole configuration and host-power owner, using pinned
-`dellemc.openmanage` **11.0.0**. Protected Redfish GETs supply independent
-inspection; all device writes go through the collection. Enrollment, settings
-and boot operations preserve every disk. RAID creation is a separate explicit
-storage operation requiring the preparation below; it can overwrite disk
-metadata. No entrypoint installs Talos, assigns a cluster, or issues join tokens.
+Ansible is the sole configuration and host-power owner. It uses pinned
+`dellemc.openmanage` **11.0.0** where the module contract fits, and protected
+Redfish requests for the guarded R640 settings and create-only storage
+workflows. Enrollment, settings and boot operations preserve every disk. RAID
+creation is a separate explicit operation that can overwrite disk metadata.
+No entrypoint installs Talos, assigns a cluster, or issues join tokens.
 Coordinate one operator/writer per host.
 
 ## Entrypoints and controller
@@ -139,6 +139,12 @@ reads and reports sanitized desired/current differences and actual convergence;
 it never stages changes, deletes jobs, arms overrides, or resets a host.
 Even `idrac_settings_action=apply` remains read-only with `--check`.
 
+The repository-local `kosmos.idrac.idrac_settings` module owns each R640 BIOS
+or persistent-order lifecycle. The existing tags, inventory variables and
+reviewed order files still select the work; Manager reconciliation remains a
+separate, immediate stage. The module reports the observed diff, exact job
+ID when known, reset-attempt flag and independently verified convergence.
+
 ```sh
 just ansible-playbook -i idrac-inventory.yml idrac-settings.yml --limit "$host"
 just ansible-playbook -i idrac-inventory.yml idrac-settings.yml --limit "$host" \
@@ -257,13 +263,13 @@ Before any stage/reset, freshly verify identity, every pending namespace, and
 the active queue. Unknown/unrelated pending settings or active jobs stop the
 host. Do not clear work, submit a second writer, or replay a failed operation.
 
-BIOS changes use standard `idrac_server_config_profile` with a private temporary
-**BIOS-only partial XML containing only changed owned attributes**:
-`scp_components: [BIOS]`, `shutdown_type: NoReboot`,
-`end_host_power_state: On`, and `job_wait: false`. The local-file route is
-intentional: collection 11.0.0's `import_buffer` path omits `ShutdownType`.
-There is no full SCP export/import, Storage/ALL component, or preview-based
-storage mutation. The temporary XML is removed afterward.
+BIOS changes submit an in-memory, **BIOS-only partial XML document containing
+only changed owned attributes**. The module sends `ShutdownType: NoReboot`
+and `EndHostPowerState: On` on the same Dell SCP import request used by
+OpenManage's local-file route, without creating a temporary file or delegating
+the wait. The public collection module's `import_buffer` route in 11.0.0
+omits `ShutdownType`. There is no full SCP export/import, Storage/ALL
+component, or preview-based storage mutation.
 
 The returned **new** import JID is bound to that run's changed payload and
 preexisting queue identities. Before explicit power, the healthy import must
@@ -281,19 +287,20 @@ field and the relative order must be identical. In that case a pending Redfish
 `BootOrder` may echo the exact live list; different orders, entry changes, and
 unbound imports still stop the BIOS stage.
 
-Creation logs expose only the exact import JID and backend; readiness failures
-expose curated HTTP/job status and confirm that no reset was requested.
+Failures report the lifecycle phase, exact job ID when known, and whether
+reset was attempted. Raw controller responses and credentials are not shown.
 Ownership bindings are intentionally run-local. An interrupted import is not
 automatically adopted from a matching job type or pending delta: stop and
 reconcile the exact known submission before any reset, deletion, or restaging.
 
-Persistent order uses `idrac_boot` with the complete actual reference list,
-`reset_type: none`, and `job_wait: false`. If it creates an owned job, wait for
-that exact job's readiness before explicit reset. If no job is created, accept
-only independently verified clean pending state and actual applied order;
-do not reboot just to manufacture a job. After a reset, require the exact Dell
-job and matching Task to complete successfully at 100%, reread actual values,
-and require pending state clear. Module echoes are never proof.
+Persistent order stages only the reviewed complete `BootOrder` list, with no
+implicit reset. The module validates any returned identity against independent
+queue and pending-state observations. Verified completed Dell `RID_…` reboot
+records count only as history; only exact `JID_…` configuration jobs can be
+owned. If the order persists immediately, require freshly read actual order
+and clean pending state; do not reboot just to manufacture a job. After a
+reset, require the Dell Job and matching Task to finish successfully at 100%,
+then reread actual values and require pending state clear.
 
 Exact recovery controls are exceptional operator requests, not generic bypasses:
 
@@ -309,11 +316,10 @@ Exact recovery controls are exceptional operator requests, not generic bypasses:
   order work; it is not permission to reuse a stale/completed job.
 
 Use only the freshly inspected real JID in typed JSON; no example IDs are
-provided to copy. Never omit `job_id` from a lifecycle job deletion: that module
-can clear **all** jobs. There is no queue-clear command in this workflow.
-On timeout/failure, stop that host and inspect its exact Job/Task, current and
-pending values, and console before deciding on a new reviewed invocation.
-Do not broaden guards, automatically retry forcefully, or reset other hosts.
+provided to copy. Requeue has no queue-clear path. On timeout or failure, stop
+that host and inspect its exact Job/Task, current and pending values, and
+console before deciding on a new reviewed invocation. Do not broaden guards,
+automatically retry forcefully, or reset other hosts.
 
 ## One-time boot and host power
 

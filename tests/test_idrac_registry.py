@@ -1,19 +1,12 @@
 """Deterministic regression for Dell's observed registry discovery shape."""
 import copy
-import importlib.util
 from pathlib import Path
+import sys
 import unittest
 
-from ansible.errors import AnsibleFilterError
-
-
-spec = importlib.util.spec_from_file_location(
-    "idrac_filters",
-    Path(__file__).resolve().parents[1]
-    / "ansible/roles/idrac/filter_plugins/idrac.py",
-)
-idrac = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(idrac)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ansible/collections"))
+from ansible_collections.kosmos.idrac.plugins.module_utils import policy as idrac
+from ansible_collections.kosmos.idrac.plugins.module_utils.policy import PolicyError as AnsibleFilterError
 
 
 class RegistryDiscoveryTests(unittest.TestCase):

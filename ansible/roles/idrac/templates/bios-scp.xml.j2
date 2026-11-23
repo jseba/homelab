@@ -1,7 +1,0 @@
-<SystemConfiguration ServiceTag="{{ inventory_hostname | regex_replace('^idrac-', '') | e }}">
-  <Component FQDD="BIOS.Setup.1-1">
-{% for attribute, value in idrac_settings_bios_staged_attributes | dictsort %}
-    <Attribute Name="{{ attribute | e }}">{{ value | e }}</Attribute>
-{% endfor %}
-  </Component>
-</SystemConfiguration>

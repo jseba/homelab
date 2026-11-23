@@ -1,17 +1,12 @@
 """Consumer-visible policy guards; synthetic documents and no device access."""
 import copy
-import importlib.util
 from pathlib import Path
+import sys
 import unittest
 
-from ansible.errors import AnsibleFilterError
-
-spec = importlib.util.spec_from_file_location(
-    "idrac_settings_filters", Path(__file__).resolve().parents[1]
-    / "ansible/roles/idrac/filter_plugins/idrac.py",
-)
-idrac = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(idrac)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ansible/collections"))
+from ansible_collections.kosmos.idrac.plugins.module_utils import policy as idrac
+from ansible_collections.kosmos.idrac.plugins.module_utils.policy import PolicyError as AnsibleFilterError
 
 
 class SettingsPolicyTests(unittest.TestCase):
@@ -184,6 +179,28 @@ class SettingsPolicyTests(unittest.TestCase):
         ):
             with self.subTest(jobs=jobs, returned=returned), self.assertRaises(AnsibleFilterError):
                 idrac.new_settings_job(jobs, previous, returned)
+
+    def test_order_discovery_accepts_only_verified_reboot_history(self):
+        rid = "RID_123"
+        history = {"Id": rid, "JobType": "RebootNoForce", "JobState": "RebootCompleted",
+                   "PercentComplete": 100,
+                   "@odata.id": "/redfish/v1/Managers/iDRAC.Embedded.1/Oem/Dell/Jobs/" + rid}
+        starting = {**self.job, "JobState": "Starting"}
+        self.assertEqual(idrac.new_settings_job([history, starting], [rid]), self.job["Id"])
+        for changes in ({"JobState": "Running"}, {"PercentComplete": 99}, {"JobType": "BIOSConfiguration"}):
+            with self.subTest(changes=changes), self.assertRaises(AnsibleFilterError):
+                idrac.new_settings_job([{**history, **changes}, starting], [rid])
+        with self.assertRaises(AnsibleFilterError):
+            idrac.new_settings_job([history], [], rid)
+        with self.assertRaises(AnsibleFilterError):
+            idrac.new_settings_job([history], [])
+        self.state["jobs"].append(history)
+        self.assertTrue(self.adopt())
+        for changes in ({"JobState": "Running"}, {"PercentComplete": 100.0},
+                        {"JobType": "BIOSConfiguration"}, {"@odata.id": "/wrong"}):
+            with self.subTest(guard_changes=changes), self.assertRaises(AnsibleFilterError):
+                self.state["jobs"][-1] = {**history, **changes}
+                self.adopt()
 
     def test_immediate_persistent_order_requires_clean_independent_actual_state(self):
         desired = ["Boot0002", "Boot0001"]

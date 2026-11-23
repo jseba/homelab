@@ -3,6 +3,7 @@ import copy
 import importlib.util
 import json
 from pathlib import Path
+import sys
 import unittest
 
 from ansible.errors import AnsibleFilterError
@@ -10,6 +11,7 @@ from ansible.parsing.dataloader import DataLoader
 from ansible.template import Templar, trust_as_template
 
 ROOT = Path(__file__).resolve().parents[1] / "ansible/roles/idrac/filter_plugins"
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ansible/collections"))
 
 
 def load(name):
@@ -20,7 +22,7 @@ def load(name):
 
 
 storage = load("idrac_storage")
-idrac = load("idrac")
+idrac_filters = load("idrac").FilterModule().filters()
 SYSTEM = "/redfish/v1/Systems/System.Embedded.1"
 BASE = SYSTEM + "/Storage/"
 CTRL = "RAID.Integrated.1-1"
@@ -604,15 +606,15 @@ class StorageURITests(unittest.TestCase):
     def test_actual_colon_disk_and_volume_members_remain_local(self):
         drive = BASE + "Drives/" + DISKS[0]
         volume = BASE + CTRL + "/Volumes/Disk.Virtual.0:" + CTRL
-        self.assertEqual(idrac.path(drive), drive)
-        self.assertEqual(idrac.members({"Members": [resource(drive), resource(volume)],
+        self.assertEqual(idrac_filters["idrac_path"](drive), drive)
+        self.assertEqual(idrac_filters["idrac_member_links"]({"Members": [resource(drive), resource(volume)],
                                        "Members@odata.count": 2}), [drive, volume])
         for invalid in ("https://other/redfish/v1/Drives/1", "//other/redfish/v1/Drives/1",
                         "/redfish/v1/../Sessions", "/redfish/v1/Storage//Drives/1",
                         "/redfish/v1/Storage/%2e%2e/1", drive + "?q=1", drive + "\r\nX: evil",
                         drive + "\x00", "/redfish/v1/https://other/Drives/1"):
             with self.subTest(invalid=invalid), self.assertRaises(AnsibleFilterError):
-                idrac.path(invalid)
+                idrac_filters["idrac_path"](invalid)
 
 
 if __name__ == "__main__":

@@ -1,142 +1,18 @@
 ---
-- name: Clear BIOS convergence and derive only changed owned attributes
-  ansible.builtin.set_fact:
-    idrac_settings_bios_converged: false
-    idrac_settings_bios_diff: "{{ idrac_boot_attributes | idrac_settings_diff(idrac_bios_attributes) }}"
-    idrac_settings_bios_requeue_pending: {}
-    idrac_settings_import_binding: null
-  no_log: true
+- name: Reconcile the reviewed BIOS policy and independently verify active values
+  kosmos.idrac.idrac_settings:
+    stage: bios
+    bios_attributes: "{{ idrac_bios_attributes }}"
+    existing_job_id: "{{ idrac_bios_existing_job_id }}"
+    requeue_job_id: "{{ idrac_bios_requeue_job_id }}"
+  register: idrac_settings_bios_result
   diff: false
 
-- name: Require mutually exclusive exact BIOS job controls
-  ansible.builtin.assert:
-    that:
-      - idrac_bios_requeue_job_id is string
-      - idrac_bios_requeue_job_id | length == 0 or idrac_bios_requeue_job_id is match('^JID_[0-9]+$')
-      - idrac_bios_requeue_job_id | length == 0 or idrac_bios_existing_job_id | length == 0
-    quiet: true
-  no_log: true
-
-- name: Report only the nonsecret BIOS policy difference
+- name: Report the reviewed BIOS differences and lifecycle outcome
   ansible.builtin.debug:
     msg:
-      desired_changes: "{{ idrac_settings_bios_diff }}"
-      current_values: "{{ idrac_boot_attributes | dict2items | selectattr('key', 'in', idrac_bios_attributes.keys()) | list | items2dict }}"
-      existing_job_id: "{{ idrac_bios_existing_job_id }}"
-      requeue_job_id: "{{ idrac_bios_requeue_job_id }}"
-      enrollment_http_boot: "{{ idrac_settings_http_boot }}"
-      requested_reset_type: "{{ idrac_host_reset_type if idrac_allow_reboot else 'not_authorized' }}"
-      reboot_required: "{{ idrac_settings_bios_diff | length > 0 }}"
-      writes_enabled: "{{ idrac_settings_action == 'apply' and not ansible_check_mode }}"
-
-- name: Reconcile BIOS only in explicitly requested apply mode
-  when: idrac_settings_action == 'apply' and not ansible_check_mode
-  block:
-    - name: Require reboot authorization before staging or adopting changed BIOS values
-      ansible.builtin.assert:
-        that: [idrac_allow_reboot is boolean and idrac_allow_reboot]
-        quiet: true
-      when: idrac_settings_bios_diff | length > 0
-
-    - name: Refresh identity and every pending namespace before BIOS reconciliation
-      ansible.builtin.include_tasks: boot_inspect.yml
-
-    - name: Select only the owned BIOS stage and recompute the fresh diff
-      ansible.builtin.set_fact:
-        idrac_settings_stage: bios
-        idrac_settings_desired: "{{ idrac_bios_attributes }}"
-        idrac_settings_bios_diff: "{{ idrac_boot_attributes | idrac_settings_diff(idrac_bios_attributes) }}"
-        idrac_settings_job_id: "{{ idrac_bios_existing_job_id }}"
-      no_log: true
-
-    - name: Require reboot permission against the fresh actual diff
-      ansible.builtin.assert:
-        that:
-          - idrac_allow_reboot is boolean and idrac_allow_reboot
-          - idrac_host_reset_type in ['GracefulRestart', 'ForceRestart']
-          - idrac_boot_system.json.PowerState == 'On'
-          - idrac_host_reset_type in idrac_boot_system.json.Actions['#ComputerSystem.Reset']['ResetType@Redfish.AllowableValues']
-        quiet: true
-      when: idrac_settings_bios_diff | length > 0
-
-    - name: Validate the selected normal-disk or explicit-enrollment override before changed staging
-      ansible.builtin.include_tasks: settings_override_inspect.yml
-      vars:
-        idrac_settings_require_http_armed: false
-      when: idrac_settings_bios_diff | length > 0
-
-    - name: Require no active work or exact sole-job adoption with matching pending values
-      ansible.builtin.include_tasks: settings_stage_guard.yml
-      vars:
-        idrac_settings_guard_job_id: "{{ idrac_bios_existing_job_id if idrac_bios_existing_job_id | length > 0 else idrac_bios_requeue_job_id }}"
-
-    - name: Validate changed owned BIOS keys against the advertised writable registry before requeue or staging
-      ansible.builtin.assert:
-        that:
-          - idrac_settings_bios_diff | idrac_bios_stage_attributes(idrac_boot_bios, idrac_boot_registry.json) == idrac_settings_bios_diff
-        quiet: true
-      when:
-        - idrac_settings_bios_diff | length > 0
-        - idrac_bios_existing_job_id | length == 0
-      no_log: true
-
-    - name: Arm explicitly requested HTTP before waiting on a legacy owned BIOS job
-      ansible.builtin.include_tasks: settings_arm_http.yml
-      when:
-        - idrac_settings_bios_diff | length > 0
-        - idrac_bios_existing_job_id | length > 0
-        - idrac_settings_http_boot
-
-    - name: Requeue only the explicitly authorized sole Scheduled zero-progress job
-      ansible.builtin.include_tasks: settings_bios_requeue.yml
-      when: idrac_bios_requeue_job_id | length > 0
-
-    - name: Bind fresh staging to only the exact changed payload and preexisting job identities
-      ansible.builtin.set_fact:
-        idrac_settings_bios_staged_attributes: "{{ idrac_settings_bios_diff | idrac_bios_stage_attributes(idrac_boot_bios, idrac_boot_registry.json) }}"
-        idrac_settings_bios_previous_job_ids: "{{ idrac_boot_jobs.results | map(attribute='json.Id') | list }}"
-      when:
-        - idrac_settings_bios_diff | length > 0
-        - idrac_bios_existing_job_id | length == 0
-      no_log: true
-
-    - name: Stage only fresh changes through the BIOS-only OpenManage SCP import
-      ansible.builtin.include_tasks: settings_bios_stage.yml
-      when:
-        - idrac_settings_bios_diff | length > 0
-        - idrac_bios_existing_job_id | length == 0
-
-    - name: Retain only the SCP import's exact new job identity
-      ansible.builtin.set_fact:
-        idrac_settings_job_id: "{{ idrac_settings_bios_stage_result.job_id | default('') }}"
-        idrac_settings_import_binding:
-          job_id: "{{ idrac_settings_bios_stage_result.job_id | default('') }}"
-          attributes: "{{ idrac_settings_bios_staged_attributes }}"
-          previous_job_ids: "{{ idrac_settings_bios_previous_job_ids }}"
-      when:
-        - idrac_settings_bios_diff | length > 0
-        - idrac_bios_existing_job_id | length == 0
-      no_log: true
-
-    - name: Wait for the exact backend-specific readiness before explicit reset and completion proof
-      ansible.builtin.include_tasks: settings_job.yml
-      when: idrac_settings_bios_diff | length > 0
-
-- name: Evaluate BIOS convergence from freshly inspected current and pending values
-  ansible.builtin.set_fact:
-    idrac_settings_bios_converged: >-
-      {{ {'system': idrac_boot_system.json,
-          'bios': idrac_boot_bios,
-          'pending_bios': idrac_boot_pending_attributes,
-          'sources': idrac_boot_sources,
-          'pending_sources': idrac_boot_pending_sources.json,
-          'pending_system': idrac_boot_state.results[3].json,
-          'jobs': idrac_boot_jobs.results | map(attribute='json') | list}
-         | idrac_settings_converged(idrac_bios_attributes, 'bios') }}
-  no_log: true
-
-- name: Require actual BIOS convergence after apply
-  ansible.builtin.assert:
-    that: [idrac_settings_bios_converged]
-    quiet: true
-  when: idrac_settings_action == 'apply' and not ansible_check_mode
+      current: "{{ idrac_settings_bios_result.current }}"
+      diff: "{{ idrac_settings_bios_result.diff }}"
+      job_id: "{{ idrac_settings_bios_result.job_id }}"
+      reset_requested: "{{ idrac_settings_bios_result.reset_requested }}"
+      converged: "{{ idrac_settings_bios_result.converged }}"

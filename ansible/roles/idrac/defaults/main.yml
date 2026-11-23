@@ -29,7 +29,6 @@ idrac_bios_attributes:
 
 # Storage is an independent, explicit create-only operation; never part of settings.
 idrac_storage_action: inspect
-idrac_storage_excluded_hosts:
-  - idrac-1VNN543
+idrac_storage_excluded_hosts: []
 idrac_storage_job_timeout: 1200
 idrac_storage_poll_interval: 5

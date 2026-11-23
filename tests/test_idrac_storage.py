@@ -121,21 +121,22 @@ class StoragePolicyTests(unittest.TestCase):
                 self.assertFalse(result["converged"])
         self.assertEqual(self.state, original)
 
-    def test_create_request_sets_every_policy_without_modify_delete_reset_or_second_topology(self):
+    def test_create_body_is_exact_r640_wire_policy_without_empty_links_or_module_arguments(self):
         result = storage.plan(self.state, "apply")
-        self.assertEqual(result["module_args"], {
-            "state": "present", "controller_id": CTRL, "name": "r640-raid0", "raid_type": "RAID0",
-            "encrypted": False, "apply_time": "Immediate", "reboot_server": False,
-            "force_reboot": False, "job_wait": False,
-            "oem": {"Drives": [resource(BASE + "Drives/" + disk) for disk in DISKS],
-                    "ReadCachePolicy": "Off", "WriteCachePolicy": "WriteThrough",
-                    "Oem": {"Dell": {"DellVolume": {"DiskCachePolicy": "Disabled"}}}},
+        self.assertEqual(result["volume_collection"], BASE + CTRL + "/Volumes")
+        self.assertNotIn("module_args", result)
+        self.assertEqual(result["create_body"], {
+            "Name": "r640-raid0", "RAIDType": "RAID0", "Encrypted": False,
+            "@Redfish.OperationApplyTime": "Immediate",
+            "Drives": [resource(BASE + "Drives/" + disk) for disk in DISKS],
+            "ReadCachePolicy": "Off", "WriteCachePolicy": "WriteThrough",
+            "Oem": {"Dell": {"DellVolume": {"DiskCachePolicy": "Disabled"}}},
         })
         # Optional model/serial labels never choose different hardware.
         self.state["drives"][0].update(SerialNumber="untrusted", Model="other label")
-        self.assertEqual(storage.plan(self.state, "apply")["module_args"], result["module_args"])
+        self.assertEqual(storage.plan(self.state, "apply")["create_body"], result["create_body"])
 
-    def test_exact_existing_online_array_converges_without_a_module_request(self):
+    def test_exact_existing_online_array_converges_without_a_create_body(self):
         self.exact_volume()
         original = copy.deepcopy(self.state)
         for action, check in (("inspect", False), ("apply", False), ("apply", True)):
@@ -143,7 +144,9 @@ class StoragePolicyTests(unittest.TestCase):
             self.assertTrue(result["converged"])
             self.assertFalse(result["create"])
             self.assertFalse(result["would_create"])
-            self.assertEqual(result["module_args"], {})
+            self.assertEqual(result["create_body"], {})
+            self.assertEqual(result["volume_collection"], BASE + CTRL + "/Volumes")
+            self.assertNotIn("module_args", result)
         self.assertEqual(self.state, original)
 
     def test_wrong_controller_bays_mode_and_duplicate_names_block_even_check_mode(self):
@@ -257,6 +260,19 @@ class StoragePolicyTests(unittest.TestCase):
         with self.assertRaises(AnsibleFilterError):
             storage.plan(self.state)
 
+    def test_only_verified_completed_dell_reboot_records_are_historical(self):
+        rid = "RID_954306668223"
+        self.add_job(Id=rid, JobState="RebootCompleted", JobType="RebootNoForce",
+                     **{"@odata.id": JOB_BASE + "/" + rid})
+        result = storage.plan(self.state, "apply")
+        self.assertTrue(result["create"])
+        self.assertEqual(result["previous_job_ids"], [rid])
+        for update in ({"JobState": "Scheduled"}, {"JobState": "Completed"},
+                       {"JobType": "RAIDConfiguration"}, {"PercentComplete": 99},
+                       {"Id": "RID_123"}):
+            with self.subTest(update=update):
+                self.rejects(lambda s: s["jobs"][0].update(update), "apply")
+
     def test_advertised_nested_settings_cannot_be_silently_skipped(self):
         nested = self.state["controllers"][0]["StorageControllers"][0]
         nested["MemberId"] = "0"
@@ -289,6 +305,107 @@ class StoragePolicyTests(unittest.TestCase):
         for change in ({"Encrypted": None}, {"ReadCachePolicy": None},
                        {"Drives": []}, {"Links": {"Drives": []}}):
             self.rejects(lambda s: s["pending"][pending_uri].update(change))
+
+    def test_actual_settings_control_metadata_is_not_a_pending_delta(self):
+        self.state["pending"][SYSTEM + "/Settings"]["@Redfish.SettingsApplyTime"] = {
+            "@odata.type": "#Settings.v1_3_5.PreferredApplyTime", "ApplyTime": "OnReset"}
+        for location in (SYSTEM + "/Bios/Settings",
+                         SYSTEM + "/Oem/Dell/DellBootSources/Settings"):
+            self.state["pending"][location]["Oem"] = {"Dell": {
+                "@odata.context": "/redfish/v1/$metadata#DellSettings.DellSettings",
+                "@odata.type": "#DellSettings.v1_0_0.DellSettings",
+                "Jobs": resource(JOB_BASE)}}
+        self.assertEqual(storage.pending_diagnostics(self.state), [])
+        self.assertTrue(storage.plan(self.state)["would_create"])
+        for mutate in (
+            lambda s: s["pending"][SYSTEM + "/Settings"]["Boot"].update(BootSourceOverrideTarget="Pxe"),
+            lambda s: s["pending"][SYSTEM + "/Bios/Settings"]["Attributes"].update(BootMode="Bios"),
+            lambda s: s["pending"][SYSTEM + "/Bios/Settings"]["Oem"]["Dell"].update(Unknown={}),
+            lambda s: s["pending"][SYSTEM + "/Settings"]["@Redfish.SettingsApplyTime"].update(Unknown=True),
+            lambda s: s["pending"][SYSTEM + "/Bios/Settings"]["Oem"]["Dell"]["Jobs"].update(Unknown=True),
+        ):
+            with self.subTest(mutate=mutate):
+                self.rejects(mutate)
+
+    def test_controller_scoped_advertised_drive_uris_are_preserved(self):
+        controller = self.state["controllers"][0]
+        for drive in self.state["drives"]:
+            drive["@odata.id"] = BASE + CTRL + "/Drives/" + drive["Id"]
+        controller["Drives"] = [resource(drive["@odata.id"]) for drive in self.state["drives"]]
+        expected = copy.deepcopy(controller["Drives"])
+        self.state["drives"].reverse()
+        controller["Drives"].reverse()
+        self.assertEqual(storage.plan(self.state, "apply")["create_body"]["Drives"], expected)
+        volume = self.exact_volume()
+        volume["Drives"] = expected
+        self.assertTrue(storage.plan(self.state)["converged"])
+        for prefix in (
+            "/redfish/v1/Systems/Other/Storage/" + CTRL + "/Drives/",
+            BASE + "RAID.Other.1-1/Drives/",
+        ):
+            original = copy.deepcopy(self.state)
+            for drive in self.state["drives"]:
+                drive["@odata.id"] = prefix + drive["Id"]
+            controller["Drives"] = [resource(drive["@odata.id"]) for drive in self.state["drives"]]
+            volume["Drives"] = copy.deepcopy(controller["Drives"])
+            with self.assertRaises(AnsibleFilterError):
+                storage.plan(self.state)
+            self.state = original
+            controller = self.state["controllers"][0]
+            volume = self.state["volumes"][0]
+        self.rejects(lambda s: s["drives"][1].update(Id=s["drives"][0]["Id"]))
+        self.rejects(lambda s: s["controllers"][0]["Drives"].append(
+            copy.deepcopy(s["controllers"][0]["Drives"][0])))
+
+    def test_pending_projection_keeps_metadata_fillers_and_live_echoes_quiet(self):
+        volume = self.exact_volume()
+        location = volume["@odata.id"] + "/Settings"
+        volume["@Redfish.Settings"] = settings(location)
+        self.state["pending"][location] = copy.deepcopy(volume)
+        self.state["pending"][SYSTEM + "/Settings"].update(
+            Name="metadata-only", **{"@odata.etag": "metadata-only"})
+        self.assertEqual(storage.pending_diagnostics(self.state), [])
+
+    def test_pending_projection_identifies_nested_array_indices_without_values(self):
+        current = self.state["controllers"][0]
+        current["Configuration"] = [{"Password": "current-confidential"},
+                                    {"Password": "unchanged-confidential"}]
+        self.state["pending"][BASE + CTRL + "/Settings"]["Configuration"] = [
+            {"Password": "pending-confidential"}, {"Password": "unchanged-confidential"}]
+        report = storage.pending_diagnostics(self.state)
+        self.assertEqual(report, [{
+            "uri": BASE + CTRL + "/Settings", "path": "/Configuration/0/Password",
+            "reason": "value_mismatch",
+            "pending": {"type": "string", "empty": False},
+            "current": {"type": "string", "empty": False},
+        }])
+        self.assertNotIn("confidential", json.dumps(report))
+        self.assertEqual(storage.pending_resource_diagnostics(
+            current, self.state["pending"][BASE + CTRL + "/Settings"]), report)
+        with self.assertRaises(AnsibleFilterError):
+            storage.plan(self.state)
+        self.state["pending"][BASE + CTRL + "/Settings"]["Configuration"].pop()
+        self.assertIn("/Configuration/1", [item["path"] for item in storage.pending_diagnostics(self.state)])
+
+    def test_pending_projection_reports_unknown_empty_fields_without_accepting_them(self):
+        for value, kind in ((None, "null"), ({}, "object"), ([], "array"), ("", "string")):
+            with self.subTest(kind=kind):
+                self.state["pending"][SYSTEM + "/Settings"]["Boot"]["Unknown"] = value
+                report = storage.pending_diagnostics(self.state)
+                self.assertEqual(len(report), 1)
+                self.assertEqual(report[0]["path"], "/Boot/Unknown")
+                self.assertEqual(report[0]["reason"], "unknown_property")
+                self.assertEqual(report[0]["pending"]["type"], kind)
+                self.assertEqual(report[0]["current"], {"type": "missing"})
+                with self.assertRaises(AnsibleFilterError):
+                    storage.plan(self.state)
+
+    def test_pending_projection_refuses_unvalidated_resource_uri(self):
+        invalid = "https://untrusted.invalid/secret"
+        self.state["bios"]["@Redfish.Settings"] = settings(invalid)
+        self.state["pending"][invalid] = self.state["pending"].pop(SYSTEM + "/Bios/Settings")
+        with self.assertRaises(AnsibleFilterError):
+            storage.pending_diagnostics(self.state)
 
     def test_truncated_controller_drive_volume_and_job_inventory_is_never_empty_proof(self):
         for mutate in (
@@ -364,15 +481,110 @@ class StoragePolicyTests(unittest.TestCase):
                 storage.plan(self.state, action, check)
 
 
+    def test_plan_diagnostics_reports_safe_membership_and_malformed_state(self):
+        self.assertEqual(storage.plan_diagnostics(self.state, "apply", True),
+                         {"plan": storage.plan(self.state, "apply", True), "error": ""})
+        self.state["drives"][0]["Id"] = "sensitive-sentinel"
+        result = storage.plan_diagnostics(self.state)
+        self.assertEqual(result, {"error": "H740P drive members must be the expected bay 0 and bay 1 IDs"})
+        self.assertNotIn("sensitive-sentinel", json.dumps(result))
+        self.state["controllers"][0]["Drives"][0]["@odata.id"] = "sensitive-sentinel"
+        result = storage.plan_diagnostics(self.state)
+        self.assertEqual(result, {"error": "Controller drive links do not match discovered drive resources"})
+        self.assertNotIn("sensitive-sentinel", json.dumps(result))
+        result = storage.plan_diagnostics({"pending": "sensitive-sentinel"})
+        self.assertEqual(result, {"error": "Pending settings discovery must be an object"})
+        self.assertNotIn("sensitive-sentinel", json.dumps(result))
+
+    def test_plan_diagnostics_reports_collection_and_job_failures(self):
+        self.state["storage_collection"]["Members@odata.count"] = 2
+        self.assertIn("collection member count", storage.plan_diagnostics(self.state)["error"])
+        self.state["storage_collection"]["Members@odata.count"] = 1
+        self.add_job(JobState="Running")
+        self.assertIn("Active or unknown jobs", storage.plan_diagnostics(self.state)["error"])
+
+
+class StorageFailureTests(unittest.TestCase):
+    def test_loop_projection_only_retains_safe_fields(self):
+        result = {"results": [
+            {"failed": True, "status": 400, "msg": "sensitive-sentinel",
+             "json": {"error": {"@Message.ExtendedInfo": [
+                 {"MessageId": "Base.1.12.GeneralError", "Message": "sensitive-sentinel"},
+                 {"MessageId": "IDRAC.2.8.STOR006"},
+                 {"MessageId": "sensitive-sentinel"}]},
+                      "MessageId": "PR19", "Id": "JID_123", "JobState": "Failed",
+                      "PercentComplete": 42, "secret": "sensitive-sentinel"}},
+            {"failed": True, "status": -1, "url": "sensitive-sentinel"},
+            {"failed": False, "status": 500},
+            {"failed": True, "status": True},
+        ]}
+        self.assertEqual(storage.failure(result), [
+            {"status": 400, "message_ids": ["PR19", "Base.1.12.GeneralError", "IDRAC.2.8.STOR006"],
+             "job_id": "JID_123", "job_state": "Failed", "percent_complete": 42},
+            {"status": -1, "classification": "transport_error"},
+        ])
+        self.assertNotIn("sensitive-sentinel", json.dumps(storage.failure(result)))
+
+    def test_root_invalid_and_untrusted_fields_are_omitted(self):
+        self.assertEqual(storage.failure({"status": 503, "json": {
+            "MessageId": "https://secret", "Id": "JID_secret", "JobState": "secret",
+            "PercentComplete": True}, "msg": "secret"}), [{"status": 503}])
+        for result in (None, {}, {"status": None}, {"status": False}, {"status": 600},
+                       {"results": "secret"}, {"results": [{"failed": True, "status": "500"}]}):
+            self.assertEqual(storage.failure(result), [])
+
+
 class StorageJobTests(unittest.TestCase):
-    def test_only_new_exact_returned_jobs_can_be_followed(self):
-        result = {"task": {"id": "JID_123", "uri": JOB_BASE + "/JID_123"}}
-        self.assertEqual(storage.job_result(result, ["JID_122"]), result["task"])
-        for value, old in ((result, ["JID_123"]), ({}, []),
-                           ({"task": {"id": "JID_123", "uri": "https://other/Jobs/JID_123"}}, []),
-                           ({"task": {"id": "JID_123", "uri": JOB_BASE + "/JID_124"}}, [])):
-            with self.subTest(value=value, old=old), self.assertRaises(AnsibleFilterError):
-                storage.job_result(value, old)
+    def test_each_local_job_family_returns_only_the_fixed_dell_job_uri(self):
+        origin = "https://172.16.1.74"
+        expected = {"id": "JID_123", "uri": JOB_BASE + "/JID_123"}
+        for prefix in (
+            JOB_BASE,
+            "/redfish/v1/Managers/iDRAC.Embedded.1/Jobs",
+            "/redfish/v1/TaskService/Tasks",
+            "/redfish/v1/TaskService/TaskMonitors",
+            "/redfish/v1/JobService/Jobs",
+        ):
+            for authority in ("", origin):
+                location = authority + prefix + "/JID_123"
+                with self.subTest(location=location):
+                    self.assertEqual(storage.job_result(location, ["JID_122"], origin), expected)
+
+    def test_location_cannot_supply_foreign_authorities_or_nonexact_job_paths(self):
+        origin = "https://172.16.1.74"
+        path = JOB_BASE + "/JID_123"
+        for location in (
+            None, "", {}, {"task": {"id": "JID_123", "uri": path}},
+            "JID_123", "Jobs/JID_123", "//172.16.1.74" + path,
+            "https://other" + path, origin + ".evil" + path,
+            "http://172.16.1.74" + path, origin + ":443" + path,
+            "https://172.16.1.74@other" + path,
+            "https://user@172.16.1.74" + path,
+            origin.upper() + path, origin + "/" + path,
+            path + "/", path + "?query=1", path + "#fragment",
+            path + "\r\n", " " + path, path + " ",
+            JOB_BASE + "/JID_123/Settings", JOB_BASE + "/JID_123/../JID_124",
+            JOB_BASE + "/%4aID_123", JOB_BASE + "/JID_", JOB_BASE + "/JID_abc",
+            JOB_BASE + "/jid_123", JOB_BASE + "/JID_123%2f",
+            "/redfish/v1/Managers/Other/Oem/Dell/Jobs/JID_123",
+            "/redfish/v1/TaskService/Tasks/123",
+            "/redfish/v1/Other/Jobs/JID_123",
+        ):
+            with self.subTest(location=location), self.assertRaises(AnsibleFilterError):
+                storage.job_result(location, [], origin)
+
+    def test_reused_job_ids_and_malformed_binding_inputs_are_rejected(self):
+        path = JOB_BASE + "/JID_123"
+        origin = "https://172.16.1.74"
+        for location in (path, origin + path, "/redfish/v1/TaskService/Tasks/JID_123"):
+            with self.subTest(location=location), self.assertRaises(AnsibleFilterError):
+                storage.job_result(location, ["JID_123"], origin)
+        for previous, authority in ((None, origin), ({}, origin), ([], None),
+                                    ([], ""), ([], "http://172.16.1.74"),
+                                    ([], origin + "/"), ([], origin + "?query"),
+                                    ([], "https://user@172.16.1.74")):
+            with self.subTest(previous=previous, origin=authority), self.assertRaises(AnsibleFilterError):
+                storage.job_result(path, previous, authority)
 
     def test_completion_requires_actual_successful_realtime_job_not_echo_or_scheduled(self):
         job = {"Id": "JID_123", "JobType": "RealTimeNoRebootConfiguration",

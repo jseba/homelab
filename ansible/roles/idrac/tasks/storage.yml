@@ -1,5 +1,5 @@
 ---
-- name: Validate the explicit action and retain the initial three-host authorization
+- name: Validate the explicit action and configured R640 exclusions
   ansible.builtin.assert:
     that:
       - idrac_storage_action in ['inspect', 'apply']
@@ -7,7 +7,6 @@
       - idrac_storage_excluded_hosts is not string
       - idrac_storage_excluded_hosts | select('string') | list | length == idrac_storage_excluded_hosts | length
       - idrac_storage_excluded_hosts | unique | list | length == idrac_storage_excluded_hosts | length
-      - "'idrac-1VNN543' in idrac_storage_excluded_hosts"
       - idrac_storage_excluded_hosts | difference(groups.get('idrac_r640', [])) | length == 0
       - inventory_hostname in groups.get('idrac_r640', [])
       - idrac_model == 'R640'
@@ -32,9 +31,12 @@
     - name: Discover complete fresh storage, pending settings and jobs using GET only
       ansible.builtin.include_tasks: storage_discover.yml
 
-    - name: Consume actual discovery with the fixed create-only policy
+    - name: Validate the inspection snapshot against the fixed create-only policy
+      ansible.builtin.include_tasks: storage_plan.yml
+
+    - name: Retain the validated storage plan
       ansible.builtin.set_fact:
-        idrac_storage_plan: "{{ idrac_storage_state | idrac_storage_plan(idrac_storage_action, ansible_check_mode) }}"
+        idrac_storage_plan: "{{ idrac_storage_evaluation.plan }}"
 
     - name: Initialize this invocation without inheriting an earlier create outcome
       ansible.builtin.set_fact:
@@ -46,13 +48,16 @@
   rescue:
     - name: Stop without automatic repair or disclosure of controller responses
       ansible.builtin.fail:
-        msg: >-
-          {{ inventory_hostname }}: storage policy discovery, creation or verification
-          failed. Inspect actual topology, every pending namespace and jobs before
-          retrying. Conflicting layouts, foreign configuration, non-Ready empty
-          disks, missing identity or Immediate support require separate operator
-          preparation. This workflow never deletes, clears, imports foreign state,
-          initializes existing volumes, resets a controller, cancels jobs or powers a host.
+        msg: |-
+          {{ inventory_hostname }}: storage policy failed at "{{ ansible_failed_task.name }}".
+          {% if ansible_failed_task.name == 'Reject storage snapshot outside policy' -%}
+          {{ idrac_storage_evaluation.error }}
+          {% endif -%}
+          {% set details = ansible_failed_result | idrac_storage_failure -%}
+          {% if details -%}
+          Redfish diagnostics: {{ details | to_json }}
+          {% endif -%}
+          Run GET-only inspection before retrying. The play never retries a create or performs automatic repair.
       no_log: false
 
 - name: Report only the verified storage policy outcome

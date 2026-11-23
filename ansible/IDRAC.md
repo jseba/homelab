@@ -343,12 +343,10 @@ Storage is **not** part of enrollment or ordinary settings apply. The separate
 `idrac-storage.yml` entrypoint preserves the RAID0 policy introduced on `main`;
 no arrays were created or changed while porting that policy.
 
-Initial targets are `7BM0G73`, `B6JKZC3` and `C0VTH63`, derived from the
-canonical R640 group. `idrac_storage_excluded_hosts` defaults to
-`[idrac-1VNN543]`; the R740XD is never selected. Although `1VNN543`'s hardware
-repair is complete, this port does not expand its storage authorization.
-Including it requires separate disk/controller discovery and deliberate scope
-review, not merely removing an old hardware warning.
+Targets come from the canonical R640 group, minus
+`idrac_storage_excluded_hosts` (currently empty). The R740XD is never selected.
+Removing an exclusion does not bypass disk, controller, pending-settings or
+job validation. Inspect each newly included host before explicitly applying.
 
 The exact policy is:
 
@@ -413,24 +411,58 @@ just ansible-playbook -i idrac-inventory.yml idrac-storage.yml \
   --limit idrac-7BM0G73 -e '{"idrac_storage_action":"apply"}'
 ```
 
+Dell Settings resources include control metadata even when the UI has no pending
+changes: `@Redfish.SettingsApplyTime` can advertise `OnReset`, and Dell OEM
+wrappers carry type/context annotations and a Jobs link. These are not queued
+setting changes. The guard excludes only validated metadata/default fillers and
+exact live-value echoes; real changes and unknown fields still stop the play.
+Pending diagnostics show the Settings URI, JSON Pointer and value types—not
+attribute values. Raw discovery responses remain protected.
+
+Storage failures report the failed task and, when available, a specific policy
+reason, HTTP status, Redfish message IDs, or job state. Credentials, raw bodies
+and message arguments stay censored; leave `no_log` enabled. If the cause is
+transient, inspect again before an apply: an unsuccessful client response
+does not establish that the server did nothing.
+
+Dell also retains reboot history in its job queue. A matching OEM `RID_…`
+record is accepted only when it is `RebootNoForce`, `RebootCompleted` and
+100% complete. Active and unrecognized job records still block; the play never
+clears jobs.
+
+Drive member URIs come from the selected controller's advertised links. Stable
+bay IDs and fresh drive documents establish identity; do not synthesize a
+`Storage/Drives/...` URL when firmware advertises controller-scoped paths.
+
 Creation rechecks current identity, controller, drives, volumes, apply-time
-capability and pending work immediately before the collection call. Only an
-empty controller with both selected disks Ready/nonforeign can be created.
-There is no automatic deletion/replacement branch and no replay of old saved
-Tofu plans. A failed or timed-out request requires inspection of its exact job
-and actual topology before retrying; successful creation without a completed
-client response is preserved when fresh inspection proves the complete policy.
+capability and pending work immediately before POSTing to the advertised
+Volumes collection. Only an empty controller with both selected disks
+Ready/nonforeign is eligible. The [Dell pre-17G request][dell-volume-create]
+uses top-level `Drives` only. The OpenManage volume module added an empty
+`Links.Drives` alongside that list, so the play now sends the exact R640 JSON
+body directly. It requires HTTP 202 with a new Dell job ID and verifies that job
+as realtime/no-reboot.
+
+There is no automatic retry, deletion or replacement branch. A failed or
+timed-out request requires inspection of the actual topology and jobs before
+retrying. A matching array is preserved if fresh inspection proves the complete
+policy, even when the client never received a successful response.
+
+[dell-volume-create]: https://github.com/dell/terraform-provider-redfish/blob/v1.6.1/redfish/provider/resource_redfish_storage_volume.go#L532-L563
 
 After an exact job completes, independently rediscover the actual volume and
-verify every member, capacity, RAID/cache/encryption property. Module output
-alone is not proof. Repeat inspection/apply must report converged without
+verify every member, capacity, RAID/cache/encryption property. The HTTP response
+and job result alone are not proof. Repeat inspection/apply must report converged without
 another create. New disk boot entries require separate read-only rediscovery
 and reviewed persistent ordering before another boot operation; storage creation
 does not install Talos or fabricate boot references.
 
-The port is locally validated only. Live firmware acceptance and configured
-arrays must not be claimed until an explicitly authorized storage rollout
-passes the independent topology checks above.
+On `idrac-7BM0G73`, the previous writer returned `IDRAC.2.8.STOR006`. A GET-only
+follow-up found zero volumes, zero jobs and both expected SATA SSDs Ready. The
+error doesn't identify a rejected field. The corrected playbook passed online
+check mode with `changed=0` and `would_create: true`. A local HTTPS replay
+verified the exact POST, job tracking and topology checks. Firmware acceptance
+still requires a separately authorized apply.
 
 ## HTTP boot constraints and enrollment evidence
 

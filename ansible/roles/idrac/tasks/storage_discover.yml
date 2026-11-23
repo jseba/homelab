@@ -1,5 +1,5 @@
 ---
-- name: Read fresh identity and the exact system selection used by the collection
+- name: Read fresh system collection, physical identity and Manager identity
   ansible.builtin.uri:
     url: "{{ idrac_origin }}{{ item | idrac_path }}"
     method: GET
@@ -10,8 +10,11 @@
     - /redfish/v1/Managers/iDRAC.Embedded.1
   register: idrac_storage_identity
   check_mode: false
+  no_log: true
+  loop_control:
+    label: "{{ item | idrac_path }}"
 
-- name: Require the collection to select the same authenticated physical R640
+- name: Require the authenticated system to be the exact physical R640
   ansible.builtin.assert:
     that:
       - idrac_storage_identity.results[0].json | idrac_member_links == ['/redfish/v1/Systems/System.Embedded.1']
@@ -20,6 +23,7 @@
       - idrac_storage_identity.results[1].json.UUID | lower == idrac_system_uuid | lower
       - idrac_storage_identity.results[2] | idrac_manager_valid
     quiet: true
+  no_log: true
 
 - name: Read the advertised storage, BIOS and Dell boot-source namespaces
   ansible.builtin.uri:
@@ -32,8 +36,11 @@
     - "{{ idrac_storage_identity.results[1].json.Links.Oem.Dell.DellBootSources }}"
   register: idrac_storage_namespaces
   check_mode: false
+  no_log: true
+  loop_control:
+    label: "{{ item | idrac_path }}"
 
-- name: Require the canonical storage base used by the collection writer
+- name: Require the canonical R640 storage base
   ansible.builtin.assert:
     that:
       - idrac_storage_identity.results[1].json.Storage | idrac_path == '/redfish/v1/Systems/System.Embedded.1/Storage'
@@ -42,6 +49,7 @@
       - idrac_storage_identity.results[2].json.Links.Oem.Dell.DellAttributes is not string
       - idrac_storage_identity.results[2].json.Links.Oem.Dell.DellAttributes | length > 0
     quiet: true
+  no_log: true
 
 - name: Read every advertised Manager attribute namespace for pending settings
   ansible.builtin.uri:
@@ -51,6 +59,9 @@
   loop: "{{ idrac_storage_identity.results[2].json.Links.Oem.Dell.DellAttributes }}"
   register: idrac_storage_attributes
   check_mode: false
+  no_log: true
+  loop_control:
+    label: "{{ item | idrac_path }}"
 
 - name: Read every actual storage controller without expanding or omitting members
   ansible.builtin.uri:
@@ -60,6 +71,9 @@
   loop: "{{ idrac_storage_namespaces.results[0].json | idrac_member_links }}"
   register: idrac_storage_controllers
   check_mode: false
+  no_log: true
+  loop_control:
+    label: "{{ item | idrac_path }}"
 
 - name: Read every attached drive using the advertised exact local URI
   ansible.builtin.uri:
@@ -69,6 +83,9 @@
   loop: "{{ idrac_storage_controllers.results | map(attribute='json') | selectattr('Drives', 'defined') | map(attribute='Drives') | flatten | map('idrac_path') | unique | list }}"
   register: idrac_storage_drives
   check_mode: false
+  no_log: true
+  loop_control:
+    label: "{{ item | idrac_path }}"
 
 - name: Read every advertised controller volume collection and its capabilities
   ansible.builtin.uri:
@@ -78,6 +95,9 @@
   loop: "{{ idrac_storage_controllers.results | map(attribute='json') | selectattr('Volumes', 'defined') | map(attribute='Volumes') | map('idrac_path') | unique | list }}"
   register: idrac_storage_volume_collections
   check_mode: false
+  no_log: true
+  loop_control:
+    label: "{{ item | idrac_path }}"
 
 - name: Read every actual volume rather than trusting names or module results
   ansible.builtin.uri:
@@ -87,6 +107,9 @@
   loop: "{{ idrac_storage_volume_collections.results | map(attribute='json') | map('idrac_member_links') | flatten | unique | list }}"
   register: idrac_storage_volumes
   check_mode: false
+  no_log: true
+  loop_control:
+    label: "{{ item | idrac_path }}"
 
 - name: Assemble only actual read-only resource documents
   ansible.builtin.set_fact:
@@ -104,6 +127,7 @@
       pending: {}
       job_collections: []
       jobs: []
+  no_log: true
 
 - name: Read every advertised pending settings object including embedded controllers
   ansible.builtin.uri:
@@ -113,6 +137,9 @@
   loop: "{{ idrac_storage_state | idrac_storage_settings }}"
   register: idrac_storage_pending
   check_mode: false
+  no_log: true
+  loop_control:
+    label: "{{ item.link | idrac_path }}"
 
 - name: Retain a complete pending map keyed by the validated settings URI
   ansible.builtin.set_fact:
@@ -120,6 +147,9 @@
       {{ idrac_storage_state | combine({'pending': idrac_storage_state.pending |
          combine({(item.item.link | idrac_path): item.json})}) }}
   loop: "{{ idrac_storage_pending.results }}"
+  no_log: true
+  loop_control:
+    label: "{{ item.item.link | idrac_path }}"
 
 - name: Read all advertised job collections including the Dell queue used by creation
   ansible.builtin.uri:
@@ -129,6 +159,9 @@
   loop: "{{ idrac_storage_state | idrac_storage_job_links }}"
   register: idrac_storage_job_collections
   check_mode: false
+  no_log: true
+  loop_control:
+    label: "{{ item | idrac_path }}"
 
 - name: Read every actual job without clearing or adopting unknown work
   ansible.builtin.uri:
@@ -138,6 +171,9 @@
   loop: "{{ idrac_storage_job_collections.results | map(attribute='json') | map('idrac_member_links') | flatten | unique | list }}"
   register: idrac_storage_jobs
   check_mode: false
+  no_log: true
+  loop_control:
+    label: "{{ item | idrac_path }}"
 
 - name: Complete the independent discovery snapshot
   ansible.builtin.set_fact:
@@ -145,3 +181,4 @@
       {{ idrac_storage_state | combine({
          'job_collections': idrac_storage_job_collections.results | map(attribute='json') | list,
          'jobs': idrac_storage_jobs.results | map(attribute='json') | list}) }}
+  no_log: true

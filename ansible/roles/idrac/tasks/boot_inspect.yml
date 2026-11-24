@@ -1,41 +1,8 @@
 ---
-- name: Read the protected Manager
-  ansible.builtin.uri:
-    url: "{{ idrac_origin }}/redfish/v1/Managers/iDRAC.Embedded.1"
-    method: GET
-    status_code: [200]
-  register: idrac_boot_manager
-  check_mode: false
-  no_log: true
-  diff: false
+- name: Verify the authenticated R640 identity
+  ansible.builtin.include_tasks: boot_identity.yml
 
-- name: Require the supported Manager
-  ansible.builtin.assert:
-    that: ["idrac_boot_manager | idrac_manager_valid"]
-    quiet: true
-  no_log: true
-
-- name: Read the ComputerSystem
-  ansible.builtin.uri:
-    url: "{{ idrac_origin }}/redfish/v1/Systems/System.Embedded.1"
-    method: GET
-    status_code: [200]
-  register: idrac_boot_system
-  check_mode: false
-  no_log: true
-  diff: false
-
-- name: Require matching R640 service tag and UUID
-  ansible.builtin.assert:
-    that:
-      - idrac_boot_system | idrac_identity_valid(inventory_hostname)
-      - idrac_boot_system.json.Model == 'PowerEdge R640'
-      - idrac_boot_system.json.UUID | lower == idrac_system_uuid | lower
-      - idrac_boot_system.json.PowerState in ['On', 'Off']
-    quiet: true
-  no_log: true
-
-- name: Read advertised BIOS, secure boot, options and Ethernet collections
+- name: Read advertised BIOS, secure boot and Ethernet collections
   ansible.builtin.uri:
     url: "{{ idrac_origin }}{{ item | idrac_path }}"
     method: GET
@@ -43,7 +10,6 @@
   loop:
     - "{{ idrac_boot_system.json.Bios }}"
     - "{{ idrac_boot_system.json.SecureBoot }}"
-    - "{{ idrac_boot_system.json.Boot.BootOptions }}"
     - "{{ idrac_boot_system.json.EthernetInterfaces }}"
   register: idrac_boot_collections
   check_mode: false
@@ -53,8 +19,7 @@
 - name: Retain the current BIOS and validated member links
   ansible.builtin.set_fact:
     idrac_boot_bios: "{{ idrac_boot_collections.results[0].json }}"
-    idrac_boot_option_links: "{{ idrac_boot_collections.results[2].json | idrac_member_links }}"
-    idrac_boot_nic_links: "{{ idrac_boot_collections.results[3].json | idrac_member_links }}"
+    idrac_boot_nic_links: "{{ idrac_boot_collections.results[2].json | idrac_member_links }}"
   no_log: true
   diff: false
 
@@ -86,12 +51,22 @@
     quiet: true
   no_log: true
 
+- name: Read the advertised boot option collection
+  ansible.builtin.uri:
+    url: "{{ idrac_origin }}{{ idrac_boot_system.json.Boot.BootOptions | idrac_path }}"
+    method: GET
+    status_code: [200]
+  register: idrac_boot_option_collection
+  check_mode: false
+  no_log: true
+  diff: false
+
 - name: Read each actual boot option
   ansible.builtin.uri:
     url: "{{ idrac_origin }}{{ item | idrac_path }}"
     method: GET
     status_code: [200]
-  loop: "{{ idrac_boot_option_links }}"
+  loop: "{{ idrac_boot_option_collection.json | idrac_member_links }}"
   register: idrac_boot_options
   check_mode: false
   no_log: true

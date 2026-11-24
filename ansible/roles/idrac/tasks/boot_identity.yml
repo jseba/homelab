@@ -1,0 +1,36 @@
+---
+- name: Read the protected Manager
+  ansible.builtin.uri:
+    url: "{{ idrac_origin }}/redfish/v1/Managers/iDRAC.Embedded.1"
+    method: GET
+    status_code: [200]
+  register: idrac_boot_manager
+  check_mode: false
+  no_log: true
+  diff: false
+
+- name: Require the supported Manager
+  ansible.builtin.assert:
+    that: ["idrac_boot_manager | idrac_manager_valid"]
+    quiet: true
+  no_log: true
+
+- name: Read the ComputerSystem
+  ansible.builtin.uri:
+    url: "{{ idrac_origin }}/redfish/v1/Systems/System.Embedded.1"
+    method: GET
+    status_code: [200]
+  register: idrac_boot_system
+  check_mode: false
+  no_log: true
+  diff: false
+
+- name: Require matching R640 service tag and UUID
+  ansible.builtin.assert:
+    that:
+      - idrac_boot_system | idrac_identity_valid(inventory_hostname)
+      - idrac_boot_system.json.Model == 'PowerEdge R640'
+      - idrac_boot_system.json.UUID | lower == idrac_system_uuid | lower
+      - idrac_boot_system.json.PowerState in ['On', 'Off']
+    quiet: true
+  no_log: true

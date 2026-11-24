@@ -525,6 +525,9 @@ success, stale console frames, module success, or local checks alone are not boo
 Leave successful machines powered on; do not test disk priority by booting an
 unknown existing disk OS.
 
+For already enrolled R640s, see the [Omni machine-class runbook](../omni/README.md)
+for identity labels, placement policy, and reviewed `omnictl` apply.
+
 ## Verified takeover and recovery archive
 
 Original five-host takeover verified on **2026-11-23**:

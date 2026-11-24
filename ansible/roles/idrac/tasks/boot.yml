@@ -1,26 +1,20 @@
 ---
 - name: Inspect or operate only a verified R640 using automation credentials
   block:
-    - name: Validate the isolated operation and inventory contract
+    - name: Validate the selected boot operation
       ansible.builtin.assert:
         that:
           - idrac_boot_action | default('inspect') in ['inspect', 'firmware_setup', 'arm_setup', 'arm_http', 'boot_once']
           - idrac_boot_allow_diskless | default(false) is boolean
-          - ansible_connection == 'local'
-          - not (ansible_become | default(false) | bool)
-          - lookup('ansible.builtin.env', 'IDRAC_X_AUTH_TOKEN') | length == 0
-          - idrac_admin_user == 'automation'
-          - idrac_model == 'R640'
-          - groups['idracs'] | idrac_preflight(hostvars, idrac_credentials | default({}), inventory_hostname, {}, [], true, false)
         quiet: true
       no_log: true
       diff: false
 
-    - name: Select only the SOPS automation credential without bootstrap fallback
+    - name: Select automation authentication
+      ansible.builtin.include_tasks: boot_auth.yml
+
+    - name: Retain the selected boot action
       ansible.builtin.set_fact:
-        idrac_connection_user: automation
-        idrac_connection_password: "{{ idrac_credentials[inventory_hostname].admin_password }}"
-        idrac_origin: "https://{{ ansible_host }}"
         idrac_boot_selected_action: "{{ idrac_boot_action | default('inspect') }}"
       no_log: true
       diff: false

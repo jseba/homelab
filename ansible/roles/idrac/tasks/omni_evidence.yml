@@ -1,0 +1,64 @@
+---
+- name: Collect evidence without disclosing authenticated responses
+  block:
+    - name: Require explicit evidence inputs
+      ansible.builtin.assert:
+        that:
+          - omni_evidence_dir is defined
+          - omni_evidence_dir is string
+          - omni_evidence_dir is match('^/')
+          - omni_control_plane_uuid is defined
+          - omni_control_plane_uuid is string
+          - omni_control_plane_uuid == '' or omni_control_plane_uuid is match('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+        quiet: true
+      no_log: true
+
+    - name: Inspect the private evidence directory
+      ansible.builtin.stat:
+        path: "{{ omni_evidence_dir }}"
+        follow: false
+      register: omni_evidence_directory
+      no_log: true
+
+    - name: Require an existing private directory
+      ansible.builtin.assert:
+        that:
+          - omni_evidence_directory.stat.isdir | default(false)
+          - not (omni_evidence_directory.stat.islnk | default(false))
+          - omni_evidence_directory.stat.mode == '0700'
+          - omni_evidence_directory.stat.writeable | default(false)
+          - inventory_hostname is match('^idrac-[A-Za-z0-9]+$')
+        quiet: true
+      no_log: true
+
+    - name: Select automation authentication
+      ansible.builtin.include_tasks: boot_auth.yml
+
+    - name: Determine whether this host is the designated control plane
+      ansible.builtin.set_fact:
+        omni_is_control_plane: "{{ idrac_system_uuid | lower == omni_control_plane_uuid }}"
+      no_log: true
+
+    - name: Verify the R640 identity once
+      ansible.builtin.include_tasks: boot_identity.yml
+
+    - name: Check control-plane power supply telemetry
+      ansible.builtin.include_tasks: omni_power.yml
+      when: omni_is_control_plane
+
+    - name: Write only the sanitized evidence
+      ansible.builtin.copy:
+        dest: "{{ omni_evidence_dir }}/{{ idrac_system_uuid | lower }}.json"
+        mode: '0600'
+        content: >-
+          {{ ({'uuid': idrac_boot_system.json.UUID | lower,
+               'manufacturer': idrac_boot_system.json.Manufacturer,
+               'model': idrac_boot_system.json.Model}
+              | combine({'power_warning': omni_power_warning} if omni_is_control_plane else {})) | to_nice_json }}
+      check_mode: false
+      no_log: true
+      diff: false
+  rescue:
+    - name: Fail closed without exposing credentials or Redfish responses
+      ansible.builtin.fail:
+        msg: "{{ inventory_hostname }}: evidence collection failed; identity, private directory, or connectivity could not be verified."

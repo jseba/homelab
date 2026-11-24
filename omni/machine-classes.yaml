@@ -1,0 +1,16 @@
+---
+metadata:
+  namespace: default
+  type: MachineClasses.omni.sidero.dev
+  id: bare-metal-control-plane
+spec:
+  matchlabels:
+    - kosmos/manufacturer = dell, kosmos/model = poweredge-r640, kosmos/placement = control-plane
+---
+metadata:
+  namespace: default
+  type: MachineClasses.omni.sidero.dev
+  id: bare-metal-worker
+spec:
+  matchlabels:
+    - kosmos/manufacturer = dell, kosmos/model = poweredge-r640, kosmos/placement != control-plane

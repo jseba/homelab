@@ -4,6 +4,8 @@ set positional-arguments
 # Keep the YubiKey identity available as a fallback on every platform.
 export SOPS_AGE_KEY_CMD := "age-plugin-yubikey --identity"
 
+export OMNICONTEXT := "sebalabs"
+
 # List available commands.
 default:
     @just --list
@@ -23,6 +25,10 @@ ansible-inventory *args:
 # Manage Ansible collections.
 ansible-galaxy *args:
     @cd ansible && ansible-galaxy "$@"
+
+# Validate, preview (default), apply, or verify the Omni cluster configuration.
+omni-cluster context=OMNICONTEXT action="preview":
+    @bash omni/scripts/cluster.sh "$@"
 
 # Manage Kanidm identities with OpenTofu.
 tofu-kanidm *args:

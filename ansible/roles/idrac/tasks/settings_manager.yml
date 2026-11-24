@@ -1,220 +1,67 @@
 ---
 - name: Inspect or apply only the reviewed Manager time and NTP baseline
   block:
-    - name: Initialize fail-closed Manager policy results
-      ansible.builtin.set_fact:
-        idrac_phase: reviewed Manager baseline validation
-        idrac_settings_manager_converged: false
-        idrac_settings_manager_diff: {}
-        idrac_settings_manager_changes: {}
-        idrac_settings_manager_owned_keys:
-          - Time.1.Timezone
-          - NTPConfigGroup.1.NTPEnable
-          - NTPConfigGroup.1.NTP1
-          - NTPConfigGroup.1.NTP2
-          - NTPConfigGroup.1.NTP3
+    - name: Plan changes against the reviewed Manager baseline
+      kosmos.idrac.idrac_manager_info:
+        baseline_path: "{{ idrac_manager_baseline_dir }}/{{ inventory_hostname }}.json"
+      register: idrac_settings_manager_plan
       no_log: true
       diff: false
 
-    - name: Require supported authenticated identity and native Manager attribute links
-      ansible.builtin.assert:
-        that:
-          - idrac_settings_action in ['inspect', 'apply']
-          - idrac_connection_user == 'automation'
-          - idrac_settings_manager | idrac_manager_valid
-          - idrac_settings_system | idrac_identity_valid(inventory_hostname)
-          - idrac_settings_manager.json.Links.Oem.Dell.DellAttributes is sequence
-          - idrac_settings_manager.json.Links.Oem.Dell.DellAttributes is not string
-          - >-
-            '/redfish/v1/Managers/iDRAC.Embedded.1/Oem/Dell/DellAttributes/iDRAC.Embedded.1'
-            in (idrac_settings_manager.json.Links.Oem.Dell.DellAttributes | map('idrac_path') | list)
-        quiet: true
-      no_log: true
-      diff: false
-
-    - name: Inspect the reviewed baseline file without following symlinks
-      ansible.builtin.stat:
-        path: "{{ idrac_manager_baseline_dir }}/{{ inventory_hostname }}.json"
-        follow: false
-      register: idrac_settings_manager_baseline_file
-      no_log: true
-      diff: false
-
-    - name: Require an existing regular reviewed baseline rather than recapturing
-      ansible.builtin.assert:
-        that:
-          - idrac_settings_manager_baseline_file.stat.exists
-          - idrac_settings_manager_baseline_file.stat.isreg | default(false)
-          - not (idrac_settings_manager_baseline_file.stat.islnk | default(false))
-        quiet: true
-      no_log: true
-      diff: false
-
-    - name: Load the selected reviewed JSON map only
-      ansible.builtin.set_fact:
-        idrac_settings_manager_desired: >-
-          {{ lookup('ansible.builtin.file', idrac_manager_baseline_dir ~ '/' ~ inventory_hostname ~ '.json') | from_json }}
-      no_log: true
-      diff: false
-
-    - name: Reject missing keys, account attributes, unowned attributes and invalid values
-      ansible.builtin.assert:
-        that:
-          - idrac_settings_manager_desired is mapping
-          - idrac_settings_manager_desired.keys() | sort == idrac_settings_manager_owned_keys | sort
-          - idrac_settings_manager_desired.values() | select('string') | list | length == 5
-        quiet: true
-      no_log: true
-      diff: false
-
-    - name: Read fresh Manager attributes without changing settings
-      ansible.builtin.uri:
-        url: "{{ idrac_origin }}/redfish/v1/Managers/iDRAC.Embedded.1/Oem/Dell/DellAttributes/iDRAC.Embedded.1"
-        method: GET
-        status_code: [200]
-      register: idrac_settings_manager_attributes
-      check_mode: false
-      no_log: true
-      diff: false
-
-    - name: Validate the advertised Manager registry identifier
-      ansible.builtin.set_fact:
-        idrac_settings_manager_registry_name: "{{ idrac_settings_manager_attributes.json | idrac_registry_id }}"
-      no_log: true
-      diff: false
-
-    - name: Discover local Manager registry metadata
-      ansible.builtin.uri:
-        url: "{{ idrac_origin }}/redfish/v1/Registries"
-        method: GET
-        status_code: [200]
-      register: idrac_settings_manager_registries
-      check_mode: false
-      no_log: true
-      diff: false
-
-    - name: Require the native module and inspection to use the same advertised registry
-      ansible.builtin.assert:
-        that:
-          - >-
-            (idrac_settings_manager_registries.json | idrac_registry_metadata_uri(idrac_settings_manager_registry_name))
-            == '/redfish/v1/Registries/ManagerAttributeRegistry'
-        quiet: true
-      no_log: true
-      diff: false
-
-    - name: Read advertised Manager registry metadata
-      ansible.builtin.uri:
-        url: "{{ idrac_origin }}{{ idrac_settings_manager_registries.json | idrac_registry_metadata_uri(idrac_settings_manager_registry_name) }}"
-        method: GET
-        status_code: [200]
-      register: idrac_settings_manager_registry_metadata
-      check_mode: false
-      no_log: true
-      diff: false
-
-    - name: Validate every registry location before the collection may follow one
-      ansible.builtin.assert:
-        that:
-          - >-
-            (idrac_settings_manager_registry_metadata.json.Location | map(attribute='Uri') | map('idrac_path') | list | length)
-            == (idrac_settings_manager_registry_metadata.json.Location | length)
-        quiet: true
-      no_log: true
-      diff: false
-
-    - name: Read the local English Manager registry document
-      ansible.builtin.uri:
-        url: "{{ idrac_origin }}{{ idrac_settings_manager_registry_metadata.json | idrac_registry_uri(idrac_settings_manager_registry_name) }}"
-        method: GET
-        status_code: [200]
-      register: idrac_settings_manager_registry
-      check_mode: false
-      no_log: true
-      diff: false
-
-    - name: Require all owned attributes to exist and be explicitly writable
-      ansible.builtin.set_fact:
-        idrac_settings_manager_current: >-
-          {{ idrac_settings_manager_attributes.json | idrac_baseline(idrac_settings_manager_registry.json) }}
-      no_log: true
-      diff: false
-
-    - name: Select only changed owned values and a sanitized diff
-      ansible.builtin.set_fact:
-        idrac_settings_manager_changes: "{{ idrac_settings_manager_changes | combine({item: idrac_settings_manager_desired[item]}) }}"
-        idrac_settings_manager_diff: >-
-          {{ idrac_settings_manager_diff | combine({item: {
-               'current': idrac_settings_manager_current[item],
-               'desired': idrac_settings_manager_desired[item]}}) }}
-      loop: "{{ idrac_settings_manager_owned_keys }}"
-      when: idrac_settings_manager_current[item] != idrac_settings_manager_desired[item]
-      no_log: true
-      diff: false
-
-    - name: Apply only the changed Manager attributes without any reset
-      dellemc.openmanage.idrac_attributes:
-        idrac_ip: "{{ ansible_host }}"
-        idrac_user: "{{ idrac_connection_user }}"
-        idrac_password: "{{ idrac_connection_password }}"
-        validate_certs: "{{ idrac_validate_certs }}"
-        resource_id: iDRAC.Embedded.1
-        idrac_attributes: "{{ idrac_settings_manager_changes }}"
+    - name: Apply and independently verify changed Manager attributes
       when:
         - idrac_settings_action == 'apply'
         - not ansible_check_mode
-        - idrac_settings_manager_changes | length > 0
-      no_log: true
-      diff: false
+        - idrac_settings_manager_plan.changes | length > 0
+      block:
+        - name: Apply only the changed Manager attributes without any reset
+          dellemc.openmanage.idrac_attributes:
+            idrac_ip: "{{ ansible_host }}"
+            idrac_user: "{{ idrac_connection_user }}"
+            idrac_password: "{{ idrac_connection_password }}"
+            validate_certs: "{{ idrac_validate_certs }}"
+            ca_path: "{{ idrac_ca_path | default(omit) }}"
+            resource_id: iDRAC.Embedded.1
+            idrac_attributes: "{{ idrac_settings_manager_plan.changes }}"
+          no_log: true
+          diff: false
 
-    - name: Independently reread live values after an actual Manager apply
-      ansible.builtin.uri:
-        url: "{{ idrac_origin }}/redfish/v1/Managers/iDRAC.Embedded.1/Oem/Dell/DellAttributes/iDRAC.Embedded.1"
-        method: GET
-        status_code: [200]
-      register: idrac_settings_manager_verification
-      when:
-        - idrac_settings_action == 'apply'
-        - not ansible_check_mode
-        - idrac_settings_manager_changes | length > 0
-      check_mode: false
-      no_log: true
-      diff: false
+        - name: Independently reread live Manager values after apply
+          kosmos.idrac.idrac_manager_info: {}
+          register: idrac_settings_manager_verification
+          no_log: true
+          diff: false
 
-    - name: Validate and retain freshly applied values rather than module echoes
+        - name: Require all five live values to match the original reviewed map
+          ansible.builtin.assert:
+            that:
+              - idrac_settings_manager_verification.current == idrac_settings_manager_plan.desired
+            quiet: true
+          no_log: true
+          diff: false
+
+    - name: Record Manager convergence from the plan or successful verification
       ansible.builtin.set_fact:
-        idrac_settings_manager_current: >-
-          {{ idrac_settings_manager_verification.json | idrac_baseline(idrac_settings_manager_registry.json) }}
-      when:
-        - idrac_settings_action == 'apply'
-        - not ansible_check_mode
-        - idrac_settings_manager_changes | length > 0
-      no_log: true
-      diff: false
-
-    - name: Derive convergence solely from independently read current values
-      ansible.builtin.set_fact:
-        idrac_settings_manager_converged: "{{ idrac_settings_manager_current == idrac_settings_manager_desired }}"
-      no_log: true
-      diff: false
-
-    - name: Require all five live values to match after apply
-      ansible.builtin.assert:
-        that:
-          - idrac_settings_manager_converged
-        quiet: true
-      when: idrac_settings_action == 'apply' and not ansible_check_mode
-      no_log: true
-      diff: false
+        idrac_settings_manager_converged: >-
+          {{ idrac_settings_manager_plan.converged or
+             (idrac_settings_manager_verification.current | default({})) == idrac_settings_manager_plan.desired }}
 
     - name: Report only the owned Manager diff and verified convergence
       ansible.builtin.debug:
         msg:
           host: "{{ inventory_hostname }}"
           action: "{{ 'inspect' if ansible_check_mode else idrac_settings_action }}"
-          diff: "{{ idrac_settings_manager_diff }}"
+          diff: "{{ idrac_settings_manager_plan.diff }}"
           converged: "{{ idrac_settings_manager_converged }}"
-      changed_when: ansible_check_mode and idrac_settings_manager_changes | length > 0
+      changed_when: ansible_check_mode and idrac_settings_manager_plan.changes | length > 0
+  module_defaults:
+    kosmos.idrac.idrac_manager_info:
+      host: "{{ ansible_host }}"
+      password: "{{ idrac_connection_password }}"
+      inventory_hostname: "{{ inventory_hostname }}"
+      model: "{{ idrac_model }}"
+      validate_certs: "{{ idrac_validate_certs }}"
+      ca_path: "{{ idrac_ca_path | default(omit) }}"
   rescue:
     - name: Stop without exposing attributes, credentials or collection responses
       ansible.builtin.fail:

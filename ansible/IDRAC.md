@@ -132,6 +132,15 @@ deliberately editing the selected JSON; never recapture live drift as desired.
 `idrac_manager_baseline_dir` selects an alternate reviewed directory; the default
 resolves relative to the role, not a temporary caller's playbook directory.
 
+Capture and reconciliation share the read-only
+`kosmos.idrac.idrac_manager_info` module. It validates the live owned values
+and advertised registry; reconciliation additionally loads a regular,
+non-symlink reviewed JSON file and validates its exact five string values.
+Only changed owned values are sent to the pinned OpenManage writer. After a
+write, a fresh live read is compared with the original reviewed map, without
+reloading the baseline. Inspection and check mode do not write; check mode
+reports predicted changes without claiming convergence.
+
 ## Inspect, check, and apply settings
 
 `idrac_settings_action` defaults to `inspect`. Inspection/check mode performs

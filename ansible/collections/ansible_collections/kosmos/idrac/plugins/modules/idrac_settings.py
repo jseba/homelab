@@ -134,8 +134,9 @@ reset_requested:
 '''
 
 from ansible.module_utils.basic import AnsibleModule
-from ansible_collections.kosmos.idrac.plugins.module_utils.device import DeviceError, SettingsDevice
+from ansible_collections.kosmos.idrac.plugins.module_utils.device import SettingsDevice
 from ansible_collections.kosmos.idrac.plugins.module_utils.lifecycle import LifecycleError, reconcile
+from ansible_collections.kosmos.idrac.plugins.module_utils.redfish import DeviceError
 
 
 def main():

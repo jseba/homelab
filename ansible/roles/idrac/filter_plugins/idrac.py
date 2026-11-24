@@ -27,9 +27,5 @@ class FilterModule:
             "idrac_account": _adapt(policy.account),
             "idrac_account_matches": _adapt(policy.account_matches),
             "idrac_passwords_ready": _adapt(policy.passwords_ready),
-            "idrac_registry_id": _adapt(policy.registry_id),
-            "idrac_registry_metadata_uri": _adapt(policy.registry_metadata_uri),
-            "idrac_registry_uri": _adapt(policy.registry_uri),
-            "idrac_baseline": _adapt(policy.baseline),
             "idrac_boot_order": _adapt(policy.boot_order),
         }

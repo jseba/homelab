@@ -23,4 +23,7 @@ devenv.local.yaml
 crash.log
 crash.*.log
 /tofu/kanidm/.plans/
+
+# Python cache files
 __pycache__
+*.pyc

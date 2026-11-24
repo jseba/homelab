@@ -512,8 +512,14 @@ def settings_guard(state, desired, stage, existing_job_id="", owned_import=None)
         if key == "BootSourceOverrideMode":
             require(value == system.get("Boot", {}).get(key) == "UEFI")
         elif key == "BootOrder":
-            require(adopting and stage == "order" and value == desired)
-            pending_order = value
+            if adopting and stage == "order":
+                require(value == desired)
+                pending_order = value
+            else:
+                # Dell can echo the live order while a bound BIOS import
+                # rebuilds network options. The OEM sequence above must be neutral.
+                require(owned_import is not None and sequence and isinstance(value, list)
+                        and value == system.get("Boot", {}).get(key))
         else:
             require(False)
     require(all(value is None for key, value in pending_system.items()

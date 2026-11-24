@@ -367,6 +367,45 @@ class SettingsPolicyTests(unittest.TestCase):
         with self.assertRaises(AnsibleFilterError):
             idrac.settings_guard(self.state, self.desired, "bios", job_id)
 
+    def test_bound_bios_import_accepts_only_exact_boot_order_echo_with_neutral_oem(self):
+        job_id = "JID_123"
+        self.state["jobs"][0].update(JobType="ImportConfiguration", JobState="Paused",
+                                     PercentComplete=20, MessageId="SYS296")
+        binding = {"job_id": job_id, "previous_job_ids": [],
+                   "attributes": copy.deepcopy(self.desired)}
+        order = ["Boot0001", "Boot0002"]
+        self.state["system"]["Boot"]["BootOrder"] = order.copy()
+        self.state["pending_system"]["Boot"]["BootOrder"] = order.copy()
+        live = [
+            {"Name": "RAID.Integrated.1-1", "Id": "disk", "Index": 0, "Enabled": True},
+            {"Name": "NIC.HttpDevice.1-1", "Id": "http", "Index": 1, "Enabled": True},
+        ]
+        self.state["sources"]["Attributes"]["UefiBootSeq"] = live
+        self.state["pending_sources"]["Attributes"]["UefiBootSeq"] = [
+            {**live[0], "Index": 3}, {**live[1], "Index": 8},
+        ]
+        original = copy.deepcopy(self.state)
+        self.assertTrue(idrac.settings_guard(self.state, self.desired, "bios", job_id, binding))
+        self.assertEqual(self.state, original)
+        for mutation in (
+            lambda s: s["pending_system"]["Boot"].update(BootOrder=["Boot0002", "Boot0001"]),
+            lambda s: s["pending_system"]["Boot"].update(BootOrder=["Boot0001"]),
+            lambda s: s["pending_system"]["Boot"].update(BootOrder=["Boot0001", "Boot0003"]),
+            lambda s: s["system"]["Boot"].pop("BootOrder"),
+            lambda s: s["system"]["Boot"].update(BootOrder=[]),
+            lambda s: s["pending_sources"]["Attributes"].pop("UefiBootSeq"),
+            lambda s: s["pending_sources"]["Attributes"].update(UefiBootSeq=[]),
+            lambda s: s["pending_sources"]["Attributes"]["UefiBootSeq"][0].update(Enabled=False),
+        ):
+            with self.subTest(mutation=mutation):
+                self.state = copy.deepcopy(original)
+                mutation(self.state)
+                with self.assertRaises(AnsibleFilterError):
+                    idrac.settings_guard(self.state, self.desired, "bios", job_id, binding)
+        self.state = copy.deepcopy(original)
+        with self.assertRaises(AnsibleFilterError):
+            idrac.settings_guard(self.state, self.desired, "bios", job_id)
+
     def test_bound_bios_import_preserves_relative_oem_order_and_unique_entries(self):
         job_id = "JID_123"
         self.state["jobs"][0].update(JobType="ImportConfiguration", JobState="Paused",

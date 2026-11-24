@@ -17,16 +17,16 @@ dedicated inventory explicitly; the default inventory is the router inventory.
 | Playbook | Ownership | Selection |
 |---|---|---|
 | `idrac.yml` | Accounts through `idrac_user`; separate initial read-only baseline capture | `idrac_users` (normal run), `idrac_baseline` (explicit only) |
-| `idrac-settings.yml` | Reviewed Manager settings on all five hosts; BIOS and persistent order on R640s only | `idrac_manager`, `idrac_bios`, `idrac_boot_order` |
+| `idrac-settings.yml` | Reviewed Manager settings on all iDRACs; BIOS and persistent order on R640s only | `idrac_manager`, `idrac_bios`, `idrac_boot_order` |
 | `idrac-boot.yml` | R640 inspection and explicit one-time overrides/power | `idrac_boot_action` |
 | `idrac-storage.yml` | Explicit R640 RAID0 inspection/create-only policy, initially three hosts | `idrac_storage_action=inspect` (default) or `apply` |
 
 Entrypoints are isolated: settings, boot and storage do **not** reconcile
 accounts; settings and boot never create arrays. All plays are local, without
 become, serial one, and stop on an error. The canonical `idrac-inventory.yml`
-retains five flat `idracs.hosts` records and four R640 references in
-`idrac_r640`; never duplicate credentials or omit incomplete hosts.
-The R740XD is excluded from BIOS, boot-order, host-power and storage operations.
+defines the flat `idracs.hosts` records and references R640s in `idrac_r640`;
+never duplicate credentials or omit incomplete hosts.
+R740XDs are excluded from BIOS, boot-order, host-power and storage operations.
 
 Install the pinned dependencies when preparing a controller:
 
@@ -56,8 +56,10 @@ arguments, plaintext vars, inventory output, logs, or committed temporary files.
 Unset `IDRAC_X_AUTH_TOKEN`; token fallback is forbidden.
 
 Firmware must be supported iDRAC9 6.x or 7.x. Service tag/model and, for R640
-boot policy, UUID and permanent NIC MAC must match inventory. Existing inventory
-hosts explicitly accept self-signed certificates (`idrac_validate_certs: false`);
+boot policy, UUID and permanent NIC MAC must match inventory. Use Redfish
+`ComputerSystem.UUID`; the raw SMBIOS GUID can display the first fields in a
+different byte order. Existing hosts explicitly accept self-signed certificates
+(`idrac_validate_certs: false`);
 that is not TLS certificate identity verification. Protected GETs reject
 redirects and foreign-authority links.
 
@@ -105,15 +107,17 @@ named account. Pass lists/booleans as JSON extra vars, not string-valued
 
 ## Manager baselines: capture once, then review desired changes
 
-The five nonsecret `ansible/idrac-baselines/<inventory_hostname>.json` maps own
+The per-host nonsecret `ansible/idrac-baselines/<inventory_hostname>.json` maps own
 exactly `Time.1.Timezone`, `NTPConfigGroup.1.NTPEnable`, and
 `NTPConfigGroup.1.NTP1` through `NTPConfigGroup.1.NTP3`.
 Every key must exist, be non-null, string-valued, and explicitly writable in the
 advertised registry; empty strings are preserved. Account attributes and all
 other Manager keys are outside this ownership subset.
 
-For a genuinely new host with **no existing baseline**, capture through already
-working automation Administrator access:
+For a genuinely new host with **no existing baseline**, review and save the
+desired values from the same-model baseline when adopting its policy. To
+preserve the new host's live time and NTP values instead, capture through
+already working automation Administrator access:
 
 ```sh
 just ansible-playbook -i idrac-inventory.yml idrac.yml --limit "$host" \
@@ -170,8 +174,8 @@ just ansible-playbook -i idrac-inventory.yml idrac-settings.yml --limit "$host" 
 
 ### Per-host adoption: BIOS first, then a reviewed real order
 
-Do not reset the three already enrolled R640s or the excluded R740XD merely to
-prove takeover. Inspect unchanged settings without applying a reboot. For a host
+Do not reset already enrolled R640s or excluded R740XDs merely to prove
+takeover. Inspect unchanged settings without applying a reboot. For a host
 that needs changes, establish a maintenance window, working router boot service
 and Omni read access, inspect pending work, and observe its actual console.
 If powered off, the explicit `firmware_setup` operation can enter setup; do not
@@ -202,6 +206,12 @@ it as the production default. The enrollment flag supplies the pre-stage HTTP
 arming; do not separately arm HTTP after staging or treat `arm_http` as a bypass
 for an already queued job. Use the advertised `GracefulRestart` API directly
 when selected; there is no automatic two-phase or force-restart fallback.
+
+If the BIOS job completes but the host returns to idle Lifecycle Controller
+with `UefiHttp` still armed `Once`, verify the job, clean pending state, and
+reviewed boot order. Exit Lifecycle Controller normally from the console;
+another iDRAC restart can return to the same firmware screen without consuming
+the override. Do not rearm HTTP or resubmit the BIOS job for this case.
 
 After BIOS completion, inspect actual BootOptions and OEM sequence indices.
 Review the complete proposed `BootOptionReference` list, then deliberately save
@@ -266,9 +276,10 @@ is deliberately not called: its error cleanup can delete scheduled BIOS work
 or clear the queue. Import readiness is not configuration convergence.
 
 A bound BIOS-only import may expose unchanged OEM boot entries with shifted
-absolute indices while firmware rebuilds its network entries. Accept this only
-when every non-index field and the relative order are identical; real pending
-reorders, entry changes, and unbound imports still stop the BIOS stage.
+absolute indices while firmware rebuilds its network entries. Every non-index
+field and the relative order must be identical. In that case a pending Redfish
+`BootOrder` may echo the exact live list; different orders, entry changes, and
+unbound imports still stop the BIOS stage.
 
 Creation logs expose only the exact import JID and backend; readiness failures
 expose curated HTTP/job status and confirm that no reset was requested.
@@ -344,7 +355,7 @@ Storage is **not** part of enrollment or ordinary settings apply. The separate
 no arrays were created or changed while porting that policy.
 
 Targets come from the canonical R640 group, minus
-`idrac_storage_excluded_hosts` (currently empty). The R740XD is never selected.
+`idrac_storage_excluded_hosts` (currently empty). R740XDs are never selected.
 Removing an exclusion does not bypass disk, controller, pending-settings or
 job validation. Inspect each newly included host before explicitly applying.
 
@@ -516,7 +527,7 @@ unknown existing disk OS.
 
 ## Verified takeover and recovery archive
 
-Verified on **2026-11-23**:
+Original five-host takeover verified on **2026-11-23**:
 
 - All five iDRACs match their reviewed Manager baselines. All four R640s match
   the nine BIOS attributes and their complete reviewed real boot-reference lists.

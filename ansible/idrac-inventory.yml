@@ -41,6 +41,27 @@ all:
           idrac_validate_certs: false
           idrac_boot_mac: ec:0d:9a:9f:de:38
           idrac_system_uuid: 4c4c4544-0030-5610-8054-c3c04f483633
+        idrac-2F4CVD3:
+          ansible_host: 172.16.7.138
+          idrac_mac: cc:48:3a:04:d2:1e
+          idrac_model: R640
+          idrac_validate_certs: false
+          idrac_boot_mac: ec:0d:9a:9f:f8:60
+          idrac_system_uuid: 4c4c4544-0046-3410-8043-b2c04f564433
+        idrac-8WFD9T2:
+          ansible_host: 172.16.14.142
+          idrac_mac: 4c:d9:8f:24:da:50
+          idrac_model: R640
+          idrac_validate_certs: false
+          idrac_boot_mac: 98:03:9b:08:4c:7c
+          idrac_system_uuid: 4c4c4544-0057-4610-8044-b8c04f395432
+        idrac-8ZP4N83:
+          ansible_host: 172.16.13.204
+          idrac_mac: 1c:72:1d:fe:32:80
+          idrac_model: R740XD
+          idrac_validate_certs: false
+          idrac_boot_mac: {}
+          idrac_system_uuid: 4c4c4544-005a-5010-8034-b8c04f4e3833
       children:
         idrac_r640:
           vars:
@@ -51,3 +72,5 @@ all:
             idrac-B6JKZC3: {}
             idrac-7BM0G73: {}
             idrac-C0VTH63: {}
+            idrac-8WFD9T2: {}
+            idrac-2F4CVD3: {}

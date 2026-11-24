@@ -1023,7 +1023,7 @@ Allowlisted iPXE clients reporting architecture 7, 9 or 16 instead receive
 the exact Factory Talos v1.14.6 script configured in `host_vars/router.yml`.
 The script, kernel and initramfs remain on verified upstream HTTPS; no join
 material is cached locally. iPXE never receives the loader again.
-Other MACs (including iDRACs and the R740XD), legacy BIOS, ARM and conventional
+Other MACs (including iDRACs and R740XDs), legacy BIOS, ARM and conventional
 UEFI PXE firmware retain ordinary DHCP without boot advertisements.
 
 To withdraw boot advertisements and then stop/disable nginx, rerun the same

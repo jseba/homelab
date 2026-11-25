@@ -1,0 +1,15 @@
+---
+- name: Read the native running-to-startup diff without logging configuration
+  arista.eos.eos_command:
+    commands: show running-config diffs
+  become: true
+  become_method: enable
+  register: arista_baseline_diff
+  no_log: true
+
+- name: Require running configuration to match startup
+  ansible.builtin.assert:
+    that:
+      - arista_baseline_diff.stdout[0] | trim | length == 0
+    fail_msg: Running differs from startup. Review the unsaved changes before proceeding.
+    success_msg: Running matches startup configuration.

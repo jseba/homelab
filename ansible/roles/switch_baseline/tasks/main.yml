@@ -1,0 +1,4 @@
+---
+- ansible.builtin.import_tasks: automation.yml
+- ansible.builtin.import_tasks: local_admin.yml
+- ansible.builtin.import_tasks: saved.yml

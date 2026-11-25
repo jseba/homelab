@@ -1,0 +1,56 @@
+---
+- name: Require key-only automation inventory with SSH host-key checking
+  ansible.builtin.assert:
+    that:
+      - ansible_user == 'automation'
+      - ansible_host_key_checking | default(false) | bool
+      - ansible_password is not defined
+      - ansible_ssh_pass is not defined
+      - ansible_ssh_password is not defined
+      - ansible_libssh_pass is not defined
+      - ansible_libssh_password is not defined
+    fail_msg: Use the dedicated automation inventory without password or host-key overrides.
+
+- ansible.builtin.import_tasks: controller_key.yml
+
+- name: Discard any persistent automation connection
+  ansible.builtin.meta: reset_connection
+
+- name: Verify fresh automation SSH before elevation
+  arista.eos.eos_command:
+    commands: show privilege
+  become: false
+  register: arista_login_probe
+
+- name: Verify privilege and the local automation account
+  become: true
+  become_method: enable
+  block:
+    - name: Read effective privilege and the running account without logging account secrets
+      arista.eos.eos_command:
+        commands:
+          - show privilege
+          - show running-config | include ^username automation( |$)
+      register: arista_automation_probe
+      no_log: true
+
+    - name: Require privilege 15 with the intended local role and key and no nopassword login
+      vars:
+        account: "{{ arista_automation_probe.stdout_lines[1] | join('\n') }}"
+        key: "{{ arista_key.stdout.split()[:2] | join(' ') | regex_escape }}"
+      ansible.builtin.assert:
+        that:
+          - arista_automation_probe.stdout[0] | trim == 'Current privilege level is 15'
+          - account is search('(?m)(?:^| )privilege 15(?:[ ]|$)')
+          - account is search('(?m)(?:^| )role network-admin(?:[ ]|$)')
+          - account is search('(?m)^username automation (?:.* )?ssh-?key ' ~ key ~ '(?:[ ]|$)')
+          - account is not search('(?m)(?:^| )nopassword(?:[ ]|$)')
+        fail_msg: Automation could not reach privilege 15 or its running account does not match the expected role and key.
+        success_msg: >-
+          Fresh automation SSH verified ({{ arista_login_probe.stdout[0] | trim }}).
+          Privilege 15, local role, and dedicated key verified.
+
+    - name: Verify configuration-mode access without making edits
+      arista.eos.eos_command:
+        commands: [configure terminal, end]
+      when: not ansible_check_mode

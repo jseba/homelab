@@ -20,6 +20,141 @@ one-time boot/power, and separately authorized RAID0 storage workflows. Use the
 explicit `idrac-inventory.yml`; these operations are separate from the router
 runbook below. Ordinary enrollment/settings/boot runs never create arrays.
 
+## Arista switch management and bootstrap
+
+`switch-inventory.yml` is separate from the router inventory. Its
+`arista_switches` are `arista-7010t` (`172.16.255.2`) and `arista-7050s`
+(`172.16.255.1`). Normal access uses `automation`, `network_cli` with
+`ansible-pylibssh`, and the controller key
+`~/.ssh/kosmos-arista-automation`. Keep the console-verified host keys in
+`~/.ssh/known_hosts`; if a pin is missing or changes, verify it at the
+console before updating it. Do not bypass host-key checking.
+
+For adoption, the following preparation does not authorize contacting or
+modifying a switch. Install the pinned collections with
+`just ansible-galaxy collection install -r requirements.yml`. If the dedicated
+key does not already exist, create it on the controller without overwriting
+an existing private or public key:
+
+```sh
+umask 077
+ssh-keygen -t ecdsa -b 521 -N '' -C kosmos-arista-automation -f ~/.ssh/kosmos-arista-automation
+```
+
+The file-based connection requires a noninteractive key. Protect the private
+key with controller file permissions and keep it out of the repository.
+The existing `admin` password is encrypted as `arista_admin_password` in
+`ansible/secrets/arista-recovery.sops.yaml`; it is decrypted explicitly
+only for bootstrap. Keep `admin` unchanged and recovery-only. Never put
+the password in extra-vars or print inventory variable values.
+
+### Routine baseline
+
+From the repository root, run the read-only management entrypoint:
+
+```sh
+just ansible-playbook -i switch-inventory.yml switch.yml
+```
+
+Optionally add `--limit <inventory_hostname>` to select a switch. The
+`switch_baseline` role proves a fresh key login with the pinned host key,
+uses EOS `enable` to verify privilege 15, and checks the configured automation
+role and key, switch-local recovery admin and AAA, and a clean running-to-startup
+configuration diff. A normal run enters and exits configuration mode without
+edits to check authorization; check mode skips that probe but still reads the
+live switch.
+
+The baseline never decrypts the recovery password, updates or saves
+configuration, or falls back to `admin`. It does not prove a new recovery
+password or serial login. Add future management roles after the baseline in
+`switch.yml`. The explicitly scoped bootstrap and recovery rotation entrypoints
+remain separate and reuse the relevant baseline checks.
+
+### Bootstrap
+
+Prior `admin` SSH access does not establish that key-based access works
+on either installed EOS version. Qualify each switch independently. In a
+separately authorized maintenance window, establish console recovery and a
+verified current configuration backup first. Work on exactly one switch
+at a time, with a single configuration writer. From the repository root,
+set `host` to one of the inventory names above and preview:
+
+```sh
+just ansible-playbook -i switch-inventory.yml switch-bootstrap.yml --limit "$host" -e '{"arista_bootstrap":true}' --check
+```
+
+Check mode reads the live account using `admin` and EOS `enable`. It makes
+no configuration change and does not prove key login. Review the preview before
+running the same command without `--check`. Apply creates `automation` only
+if absent, with the `network-admin` role, privilege 15, the controller public
+key, and an unretained generated password. It does not rewrite an existing
+account. Apply proves fresh key-based SSH before using EOS `enable` to verify
+that `automation` can reach privilege 15 and read its exact running role and
+key. It does not require privilege 15 at login or save configuration.
+
+After a successful apply, verify configuration authorization through the
+verified automation session: use `enable`, then enter configuration mode and exit without
+editing anything. Review running versus startup configuration without
+printing password hashes. Stop if the difference contains anything beyond
+the intended automation-user change; coordinate with the single writer and
+resolve unrelated changes before proceeding. Only then, with explicit
+authorization, run `copy running-config startup-config`.
+
+After saving, prove a fresh automation `network_cli` session again. Use `enable`
+to confirm effective privilege 15 and check that the expected public key is
+present in startup configuration, without displaying secret hashes. On failure,
+stop and use console recovery. If rollback is needed, remove only the
+automation user created by this bootstrap; do not rotate `admin` or replace
+the whole configuration.
+
+### Rotate the local recovery credential
+
+Rotate one switch at a time, starting with `arista-7010t`, in a separately
+authorized maintenance window with a single configuration writer. Before
+starting, verify the existing `admin` password over the physical serial
+console, including entry to configuration mode, and verify that startup
+configuration is a working, clean baseline. Keep the original credential
+and startup configuration available for rollback. The bootstrap-only
+`arista_admin_password` in `ansible/secrets/arista-recovery.sops.yaml`
+remains necessary for an untouched switch; it is not the desired rotation
+credential.
+
+Each switch's desired password is `arista_recovery_password` in
+`ansible/secrets/<inventory_hostname>-recovery.sops.yaml`. For another switch,
+use the existing SOPS recipients and `just sops edit` to prepare its per-host
+file with that key and a unique, cryptographically random 48-character
+lowercase hexadecimal value. Generate and enter it securely without printing
+it to terminal output, shell history, or logs. Retrieve it interactively with
+`just sops edit`, or from an appropriately protected offline store; do not put
+it in extra-vars or logs.
+
+From the repository root, set `host` to exactly one inventory hostname and
+preview, then run the same command without `--check` only when authorized:
+
+```sh
+just ansible-playbook -i switch-inventory.yml switch-rotate-recovery.yml --limit "$host" -e '{"arista_rotate_recovery":true}' --check
+```
+
+The guard requires fresh key-based `automation` access, a local
+`network-admin` admin account with a SHA-512 secret, switch-local serial
+login, enable authentication, and exec authorization, no configured command
+authorization, and a clean saved baseline. Older EOS may omit the disabled
+serial command authorization default. Check mode makes no changes. Apply changes only
+the local `admin` secret when needed, independently verifies a fresh password
+SSH session with privilege and configuration-read access, and does not save
+startup configuration. It does not change AAA or other accounts. SSH proof
+does not replace the serial gate.
+
+Before saving or proceeding to another switch, use the replacement password
+for a fresh physical serial login and verify entry to configuration mode.
+If either proof fails, stop; use the separately verified key-based
+`automation` access to restore the original `admin` secret without saving,
+and use console recovery if necessary. Keep the original credential and
+startup baseline until recovery is confirmed. After successful serial proof,
+inspect the running-versus-startup diff without displaying password hashes;
+stop on unrelated changes. Only with separate explicit authorization save
+with `copy running-config startup-config`.
+
 ## Scope
 
 The new router replaces the OPNsense services:

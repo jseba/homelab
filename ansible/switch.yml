@@ -1,0 +1,12 @@
+---
+- name: Manage Arista EOS switches
+  hosts: arista_switches
+  gather_facts: false
+  become: true
+  become_method: enable
+  serial: 1
+  any_errors_fatal: true
+  vars:
+    ansible_persistent_log_messages: false
+  roles:
+    - switch_baseline

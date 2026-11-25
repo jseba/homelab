@@ -1,0 +1,28 @@
+---
+- name: Read the local admin account and effective AAA policy
+  arista.eos.eos_command:
+    commands:
+      - show running-config | include ^username admin( |$)
+      - show running-config all | include aaa
+  become: true
+  become_method: enable
+  register: arista_local_admin
+  no_log: true
+
+- name: Require a local break-glass admin and switch-local serial AAA
+  vars:
+    admin_line_pattern: >-
+      ^username admin (?:privilege [0-9]+ )?role network-admin secret sha512 [$]6[$][./A-Za-z0-9]{1,16}[$][./A-Za-z0-9]{86}$
+    aaa: "{{ arista_local_admin.stdout_lines[1] | map('trim') | list }}"
+    login: "{{ aaa | select('match', '^(no |default )?aaa authentication login') | sort }}"
+  ansible.builtin.assert:
+    that:
+      - arista_local_admin.stdout[0] | trim is match(admin_line_pattern)
+      - login in [['aaa authentication login default local', 'no aaa authentication login console'], ['aaa authentication login console local', 'aaa authentication login default local']]
+      - aaa | select('match', '^(no |default )?aaa authentication enable') | list == ['aaa authentication enable default local']
+      - aaa | select('match', '^(no |default )?aaa authorization exec') | list == ['aaa authorization exec default local']
+      # Older EOS can omit the disabled console authorization default.
+      - aaa | select('match', '^(no |default )?aaa authorization (serial-console|console)([ ]|$)') | difference(['no aaa authorization serial-console', 'no aaa authorization console']) | length == 0
+      - aaa | select('match', '^(no |default )?aaa authorization commands([ ]|$)') | list == ['no aaa authorization commands all default']
+    fail_msg: Local admin or switch-local serial recovery policy could not be proven.
+    success_msg: Local admin and switch-local serial AAA verified without using the recovery password.

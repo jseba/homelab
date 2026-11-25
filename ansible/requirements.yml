@@ -1,5 +1,9 @@
 ---
 collections:
+  - name: ansible.netcommon
+    version: 8.7.1
+  - name: arista.eos
+    version: 12.3.0
   - name: community.general
   - name: community.sops
   - name: dellemc.openmanage

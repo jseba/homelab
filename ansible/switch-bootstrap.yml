@@ -1,0 +1,90 @@
+---
+- name: Bootstrap the dedicated EOS account on one switch
+  hosts: arista_switches
+  gather_facts: false
+  become: false
+  any_errors_fatal: true
+  tasks:
+    - name: Require explicit bootstrap and exactly one selected switch
+      ansible.builtin.assert:
+        that:
+          - arista_bootstrap | default(false) is sameas true
+          - ansible_play_hosts_all | length == 1
+        fail_msg: 'Use --limit for one switch and opt in with -e ''{"arista_bootstrap":true}''.'
+      run_once: true
+
+    - name: Derive and validate the controller automation key
+      ansible.builtin.import_role:
+        name: switch_baseline
+        tasks_from: controller_key
+
+    - name: Load the existing recovery credential for bootstrap only
+      community.sops.load_vars:
+        file: "{{ playbook_dir }}/secrets/arista-recovery.sops.yaml"
+        name: arista_recovery
+      no_log: true
+
+    - name: Require a nonempty recovery password
+      ansible.builtin.assert:
+        that:
+          - arista_recovery.arista_admin_password is string
+          - arista_recovery.arista_admin_password | length > 0
+      no_log: true
+
+    - name: Inspect and create automation through recovery SSH
+      become: true
+      become_method: enable
+      vars:
+        ansible_user: admin
+        ansible_private_key_file: ''
+        ansible_password: "{{ arista_recovery.arista_admin_password }}"
+        ansible_persistent_log_messages: false
+        arista_account_exists: "{{ arista_existing_users.stdout[0] is search('(?m)^username automation(?: |$)') }}"
+      block:
+        - name: Read the existing local accounts without logging credentials
+          arista.eos.eos_command:
+            commands: show running-config | section username
+          register: arista_existing_users
+          no_log: true
+
+        - name: Preview whether account creation is needed
+          ansible.builtin.debug:
+            msg: "{{ 'automation already exists; it will not be rewritten.' if arista_account_exists else 'automation is absent; apply would create it in running config.' }}"
+          when: ansible_check_mode
+
+        - name: Create only the missing automation user in running config
+          arista.eos.eos_user:
+            name: automation
+            role: network-admin
+            privilege: 15
+            sshkey: "{{ arista_key.stdout.split()[:2] | join(' ') }}"
+            # An unretained random password avoids EOS's nopassword login behavior.
+            configured_password: "{{ lookup('ansible.builtin.password', '/dev/null', length=48, chars=['ascii_letters', 'digits']) }}"
+            update_password: on_create
+            purge: false
+            state: present
+          when:
+            - not ansible_check_mode
+            - not arista_account_exists
+          no_log: true
+
+- name: Prove fresh key-based SSH and privileged access
+  hosts: arista_switches
+  gather_facts: false
+  become: false
+  any_errors_fatal: true
+  vars:
+    ansible_persistent_log_messages: false
+  tasks:
+    - name: Skip live automation verification in check mode
+      ansible.builtin.meta: end_play
+      when: ansible_check_mode
+
+    - name: Verify fresh automation access
+      ansible.builtin.import_role:
+        name: switch_baseline
+        tasks_from: automation
+
+    - name: Report startup configuration was not changed
+      ansible.builtin.debug:
+        msg: Startup config was not changed.

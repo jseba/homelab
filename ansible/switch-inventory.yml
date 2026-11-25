@@ -1,0 +1,16 @@
+---
+all:
+  children:
+    arista_switches:
+      vars:
+        ansible_connection: ansible.netcommon.network_cli
+        ansible_network_os: arista.eos.eos
+        ansible_network_cli_ssh_type: libssh
+        ansible_host_key_checking: true
+        ansible_user: automation
+        ansible_private_key_file: "{{ lookup('ansible.builtin.env', 'HOME') }}/.ssh/kosmos-arista-automation"
+      hosts:
+        arista-7010t:
+          ansible_host: 172.16.255.2
+        arista-7050s:
+          ansible_host: 172.16.255.1

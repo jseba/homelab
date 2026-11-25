@@ -1,0 +1,140 @@
+---
+- name: Reconcile the local EOS admin recovery password through automation
+  hosts: arista_switches
+  gather_facts: false
+  become: true
+  become_method: enable
+  any_errors_fatal: true
+  vars:
+    ansible_persistent_log_messages: false
+    admin_line: "{{ arista_local_admin.stdout[0] | trim }}"
+    admin_prefix: "{{ admin_line.split(' secret sha512 ')[0] }}"
+    admin_hash: "{{ admin_line.split(' secret sha512 ')[1] }}"
+    admin_needs_rotation: "{{ arista_desired_with_current_salt.stdout != admin_hash }}"
+  tasks:
+    - name: Require explicit recovery rotation on exactly one switch
+      ansible.builtin.assert:
+        that:
+          - arista_rotate_recovery | default(false) is sameas true
+          - ansible_play_hosts_all | length == 1
+          - ansible_user == 'automation'
+        fail_msg: 'Use --limit for one switch and opt in with -e ''{"arista_rotate_recovery":true}''.'
+      run_once: true
+
+    - name: Load only the selected switch's encrypted desired recovery credential
+      community.sops.load_vars:
+        file: "{{ playbook_dir }}/secrets/{{ inventory_hostname }}-recovery.sops.yaml"
+        name: arista_desired_recovery
+      no_log: true
+
+    - name: Require a generated recovery password
+      ansible.builtin.assert:
+        that:
+          - arista_desired_recovery.arista_recovery_password is string
+          - arista_desired_recovery.arista_recovery_password is match('^[0-9a-f]{48}$')
+      no_log: true
+
+    - name: Verify fresh automation access
+      ansible.builtin.import_role:
+        name: switch_baseline
+        tasks_from: automation
+
+    - name: Verify local admin and recovery policy
+      ansible.builtin.import_role:
+        name: switch_baseline
+        tasks_from: local_admin
+
+    # Compare the local password hash rather than intentionally failing SSH authentication.
+    - name: Check whether the desired password is already in effect
+      ansible.builtin.command:
+        argv: [openssl, passwd, '-6', '-stdin', '-salt', "{{ admin_hash.split('$')[2] }}"]
+        stdin: "{{ arista_desired_recovery.arista_recovery_password }}"
+      delegate_to: localhost
+      become: false
+      check_mode: false
+      changed_when: false
+      register: arista_desired_with_current_salt
+      no_log: true
+
+    - name: Require an unchanged startup rollback baseline before rotation
+      ansible.builtin.import_role:
+        name: switch_baseline
+        tasks_from: saved
+      when: admin_needs_rotation
+
+    - name: Preview recovery password reconciliation
+      ansible.builtin.debug:
+        msg: "{{ 'Would rotate the local admin password in running configuration only.' if admin_needs_rotation else 'The desired local admin password is already configured.' }}"
+      when: ansible_check_mode
+
+    - name: Update only the local admin secret without saving
+      when: admin_needs_rotation and not ansible_check_mode
+      block:
+        - name: Hash the desired recovery password with a new salt on the controller
+          ansible.builtin.command:
+            argv: [openssl, passwd, '-6', '-stdin']
+            stdin: "{{ arista_desired_recovery.arista_recovery_password }}"
+          delegate_to: localhost
+          become: false
+          changed_when: false
+          register: arista_replacement_hash
+          no_log: true
+
+        - name: Rotate the password while preserving the local admin role and privilege
+          arista.eos.eos_config:
+            lines: ["{{ admin_prefix }} secret sha512 {{ arista_replacement_hash.stdout }}"]
+            match: none
+            save_when: never
+          diff: false
+          no_log: true
+
+        - name: Read the unsaved delta without exposing credential hashes
+          arista.eos.eos_command:
+            commands: show running-config diffs
+          register: arista_recovery_delta
+          no_log: true
+
+        - name: Require exactly the approved admin secret replacement and no other delta
+          vars:
+            delta: "{{ arista_recovery_delta.stdout_lines[0] }}"
+            edits: "{{ delta | reject('match', '^(--- .*startup-config|[+][+][+] .*running-config|@@ | |$)') | list }}"
+          ansible.builtin.assert:
+            that:
+              - delta | select('match', '^--- .*startup-config') | length == 1
+              - delta | select('match', '^[+][+][+] .*running-config') | length == 1
+              - edits == ['-' ~ admin_line, '+' ~ admin_prefix ~ ' secret sha512 ' ~ arista_replacement_hash.stdout]
+            fail_msg: The unsaved change did not match the expected password-only rotation. Do not save.
+
+- name: Independently prove the replacement admin recovery password
+  hosts: arista_switches
+  gather_facts: false
+  become: true
+  become_method: enable
+  any_errors_fatal: true
+  vars:
+    ansible_user: admin
+    ansible_private_key_file: ''
+    ansible_password: "{{ arista_desired_recovery.arista_recovery_password }}"
+    ansible_persistent_log_messages: false
+  tasks:
+    - name: Skip recovery login verification in check mode
+      ansible.builtin.meta: end_play
+      when: ansible_check_mode
+
+    - name: Discard any admin session before probing the replacement password
+      ansible.builtin.meta: reset_connection
+
+    - name: Test password-authenticated admin SSH and privileged local access
+      arista.eos.eos_command:
+        commands:
+          - show privilege
+          - show running-config | include ^aaa authorization exec default local$
+      register: arista_recovery_login
+      no_log: true
+
+    - name: Confirm independent privileged recovery access without saving
+      ansible.builtin.assert:
+        that:
+          - arista_recovery_login.stdout[0] | trim == 'Current privilege level is 15'
+          - arista_recovery_login.stdout[1] | trim == 'aaa authorization exec default local'
+        success_msg: Fresh admin password SSH reached privilege 15. Verify fresh serial login and configuration-mode access before saving.

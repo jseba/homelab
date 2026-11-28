@@ -1,0 +1,44 @@
+ipam:
+  mode: kubernetes
+ipv4:
+  enabled: true
+ipv6:
+  enabled: false
+routingMode: tunnel
+tunnelProtocol: vxlan
+tunnelPort: 8472
+MTU: 1500
+kubeProxyReplacement: true
+k8sServiceHost: localhost
+k8sServicePort: 7445
+bpf:
+  datapathMode: veth
+  masquerade: false
+  root: /sys/fs/bpf
+  autoMount:
+    enabled: false
+cgroup:
+  hostRoot: /sys/fs/cgroup
+  autoMount:
+    enabled: false
+securityContext:
+  capabilities:
+    ciliumAgent: [CHOWN, KILL, NET_ADMIN, NET_RAW, IPC_LOCK, SYS_ADMIN, SYS_RESOURCE, DAC_OVERRIDE, FOWNER, SETGID, SETUID, SYSLOG]
+    cleanCiliumState: [NET_ADMIN, SYS_ADMIN, SYS_RESOURCE]
+loadBalancer:
+  acceleration: disabled
+bgpControlPlane:
+  enabled: false
+l2announcements:
+  enabled: false
+enableIPv4BIGTCP: false
+enableIPv6BIGTCP: false
+operator:
+  # Preserve chart defaults and allow the host-network operator during the cutover cordon.
+  tolerations:
+    - {key: node-role.kubernetes.io/control-plane, operator: Exists}
+    - {key: node-role.kubernetes.io/master, operator: Exists}
+    - {key: node-role.kubernetes.io/etcd, operator: Exists}
+    - {key: node.kubernetes.io/not-ready, operator: Exists}
+    - {key: node.cloudprovider.kubernetes.io/uninitialized, operator: Exists}
+    - {key: node.kubernetes.io/unschedulable, operator: Exists, effect: NoSchedule}

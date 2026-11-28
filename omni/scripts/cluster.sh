@@ -28,6 +28,15 @@ stage_template() {
     local stage=$1
     mkdir -p "$stage/omni"
     cp -R "$omni_dir/patches" "$stage/omni/patches"
+    local cilium="$stage/omni/patches/cilium"
+    if [[ -f "$cilium/rendered.sops.json" ]]; then
+        if [[ -e "$cilium/rendered.yaml" ]]; then
+            echo "Both encrypted and plaintext Cilium renders are present; refusing to choose." >&2
+            return 1
+        fi
+        sops decrypt --input-type binary --output-type binary "$cilium/rendered.sops.json" > "$cilium/rendered.yaml"
+        rm -- "$cilium/rendered.sops.json"
+    fi
     sops decrypt "$omni_dir/cluster.sops.yaml" > "$stage/cluster.yaml"
     "${cli[@]}" cluster template validate -f "$stage/cluster.yaml"
 }

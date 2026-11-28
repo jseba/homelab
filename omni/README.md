@@ -56,12 +56,41 @@ installed node's active config contains the template-managed RAID and
 kernel module documents, remove `500-r740xd-8zp4n83-boot-raid-bootstrap` so
 the temporary machine-scoped patch doesn't override the cluster template.
 
+## Operator CLI versions
+
+Devenv pins the official Sidero `omnictl` and `talosctl` release binaries by
+tag and platform SHA-256 in [`devenv.nix`](../devenv.nix). When an Omni or Talos
+upgrade converges, update the corresponding tag and hashes from its upstream
+release. The devenv smoke check verifies the installed clients without contacting
+Omni or Talos.
+
+From the devenv shell, check the pins against live versions on demand:
+
+```sh
+just cli-versions-check your-omni-context your-talos-context 192.0.2.10 192.0.2.11
+```
+
+Use contexts from your Omni and Talos client configurations, and pass every
+Talos node you want to check as a separate IP or hostname argument. The check
+uses your existing authentication, reads versions only, and exits nonzero if
+any target differs from its pin or cannot be checked. Expect mismatches during
+a Talos rolling upgrade; the check does not install updates or change the
+cluster.
+
 ## Validate, preview, apply, verify
+
+For `kosmos-a` deployment and recovery, see the
+[Cilium cutover and rollback runbook](../docs/cilium-cutover.md).
 
 Use the pinned development environment and current Omni login for previews.
 Edit the encrypted template with `just sops edit omni/cluster.sops.yaml`.
 Keep nonsecret reusable patches in `omni/patches/` and private values and
 machine UUIDs in SOPS.
+
+`kosmos-a` uses the pinned Cilium one-time manifest group. The exact Helm render
+is encrypted in `patches/cilium/rendered.sops.json` because it contains generated
+TLS keys. The wrapper decrypts it only into its private staging directory; do
+not render a fresh chart for routine preview or verification.
 
 ```sh
 just omni-cluster

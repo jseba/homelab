@@ -20,7 +20,6 @@ all:
           idrac_validate_certs: false
           idrac_boot_mac: ec:0d:9a:9f:de:70
           idrac_system_uuid: 4c4c4544-0056-4e10-804e-b1c04f353433
-          omni_placement: control-plane
         idrac-B6JKZC3:
           ansible_host: 172.16.8.227
           idrac_mac: 70:b5:e8:eb:e1:1e
@@ -61,7 +60,9 @@ all:
           idrac_mac: 1c:72:1d:fe:32:80
           idrac_model: R740XD
           idrac_validate_certs: false
-          idrac_boot_mac: {}
+          idrac_boot_mac: 78:ac:44:10:4a:86
+          idrac_boot_nic: NIC.Integrated.1-1-1
+          idrac_boot_allow_diskless: true
           idrac_system_uuid: 4c4c4544-005a-5010-8034-b8c04f4e3833
       children:
         idrac_r640:
@@ -75,3 +76,13 @@ all:
             idrac-C0VTH63: {}
             idrac-8WFD9T2: {}
             idrac-2F4CVD3: {}
+        idrac_boot_settings:
+          children:
+            idrac_r640: {}
+          hosts:
+            idrac-8ZP4N83: {}
+        idrac_talos_enrollment:
+          children:
+            idrac_r640: {}
+          hosts:
+            idrac-8ZP4N83: {}

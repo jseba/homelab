@@ -22,16 +22,16 @@
 - name: Provision allowlisted UEFI HTTP boot
   when: router_services_pxe_enabled | bool
   block:
-    - name: Validate R640 inventory and MAC allowlist
+    - name: Validate Talos enrollment inventory and MAC allowlist
       ansible.builtin.assert:
         that:
-          - groups.get('idrac_r640', []) | length > 0
+          - groups.get('idrac_talos_enrollment', []) | length > 0
           - router_services_pxe_client_macs is sequence
           - router_services_pxe_client_macs is not string
           - router_services_pxe_client_macs is not mapping
           - router_services_pxe_client_macs | length > 0
           - router_services_pxe_client_macs | map('lower') | unique | length == router_services_pxe_client_macs | length
-        fail_msg: Load both inventories and supply a nonempty, duplicate-free R640 boot MAC list.
+        fail_msg: Load both inventories and supply a nonempty, duplicate-free Talos enrollment MAC list.
 
     - name: Validate full unicast boot MACs
       ansible.builtin.assert:

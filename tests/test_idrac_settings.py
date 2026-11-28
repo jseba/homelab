@@ -139,8 +139,8 @@ class SettingsPolicyTests(unittest.TestCase):
         self.state["system"]["Boot"]["BootOrder"] = ["Boot0001", "Boot0002"]
         self.state["pending_bios"] = {}
         live = [
-            {"Name": "RAID.Integrated.1-1", "Id": "disk", "Index": 0, "Enabled": True},
-            {"Name": "NIC.HttpDevice.1-1", "Id": "http", "Index": 1, "Enabled": True},
+            {"Name": "NonRAID.Integrated.1-1", "Id": "disk-1", "Index": 0, "Enabled": True},
+            {"Name": "NonRAID.Integrated.1-1", "Id": "disk-2", "Index": 1, "Enabled": True},
         ]
         self.state["sources"]["Attributes"]["UefiBootSeq"] = live
         staged = [{**entry, "Index": 1 - entry["Index"]} for entry in live]
@@ -153,6 +153,7 @@ class SettingsPolicyTests(unittest.TestCase):
             lambda seq: seq[0].update(Enabled=False),
             lambda seq: seq[0].update(Id="foreign"),
             lambda seq: seq[0].update(Index=True),
+            lambda seq: seq[0].update(Id=seq[1]["Id"]),
         ):
             with self.subTest(mutation=mutation):
                 staged = copy.deepcopy(original)
@@ -186,21 +187,25 @@ class SettingsPolicyTests(unittest.TestCase):
                    "PercentComplete": 100,
                    "@odata.id": "/redfish/v1/Managers/iDRAC.Embedded.1/Oem/Dell/Jobs/" + rid}
         starting = {**self.job, "JobState": "Starting"}
-        self.assertEqual(idrac.new_settings_job([history, starting], [rid]), self.job["Id"])
-        for changes in ({"JobState": "Running"}, {"PercentComplete": 99}, {"JobType": "BIOSConfiguration"}):
-            with self.subTest(changes=changes), self.assertRaises(AnsibleFilterError):
-                idrac.new_settings_job([{**history, **changes}, starting], [rid])
-        with self.assertRaises(AnsibleFilterError):
-            idrac.new_settings_job([history], [], rid)
-        with self.assertRaises(AnsibleFilterError):
-            idrac.new_settings_job([history], [])
-        self.state["jobs"].append(history)
-        self.assertTrue(self.adopt())
-        for changes in ({"JobState": "Running"}, {"PercentComplete": 100.0},
-                        {"JobType": "BIOSConfiguration"}, {"@odata.id": "/wrong"}):
-            with self.subTest(guard_changes=changes), self.assertRaises(AnsibleFilterError):
-                self.state["jobs"][-1] = {**history, **changes}
-                self.adopt()
+        for reboot_type in ("RebootNoForce", "RebootForce"):
+            history["JobType"] = reboot_type
+            with self.subTest(reboot_type=reboot_type):
+                self.assertEqual(idrac.new_settings_job([history, starting], [rid]), self.job["Id"])
+                for changes in ({"JobState": "Running"}, {"PercentComplete": 99},
+                                {"JobType": "BIOSConfiguration"}):
+                    with self.subTest(changes=changes), self.assertRaises(AnsibleFilterError):
+                        idrac.new_settings_job([{**history, **changes}, starting], [rid])
+                with self.assertRaises(AnsibleFilterError):
+                    idrac.new_settings_job([history], [], rid)
+                with self.assertRaises(AnsibleFilterError):
+                    idrac.new_settings_job([history], [])
+                self.state["jobs"] = [self.job, history]
+                self.assertTrue(self.adopt())
+                for changes in ({"JobState": "Running"}, {"PercentComplete": 100.0},
+                                {"JobType": "BIOSConfiguration"}, {"@odata.id": "/wrong"}):
+                    with self.subTest(guard_changes=changes), self.assertRaises(AnsibleFilterError):
+                        self.state["jobs"][-1] = {**history, **changes}
+                        self.adopt()
 
     def test_immediate_persistent_order_requires_clean_independent_actual_state(self):
         desired = ["Boot0002", "Boot0001"]

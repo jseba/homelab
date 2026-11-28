@@ -6,7 +6,7 @@
       - not (ansible_become | default(false) | bool)
       - lookup('ansible.builtin.env', 'IDRAC_X_AUTH_TOKEN') | length == 0
       - idrac_admin_user == 'automation'
-      - idrac_model == 'R640'
+      - inventory_hostname in groups.get('idrac_boot_settings', [])
       - groups['idracs'] | idrac_preflight(hostvars, idrac_credentials | default({}), inventory_hostname, {}, [], true, false)
     quiet: true
   no_log: true

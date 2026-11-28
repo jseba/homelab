@@ -1,0 +1,129 @@
+---
+- name: Inspect the storage host using existing automation credentials
+  vars:
+    r740xd_system_path: /redfish/v1/Systems/System.Embedded.1
+    r740xd_origin: "https://{{ ansible_host }}"
+  check_mode: false
+  no_log: true
+  diff: false
+  block:
+    - name: Require the canonical local inventory and a distinct primary NIC MAC
+      ansible.builtin.assert:
+        that:
+          - ansible_connection == 'local'
+          - not (ansible_become | bool)
+          - lookup('ansible.builtin.env', 'IDRAC_X_AUTH_TOKEN') | length == 0
+          - idrac_model == 'R740XD'
+          - groups['idracs'] | idrac_preflight(hostvars, idrac_credentials | default({}), inventory_hostname, {}, [], true, false)
+          - idrac_boot_mac is match('^[0-9A-Fa-f][02468AaCcEe](:[0-9A-Fa-f]{2}){5}$')
+          - idrac_boot_mac | lower not in ['00:00:00:00:00:00', idrac_mac | lower]
+        quiet: true
+
+    - name: Read the system and Manager identity
+      ansible.builtin.uri:
+        url: "{{ r740xd_origin }}{{ item | idrac_path }}"
+      loop:
+        - "{{ r740xd_system_path }}"
+        - /redfish/v1/Managers/iDRAC.Embedded.1
+      register: r740xd_identity
+
+    - name: Require the exact service tag, model, UUID and supported firmware
+      ansible.builtin.assert:
+        that:
+          - r740xd_identity.results[0] | idrac_identity_valid(inventory_hostname)
+          - r740xd_identity.results[0].json.Model | lower == 'poweredge r740xd'
+          - r740xd_identity.results[0].json.UUID | lower == idrac_system_uuid | lower
+          - r740xd_identity.results[1] | idrac_manager_valid
+        quiet: true
+
+    - name: Retain the verified system document for advertised links
+      ansible.builtin.set_fact:
+        r740xd_system: "{{ r740xd_identity.results[0].json }}"
+
+    - name: Read advertised Ethernet, storage and BIOS resources
+      ansible.builtin.uri:
+        url: "{{ r740xd_origin }}{{ item | idrac_path }}"
+      loop:
+        - "{{ r740xd_system.EthernetInterfaces }}"
+        - "{{ r740xd_system.Storage }}"
+        - "{{ r740xd_system.Bios }}"
+      register: r740xd_resources
+
+    - name: Read each advertised Ethernet interface
+      ansible.builtin.uri:
+        url: "{{ r740xd_origin }}{{ item | idrac_path }}"
+      loop: "{{ r740xd_resources.results[0].json | idrac_member_links }}"
+      register: r740xd_interfaces
+
+    - name: Match the primary MAC to an advertised NIC FQDD
+      ansible.builtin.set_fact:
+        r740xd_nic_matches: >-
+          {%- set matches = namespace(interfaces=[]) -%}
+          {%- for result in r740xd_interfaces.results -%}
+            {%- set nic = result.json -%}
+            {%- set mac = nic.PermanentMACAddress | default(nic.MACAddress | default(''), true) -%}
+            {%- if mac | lower == idrac_boot_mac | lower -%}
+              {%- set matches.interfaces = matches.interfaces + [{'id': nic.Id, 'path': result.item}] -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ matches.interfaces }}
+
+    - name: Require one unambiguous physical NIC match
+      ansible.builtin.assert:
+        that:
+          - r740xd_nic_matches | length == 1
+          - r740xd_nic_matches[0].id is match('^NIC[.][A-Za-z0-9_.-]+$')
+          - r740xd_nic_matches[0].path == r740xd_system_path ~ '/EthernetInterfaces/' ~ r740xd_nic_matches[0].id
+        quiet: true
+
+    - name: Read each advertised storage controller
+      ansible.builtin.uri:
+        url: "{{ r740xd_origin }}{{ item | idrac_path }}"
+      loop: "{{ r740xd_resources.results[1].json | idrac_member_links }}"
+      register: r740xd_controllers
+
+    - name: Read attached drives from their advertised links
+      ansible.builtin.uri:
+        url: "{{ r740xd_origin }}{{ item }}"
+      loop: "{{ r740xd_controllers.results | map(attribute='json.Drives', default=[]) | flatten | map('idrac_path') | unique | list }}"
+      register: r740xd_drives
+
+    - name: Read advertised virtual volume collections
+      ansible.builtin.uri:
+        url: "{{ r740xd_origin }}{{ item | idrac_path }}"
+      loop: "{{ r740xd_controllers.results | map(attribute='json') | selectattr('Volumes', 'defined') | map(attribute='Volumes') | list }}"
+      register: r740xd_volume_collections
+
+  rescue:
+    - name: Stop without exposing credentials or raw Redfish responses
+      ansible.builtin.fail:
+        msg: "{{ inventory_hostname }}: read-only inspection stopped at '{{ ansible_failed_task.name }}'. No settings or storage changes were attempted."
+      no_log: false
+
+- name: Report only the hardware evidence needed for the provisioning review
+  ansible.builtin.debug:
+    msg: |
+      {{ r740xd_system.Model }} {{ r740xd_system.SKU }} ({{ r740xd_system.UUID }})
+      Primary NIC: {{ r740xd_nic_matches[0].id }} ({{ idrac_boot_mac }})
+      BIOS boot mode: {{ r740xd_resources.results[2].json.Attributes.BootMode | default('not reported') }}
+      UEFI boot order: {{ r740xd_system.Boot.BootOrder | default('not reported') }}
+      Boot override: {{ r740xd_system.Boot.BootSourceOverrideEnabled | default('not reported') }}
+      Controllers (ID, name, Dell mode):
+      {% for result in r740xd_controllers.results %}
+        {{ result.json.Id }} | {{ result.json.Name }} | {{ result.json.Oem.Dell.DellController.CurrentControllerMode | default('not reported') }}
+      {% else %}
+        None advertised
+      {% endfor %}
+      Virtual volume links by collection:
+      {% for result in r740xd_volume_collections.results %}
+        {{ result.item | idrac_path }}: {{ result.json | idrac_member_links }}
+      {% else %}
+        No volume collections advertised
+      {% endfor %}
+      Drives (ID, model, serial, bytes, health, RAID status):
+      {% for result in r740xd_drives.results %}
+      {% set drive = result.json %}
+        {{ drive.Id }} | {{ drive.Model | default('not reported') }} | {{ drive.SerialNumber | default('not reported') }} | {{ drive.CapacityBytes | default('not reported') }} | {{ drive.Status.Health | default('not reported') }} | {{ drive.Oem.Dell.DellPhysicalDisk.RaidStatus | default('not reported') }}
+      {% else %}
+        None advertised
+      {% endfor %}

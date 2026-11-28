@@ -411,7 +411,7 @@ def _neutral_boot_sequence(live, pending):
 def _validate_historical_reboot(job):
     if job["Id"].startswith("RID_"):
         require(re.fullmatch(r"RID_[0-9]+", job["Id"])
-                and job.get("JobType") == "RebootNoForce"
+                and job.get("JobType") in ("RebootNoForce", "RebootForce")
                 and job["JobState"] == "RebootCompleted"
                 and type(job.get("PercentComplete")) is int
                 and job["PercentComplete"] == 100
@@ -501,14 +501,15 @@ def settings_guard(state, desired, stage, existing_job_id="", owned_import=None)
             for entries in (live, sequence):
                 require(len(entries) == len(desired))
                 require(all(isinstance(entry, Mapping) and text(entry.get("Name"))
+                            and text(entry.get("Id"))
                             and isinstance(entry.get("Index"), int)
                             and not isinstance(entry["Index"], bool) for entry in entries))
                 require({entry["Index"] for entry in entries} == set(range(len(desired))))
-                require(len({entry["Name"] for entry in entries}) == len(desired))
-            by_name = {entry["Name"]: live_order[entry["Index"]] for entry in live}
+                require(len({entry["Id"] for entry in entries}) == len(desired))
+            by_id = {entry["Id"]: entry for entry in live}
             for entry in sequence:
-                require(by_name.get(entry["Name"]) == desired[entry["Index"]])
-                previous = next(item for item in live if item["Name"] == entry["Name"])
+                previous = by_id.get(entry["Id"])
+                require(previous is not None and live_order[previous["Index"]] == desired[entry["Index"]])
                 require({key: value for key, value in entry.items() if key != "Index"}
                         == {key: value for key, value in previous.items() if key != "Index"})
     boot = pending_system.get("Boot", {})

@@ -1,10 +1,14 @@
 ---
-- name: Inspect or operate only a verified R640 using automation credentials
+- name: Inspect or operate only on hosts in the selected boot policy
   block:
     - name: Validate the selected boot operation
       ansible.builtin.assert:
         that:
           - idrac_boot_action | default('inspect') in ['inspect', 'firmware_setup', 'arm_setup', 'arm_http', 'boot_once']
+          - >-
+            (idrac_boot_action | default('inspect') == 'inspect') or
+            (idrac_boot_action in ['arm_http', 'boot_once'] and inventory_hostname in groups.get('idrac_talos_enrollment', [])) or
+            (idrac_boot_action in ['firmware_setup', 'arm_setup'] and inventory_hostname in groups.get('idrac_r640', []) and idrac_model == 'R640')
           - idrac_boot_allow_diskless | default(false) is boolean
         quiet: true
       no_log: true

@@ -7,6 +7,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ansible/collections"))
 from ansible_collections.kosmos.idrac.plugins.module_utils import lifecycle
+from ansible_collections.kosmos.idrac.plugins.module_utils.device import SettingsDevice
+from ansible_collections.kosmos.idrac.plugins.module_utils.redfish import DeviceError
 
 
 DESIRED = {"HttpDev1EnDis": "Enabled"}
@@ -105,6 +107,70 @@ class FakeDevice:
         self.reset_done = True
         if self.after_reset is not None:
             self.state = copy.deepcopy(self.after_reset)
+
+
+class SettingsDeviceIdentityTests(unittest.TestCase):
+    def device(self, model):
+        return SettingsDevice("192.0.2.1", "password", "TAG123", "uuid", "NIC.1", "aa:bb",
+                              model=model)
+
+    def test_dell_generic_bios_metadata_still_requires_exact_registry_payload(self):
+        root = "/redfish/v1/Registries"
+        generic_id = "BiosAttributeRegistry.v1_0_0"
+        metadata_uri = f"{root}/{generic_id}"
+        canonical_uri = "/redfish/v1/Systems/System.Embedded.1/Bios/BiosRegistry"
+        active_id = "BiosAttributeRegistry.v1_0_3"
+        bios = {"AttributeRegistry": active_id}
+        for uri, payload_id, accepted in (
+            (canonical_uri, active_id, True),
+            (canonical_uri, generic_id, False),
+            (f"{root}/other", active_id, False),
+        ):
+            with self.subTest(uri=uri, payload_id=payload_id):
+                payload = {"Id": payload_id, "RegistryEntries": {"Attributes": [
+                    {"AttributeName": "HddPlaceholder", "ReadOnly": False}]}}
+                responses = {
+                    root: {"Members": [{"@odata.id": metadata_uri}]},
+                    metadata_uri: {"Id": generic_id, "Registry": "BiosAttributeRegistry1.0",
+                                   "Location": [{"Language": "en", "Uri": uri}]},
+                    uri: payload,
+                }
+                device = self.device("R740XD")
+                with patch.object(device, "get", side_effect=responses.__getitem__):
+                    if accepted:
+                        self.assertEqual(device.bios_registry(bios), payload)
+                    else:
+                        with self.assertRaises(DeviceError):
+                            device.bios_registry(bios)
+
+    def system(self, model):
+        return {"SKU": "TAG123", "Manufacturer": "Dell Inc.", "Model": model, "UUID": "uuid",
+                "PowerState": "On", "Boot": {"BootSourceOverrideMode": "UEFI"}}
+
+    def test_expected_model_matches_only_its_host(self):
+        for expected, actual, accepted in (
+            ("R640", "PowerEdge R640", True),
+            ("R640", "poweredge r640", False),
+            ("R640", "PowerEdge R740xd", False),
+            ("R740XD", "PowerEdge R740xd", True),
+            ("R740XD", "POWEREDGE R740XD", True),
+            ("R740XD", "PowerEdge R740xd extra", False),
+            ("R740XD", "PowerEdge R640", False),
+        ):
+            with self.subTest(expected=expected, actual=actual):
+                device = self.device(expected)
+                if accepted:
+                    self.assertEqual(device._identity(self.system(actual))["Model"], actual)
+                else:
+                    with self.assertRaises(DeviceError):
+                        device._identity(self.system(actual))
+
+    def test_r740xd_cannot_arm_http(self):
+        device = self.device("R740XD")
+        with patch.object(device, "request") as request:
+            with self.assertRaises(DeviceError):
+                device.arm_http()
+            request.assert_not_called()
 
 
 class LifecycleTests(unittest.TestCase):

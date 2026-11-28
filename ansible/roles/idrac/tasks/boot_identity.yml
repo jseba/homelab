@@ -25,11 +25,11 @@
   no_log: true
   diff: false
 
-- name: Require matching R640 service tag and UUID
+- name: Require matching Dell model, service tag and UUID
   ansible.builtin.assert:
     that:
       - idrac_boot_system | idrac_identity_valid(inventory_hostname)
-      - idrac_boot_system.json.Model == 'PowerEdge R640'
+      - idrac_boot_system.json.Model | lower == ('PowerEdge ' ~ idrac_model) | lower
       - idrac_boot_system.json.UUID | lower == idrac_system_uuid | lower
       - idrac_boot_system.json.PowerState in ['On', 'Off']
     quiet: true

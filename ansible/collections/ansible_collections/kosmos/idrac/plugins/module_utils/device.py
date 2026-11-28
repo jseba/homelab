@@ -1,4 +1,4 @@
-"""Bounded, credential-protected Redfish access for the R640 settings workflow."""
+"""Bounded, credential-protected Redfish access for the settings workflow."""
 import re
 from urllib.parse import urlsplit
 from xml.etree import ElementTree
@@ -22,10 +22,13 @@ class SettingsDevice(RedfishClient):
     TASKS = "/redfish/v1/TaskService/Tasks"
     IMPORT = MANAGER + "/Actions/Oem/EID_674_Manager.ImportSystemConfiguration"
 
-    def __init__(self, host, password, service_tag, uuid, nic, mac, validate_certs=True, ca_path=None):
+    def __init__(self, host, password, service_tag, uuid, nic, mac, validate_certs=True, ca_path=None,
+                 model="R640"):
         super().__init__(host, password, validate_certs, ca_path)
         _require(all(policy.text(x) for x in (service_tag, uuid, nic, mac)))
         _require(re.fullmatch(r"[A-Za-z0-9_.:-]+", nic) is not None and ".." not in nic)
+        _require(model in ("R640", "R740XD"))
+        self._model = model
         self._service_tag = service_tag
         self._uuid = uuid
         self.nic = nic
@@ -55,7 +58,11 @@ class SettingsDevice(RedfishClient):
         sku = system.get("SKU")
         _require(isinstance(sku, str) and sku.casefold() == self._service_tag.casefold())
         _require(isinstance(system.get("Manufacturer"), str) and "dell" in system["Manufacturer"].casefold())
-        _require(system.get("Model") == "PowerEdge R640")
+        actual_model = system.get("Model")
+        if self._model == "R640":
+            _require(actual_model == "PowerEdge R640")
+        else:
+            _require(isinstance(actual_model, str) and actual_model.casefold() == "poweredge r740xd")
         _require(isinstance(system.get("UUID"), str) and system["UUID"].casefold() == self._uuid.casefold())
         _require(system.get("PowerState") in ("On", "Off"))
         _require(isinstance(system.get("Boot"), dict) and system["Boot"].get("BootSourceOverrideMode") == "UEFI")
@@ -114,12 +121,17 @@ class SettingsDevice(RedfishClient):
         metadata = [self.get(link) for link in policy.members(self.get("/redfish/v1/Registries"))]
         matches = [doc for doc in metadata if isinstance(doc.get("Registry"), str)
                    and re.match(r"^BiosAttributeRegistry(?:[.]?v?[0-9]|$)", doc["Registry"])]
-        _require(len(matches) == 1 and matches[0].get("Id") == identifier)
+        _require(len(matches) == 1)
         locations = matches[0].get("Location")
         _require(isinstance(locations, list) and all(isinstance(item, dict) for item in locations))
         english = [item for item in locations if item.get("Language") == "en"]
         _require(len(english) == 1)
-        registry = self.get(english[0].get("Uri"))
+        uri = policy.path(english[0].get("Uri"))
+        metadata_id = matches[0].get("Id")
+        # Dell can advertise generic metadata for its live, versioned BIOS registry.
+        _require(metadata_id == identifier or
+                 (metadata_id == "BiosAttributeRegistry.v1_0_0" and uri == SYSTEM + "/Bios/BiosRegistry"))
+        registry = self.get(uri)
         entries = registry.get("RegistryEntries")
         _require(registry.get("Id") == identifier and isinstance(entries, dict)
                  and isinstance(entries.get("Attributes"), list) and bool(entries["Attributes"]))
@@ -136,6 +148,7 @@ class SettingsDevice(RedfishClient):
         return self.get(self.TASKS + "/" + _jid(jid), statuses=(200, 202))
 
     def arm_http(self):
+        _require(self._model == "R640")
         system = self.read_system()
         self._interface()
         boot = system["Boot"]

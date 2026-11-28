@@ -1,9 +1,9 @@
 #!/usr/bin/python
-"""Reconcile one reviewed R640 BIOS or persistent boot-order stage."""
+"""Reconcile one reviewed BIOS or persistent boot-order stage."""
 
 DOCUMENTATION = r'''
 module: idrac_settings
-short_description: Reconcile a reviewed R640 persistent settings stage
+short_description: Reconcile a reviewed persistent settings stage
 version_added: '1.0.0'
 description:
   - Reads current and pending settings and verifies the exact physical host.
@@ -23,6 +23,11 @@ options:
     description: Expected physical service tag.
     required: true
     type: str
+  model:
+    description: Expected server model.
+    type: str
+    choices: [R640, R740XD]
+    default: R640
   system_uuid:
     description: Expected ComputerSystem UUID.
     required: true
@@ -69,7 +74,7 @@ options:
     choices: [GracefulRestart, ForceRestart]
     default: GracefulRestart
   http_boot:
-    description: Explicitly allow arming one-time HTTP for enrollment.
+    description: Explicitly allow arming one-time HTTP for R640 enrollment only.
     type: bool
     default: false
   allow_diskless:
@@ -145,6 +150,7 @@ def main():
             host=dict(type='str', required=True),
             password=dict(type='str', required=True, no_log=True),
             service_tag=dict(type='str', required=True),
+            model=dict(type='str', choices=['R640', 'R740XD'], default='R640'),
             system_uuid=dict(type='str', required=True),
             nic=dict(type='str', required=True),
             mac=dict(type='str', required=True),
@@ -169,9 +175,13 @@ def main():
         supports_check_mode=True,
     )
     p = module.params
+    if p['model'] != 'R640' and p['http_boot']:
+        module.fail_json(msg='One-time HTTP enrollment is only supported on R640',
+                         phase='connection inputs', job_id='', reset_requested=False, changed=False)
     try:
         device = SettingsDevice(p['host'], p['password'], p['service_tag'], p['system_uuid'],
-                                p['nic'], p['mac'], validate_certs=p['validate_certs'], ca_path=p['ca_path'])
+                                p['nic'], p['mac'], validate_certs=p['validate_certs'],
+                                ca_path=p['ca_path'], model=p['model'])
         result = reconcile(
             device, stage=p['stage'], desired=p['bios_attributes'] if p['stage'] == 'bios' else p['boot_order'],
             apply=(p['action'] == 'apply'), check_mode=module.check_mode,

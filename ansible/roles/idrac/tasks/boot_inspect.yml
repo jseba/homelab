@@ -1,5 +1,5 @@
 ---
-- name: Verify the authenticated R640 identity
+- name: Verify the authenticated system identity
   ansible.builtin.include_tasks: boot_identity.yml
 
 - name: Read advertised BIOS, secure boot and Ethernet collections

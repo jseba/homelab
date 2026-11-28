@@ -7,14 +7,14 @@
   ansible.builtin.import_tasks: settings_manager.yml
   tags: [idrac_manager]
 
-- name: Reconcile the R640 BIOS policy through explicit job orchestration
+- name: Reconcile the BIOS policy for hosts opted into boot settings
   ansible.builtin.import_tasks: settings_bios.yml
-  when: inventory_hostname in groups.get('idrac_r640', [])
+  when: inventory_hostname in groups.get('idrac_boot_settings', [])
   tags: [idrac_bios]
 
-- name: Reconcile the reviewed complete persistent R640 boot order
+- name: Reconcile the reviewed complete persistent boot order
   ansible.builtin.import_tasks: settings_order.yml
-  when: inventory_hostname in groups.get('idrac_r640', [])
+  when: inventory_hostname in groups.get('idrac_boot_settings', [])
   tags: [idrac_boot_order]
 
 - name: Report independently verified stage convergence without implying skipped stages ran
@@ -23,9 +23,9 @@
       host: "{{ inventory_hostname }}"
       action: "{{ 'inspect' if ansible_check_mode else idrac_settings_action }}"
       manager_converged: "{{ idrac_settings_manager_converged | default('not_selected') }}"
-      bios_converged: "{{ idrac_settings_bios_result.converged | default('not_applicable' if idrac_model != 'R640' else 'not_selected') }}"
+      bios_converged: "{{ idrac_settings_bios_result.converged | default('not_selected' if inventory_hostname in groups.get('idrac_boot_settings', []) else 'not_applicable') }}"
       boot_order_converged: >-
         {{ idrac_settings_order_result.converged | default(
-             'not_applicable' if idrac_model != 'R640' else
+             'not_applicable' if inventory_hostname not in groups.get('idrac_boot_settings', []) else
              (false if not (idrac_settings_order_file.stat.exists | default(true)) else 'not_selected')) }}
   tags: [always]

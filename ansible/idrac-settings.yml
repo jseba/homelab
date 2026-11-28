@@ -21,6 +21,7 @@
       host: "{{ ansible_host }}"
       password: "{{ idrac_connection_password }}"
       service_tag: "{{ inventory_hostname[6:] }}"
+      model: "{{ idrac_model }}"
       system_uuid: "{{ idrac_system_uuid }}"
       nic: "{{ idrac_boot_nic }}"
       mac: "{{ idrac_boot_mac }}"

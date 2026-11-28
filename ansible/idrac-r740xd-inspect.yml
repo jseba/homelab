@@ -1,0 +1,24 @@
+---
+- name: Inspect iDRAC hardware for storage server provisioning
+  hosts: idrac-8ZP4N83
+  connection: local
+  become: false
+  gather_facts: false
+  module_defaults:
+    ansible.builtin.uri:
+      method: GET
+      url_username: "{{ idrac_admin_user }}"
+      url_password: "{{ idrac_credentials[inventory_hostname].admin_password }}"
+      force_basic_auth: true
+      use_proxy: false
+      use_netrc: false
+      follow_redirects: none
+      validate_certs: "{{ idrac_validate_certs }}"
+      ca_path: "{{ idrac_ca_path | default(omit) }}"
+      return_content: true
+      timeout: 30
+  tasks:
+    - name: Import only the read-only hardware inspection
+      ansible.builtin.import_role:
+        name: idrac
+        tasks_from: r740xd_inspect

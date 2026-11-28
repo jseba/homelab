@@ -17,16 +17,19 @@ dedicated inventory explicitly; the default inventory is the router inventory.
 | Playbook | Ownership | Selection |
 |---|---|---|
 | `idrac.yml` | Accounts through `idrac_user`; separate initial read-only baseline capture | `idrac_users` (normal run), `idrac_baseline` (explicit only) |
-| `idrac-settings.yml` | Reviewed Manager settings on all iDRACs; BIOS and persistent order on R640s only | `idrac_manager`, `idrac_bios`, `idrac_boot_order` |
-| `idrac-boot.yml` | R640 inspection and explicit one-time overrides/power | `idrac_boot_action` |
+| `idrac-settings.yml` | Reviewed Manager settings on all iDRACs; BIOS and persistent order for `idrac_boot_settings` | `idrac_manager`, `idrac_bios`, `idrac_boot_order` |
+| `idrac-boot.yml` | Boot inspection for `idrac_boot_settings`; one-time HTTP boot for `idrac_talos_enrollment`; BIOS Setup operations for R640s | `idrac_boot_action` |
 | `idrac-storage.yml` | Explicit R640 RAID0 inspection/create-only policy, initially three hosts | `idrac_storage_action=inspect` (default) or `apply` |
+| `idrac-r740xd-inspect.yml` | Read-only hardware discovery for `idrac-8ZP4N83` | That host only; no apply action |
 
 Entrypoints are isolated: settings, boot and storage do **not** reconcile
 accounts; settings and boot never create arrays. All plays are local, without
 become, serial one, and stop on an error. The canonical `idrac-inventory.yml`
-defines the flat `idracs.hosts` records and references R640s in `idrac_r640`;
-never duplicate credentials or omit incomplete hosts.
-R740XDs are excluded from BIOS, boot-order, host-power and storage operations.
+defines the flat `idracs.hosts` records and references R640s in `idrac_r640`.
+`idrac_boot_settings` includes `idrac_r640` and the opted-in `idrac-8ZP4N83`.
+`idrac_talos_enrollment` separately selects hosts eligible for the shared
+Talos RAM image and explicit one-time HTTP operations. The other R740xd is
+in neither group. RAID0 and BIOS Setup operations retain their R640 scope.
 
 Install the pinned dependencies when preparing a controller:
 
@@ -148,11 +151,11 @@ reads and reports sanitized desired/current differences and actual convergence;
 it never stages changes, deletes jobs, arms overrides, or resets a host.
 Even `idrac_settings_action=apply` remains read-only with `--check`.
 
-The repository-local `kosmos.idrac.idrac_settings` module owns each R640 BIOS
-or persistent-order lifecycle. The existing tags, inventory variables and
-reviewed order files still select the work; Manager reconciliation remains a
-separate, immediate stage. The module reports the observed diff, exact job
-ID when known, reset-attempt flag and independently verified convergence.
+The repository-local `kosmos.idrac.idrac_settings` module owns each selected
+host's BIOS or persistent-order lifecycle. The tags, inventory variables and
+reviewed order files select the work; Manager reconciliation remains separate.
+The module reports the observed diff, exact job ID when known, reset-attempt
+flag and independently verified convergence.
 
 ```sh
 just ansible-playbook -i idrac-inventory.yml idrac-settings.yml --limit "$host"
@@ -174,11 +177,11 @@ Matching steady state skips mutation modules and resets.
 `idrac_settings_http_boot` defaults to boolean `false`. Ordinary settings
 maintenance never writes a network-boot override: it requires the current
 override to be `Disabled` before reboot-required staging/power and preserves
-normal persistent disk-first boot. Only explicit RAM enrollment opts in with
-`"idrac_settings_http_boot":true`, for both BIOS and order stages. HTTP is armed
-once before staging; the BIOS NoReboot SCP import must come after arming because
-a paused import blocks further configuration. A matching stage skips all
-writes, including HTTP arming and reset.
+normal persistent disk-first boot. Only explicit R640 RAM enrollment opts in
+with `"idrac_settings_http_boot":true`, for both BIOS and order stages. HTTP is
+armed once before staging; the BIOS NoReboot SCP import must come after arming
+because a paused import blocks further configuration. A matching stage skips
+all writes, including HTTP arming and reset.
 
 For reviewed ordinary BIOS maintenance with an authorized normal disk boot:
 
@@ -259,12 +262,12 @@ reset. If enrollment prearmed HTTP once in that case, the explicit final
 just to test a matching stage or to manufacture a configuration job.
 
 Dell's HDD placeholder does not guarantee a disk entry when no partition/boot
-target exists. The R640 group explicitly opts into `idrac_boot_allow_diskless:
-true`; otherwise absent disks/placeholder fail closed. HTTP-only order is
-allowed only under that opt-in, never by creating RAID volumes, partitions, or
-boot IDs. When disks appear or IDs change, rediscover and explicitly review a
-new complete disk-first file **before later disk boot**. Existing HTTP-only
-files do not guarantee priority for future disks.
+target exists. The R640 group and `idrac-8ZP4N83` explicitly opt into
+`idrac_boot_allow_diskless: true`; otherwise absent disks/placeholder fail
+closed. HTTP-first order with no disk entry is allowed only under that opt-in,
+never by creating RAID volumes, partitions, or boot IDs. When disks appear or
+IDs change, rediscover and explicitly review a new complete disk-first file.
+An older order does not guarantee priority for future disks.
 
 ### Job identity, staging, and failure policy
 
@@ -279,6 +282,11 @@ OpenManage's local-file route, without creating a temporary file or delegating
 the wait. The public collection module's `import_buffer` route in 11.0.0
 omits `ShutdownType`. There is no full SCP export/import, Storage/ALL
 component, or preview-based storage mutation.
+
+The registry payload must match the active BIOS `AttributeRegistry` ID
+and explicitly mark every changed key writable. Dell's generic registry
+metadata may point to the canonical `Bios/BiosRegistry` URI; its payload
+still has to match the active ID exactly.
 
 The returned **new** import JID is bound to that run's changed payload and
 preexisting queue identities. Before explicit power, the healthy import must
@@ -304,12 +312,16 @@ reconcile the exact known submission before any reset, deletion, or restaging.
 
 Persistent order stages only the reviewed complete `BootOrder` list, with no
 implicit reset. The module validates any returned identity against independent
-queue and pending-state observations. Verified completed Dell `RID_…` reboot
-records count only as history; only exact `JID_…` configuration jobs can be
-owned. If the order persists immediately, require freshly read actual order
+queue and pending-state observations. A Dell `RID_…` with its exact OEM URI,
+`RebootNoForce` or `RebootForce`, and `RebootCompleted` at 100% counts only as
+history; only an exact configuration `JID_…` can be owned. If the order
+persists immediately, require freshly read actual order
 and clean pending state; do not reboot just to manufacture a job. After a
 reset, require the Dell Job and matching Task to finish successfully at 100%,
 then reread actual values and require pending state clear.
+
+Order jobs match pending OEM entries to live entries by unique `Id`, not
+`Name`, which can repeat for drives behind the same HBA.
 
 Exact recovery controls are exceptional operator requests, not generic bypasses:
 
@@ -332,7 +344,9 @@ automatically retry forcefully, or reset other hosts.
 
 ## One-time boot and host power
 
-The boot entrypoint defaults to GET-only `inspect`. Explicit actions are:
+The boot entrypoint defaults to GET-only `inspect`. HTTP actions require
+`idrac_talos_enrollment` membership; BIOS Setup actions remain R640-only.
+Use an exact `--limit` for a one-host operation. Explicit actions are:
 
 | `idrac_boot_action` | Effect |
 |---|---|
@@ -362,6 +376,173 @@ and using `reset_type: none`. Host power uses `redfish_powerstate`, never the
 BMC/factory-reset `idrac_reset` module, with no force fallback. Inspect any
 Dell-generated override job rather than bypassing active-job guards. An accepted
 power request is not proof of reboot completion or successful enrollment.
+
+## R740xd storage-host provisioning draft
+
+The first step for `idrac-8ZP4N83` is a GET-only inspection:
+
+```sh
+just ansible-playbook -i idrac-inventory.yml idrac-r740xd-inspect.yml
+```
+
+The play verifies the service tag, UUID and model, then resolves the primary
+MAC `78:ac:44:10:4a:86` to exactly one advertised NIC FQDD. Review the
+controller and drive inventory, existing virtual volume links, BIOS boot mode,
+and current boot references. Confirm the expected HBA330 Mini exposes drives
+directly by reconciling iDRAC drive serials with host block devices. Missing
+controller mode or volume links do not prove pass-through. This play does not
+change settings, arm boot, or change enrollment eligibility.
+Talos machine configuration owns the boot volume.
+
+This host also opts into the standard disk-first firmware policy, with HTTP
+Device 1 on the verified primary NIC as fallback. Its `idrac_talos_enrollment`
+membership advertises the same generic Talos RAM image as the R640s, without
+installing or allocating the host in Omni. Use normal boot during settings
+maintenance. Do not arm HTTP with the settings playbook.
+
+Inspect and review BIOS changes first, then apply with the explicitly
+authorized graceful restart and no HTTP override:
+
+```sh
+host=idrac-8ZP4N83
+just ansible-playbook -i idrac-inventory.yml idrac-settings.yml --limit "$host" \
+  --tags idrac_bios -e '{"idrac_settings_action":"apply"}' --check
+just ansible-playbook -i idrac-inventory.yml idrac-settings.yml --limit "$host" \
+  --tags idrac_bios -e '{"idrac_settings_action":"apply","idrac_allow_reboot":true}'
+just ansible-playbook -i idrac-inventory.yml idrac-boot.yml --limit "$host"
+```
+
+Only after reviewing the fresh complete boot references, save the reviewed
+order and run the `idrac_boot_order` stage with the same check/apply gates.
+An old CentOS or openSUSE reference is not evidence of a bootable disk. Review
+the actual order again once the Talos installer creates its UEFI entries.
+
+| Previously observed bays | Drives | Intended host storage |
+|---|---|---|
+| 2–3 | 2 × Intel/HPE LK0800GEYMU, 800 GB | Boot: one whole-disk RAID1 managed by Talos `RAIDArrayConfig`. |
+| 8–13 | 6 × HGST/Hitachi 1.6 TB | `r04-hgst`: three striped ZFS mirrors. |
+| 16–19 | 4 × Toshiba PX05SRB384, 3.84 TB | Not in a pool. Leave untouched pending replacement. |
+| 0–1 | 2 × Intel SSDSC2KB24, 240 GB | `r04-intel`: one ZFS mirror. |
+
+Match serials and use persistent host device IDs, not `/dev/sdX` names or model
+strings alone. Bays 12–13 previously reported the OEM model `HUSMM141CLAR1600`.
+
+### Talos boot RAID1 layout draft
+
+The deployed R640s report Talos v1.14.5. This draft preserves the standard
+Talos UEFI partition roles on a single logical system disk, not the capacity
+of the R640's hardware RAID0. Use the installer defaults below rather than
+cloning a partition table.
+
+| Member | Serial | Whole-device path |
+|---|---|---|
+| Bay 2 | `BTHC5492071D800NGN` | `/dev/disk/by-id/wwn-0x55cd2e404c15f707` |
+| Bay 3 | `BTHC552301Y4800NGN` | `/dev/disk/by-id/wwn-0x55cd2e404c17fbc0` |
+
+Both members are 800,166,076,416 bytes (745.2 GiB), with 512-byte logical
+and 4096-byte physical sectors. A read-only `wipefs --no-act` and
+`blkid -p` pass found no recognizable signatures on the 12 intended disks
+or the existing partition nodes on bays 2 and 11. Neither parent reported a
+partition table; those nodes appeared stale. No MD arrays were active. The
+excluded Toshiba bays 18–19 were not probed. GRML was used only for this
+read-only inspection, not for provisioning.
+
+The [machine-scoped Talos patch](../omni/patches/idrac-8ZP4N83-boot-raid.yaml)
+uses `RAIDArrayConfig` to select the two whole disks by exact WWID, create
+one RAID1 named `boot` with **MD metadata 1.0**, and load the `raid1` kernel
+module via `KernelModuleConfig`. The [Talos v1.14 boot design][talos-raid-boot]
+places the MD superblocks at the end of the members so UEFI can see the GPT
+and EFI partition at the front. Do not prepartition the members, create
+independent ESPs, or substitute MD metadata 1.2. The installer writes one
+GPT **to the assembled array**, with about 745.2 GiB usable before
+partitioning:
+
+| Talos volume | Default size | Purpose |
+|---|---|---|
+| `EFI` | ~1 GB | FAT ESP with systemd-boot and the Talos UKIs, visible on each member |
+| `META` | ~1 MB | Talos metadata |
+| `STATE` | ~100 MB | Persistent machine configuration and state |
+| `EPHEMERAL` | Remainder | Node runtime data; no ZFS pool members on the boot array |
+
+The [Talos disk layout][talos-boot-layout] owns the exact sizes and offsets.
+Before a later install:
+
+1. Verify the R740xd service tag and UUID in Talos maintenance mode.
+   Confirm the two `Disk` WWIDs in the patch match only the intended boot
+   drives. Talos reports the serials in symlinks on this HBA but does not
+   populate `disk.serial`.
+2. Set the machine's `MachineInstallDiskConfig` to the exact MD symlink
+   selector in the [storage worker runbook](../omni/README.md#r740xd-onboarding).
+   If the array is absent, [Omni must report no match][omni-md-install]
+   rather than select a disk automatically. Do not allocate the host yet.
+3. On Omni v1.13.3, apply the two Talos documents as a machine-scoped
+   `ConfigPatch` named `500-r740xd-8zp4n83-boot-raid-bootstrap`, with only
+   `omni.sidero.dev/machine: <verified UUID>` as the scope label. The
+   [maintenance controller][omni-maintenance-patch] applies them on the
+   running RAM image without installing Talos. Talos writes MD metadata to
+   the two selected disks. Do not include `UnattendedInstallConfig` or a full
+   machine config. Verify `MDArrayStatus` reports `boot` as `ready`, RAID1
+   with metadata `1.0`, both exact members, and an idle sync; verify that
+   `MachineInstallDiskStatus` selects the array, not a member or Auto.
+   If maintenance patching is unavailable, the alternative is a private
+   UEFI RAM ISO with both documents and the approved SideroLink documents
+   together in the [Imager embedded config][talos-embedded-config]. Do not
+   modify the generic enrollment image.
+4. Before production, prove a normal cold boot from each member alone,
+   the expected degraded array, and a healthy resync after restoring both.
+   Repeat the boot checks after an installer upgrade and review the real
+   Dell boot entries before changing persistent order.
+
+An MD `clean` state alone does not prove both ESPs can boot. [Talos issue
+#14872][talos-raid-esp] records ESP divergence caused by writes outside MD.
+Talos v1.14 also does not support failed-member replacement through machine
+configuration or `talosctl`. Rehearse the recovery or reinstall procedure
+with the data drives excluded before using this mirror in production.
+
+[talos-raid-boot]: https://docs.siderolabs.com/talos/v1.14/configure-your-talos-cluster/storage-and-disk-management/raid#boot-from-a-raid1-array
+[talos-boot-layout]: https://docs.siderolabs.com/talos/v1.14/configure-your-talos-cluster/storage-and-disk-management/disk-management/layout#disk-layout
+[omni-md-install]: https://docs.siderolabs.com/omni/omni-cluster-setup/select-the-install-disk
+[omni-maintenance-patch]: https://github.com/siderolabs/omni/blob/v1.13.3/internal/backend/runtime/omni/controllers/omni/maintenance_config_status.go#L509-L549
+[talos-embedded-config]: https://docs.siderolabs.com/talos/v1.14/platform-specific-installations/boot-assets#example-adding-embedded-machine-configuration-with-imager
+[talos-raid-esp]: https://github.com/siderolabs/talos/issues/14872
+
+### ZFS pools for LINSTOR
+
+On `talos-pju-r04`, each row is a separate two-drive mirror vdev. Device
+paths are `/dev/disk/by-id/wwn-0x` followed by the WWN below.
+
+| Pool | Paired bays | WWNs |
+|---|---|---|
+| `r04-intel` | 0, 1 | `55cd2e414fded1df`, `55cd2e414fded542` |
+| `r04-hgst` | 8, 10 | `5000cca050b8a934`, `5000cca050bd4ffc` |
+| `r04-hgst` | 9, 12 | `5000cca050b8dd98`, `5000cca050163140` |
+| `r04-hgst` | 11, 13 | `5000cca050bd3cf4`, `5000cca050ad7224` |
+
+Use the installed Talos ZFS tools from a short-lived `talosctl debug`
+container in the `inmem` namespace, pinned to an amd64 image digest.
+Run `/usr/local/sbin/zpool` and `/usr/local/sbin/zfs` through
+`nsenter -t 1 -m -r --` to use the host mount namespace and root. Preview
+any pool creation or expansion with `-n`; do not force disk use. To expand
+`r04-hgst`, add another two-drive mirror, not a standalone disk. Losing
+both members of any pair loses the pool.
+
+The pools use `ashift=12`, `cachefile=none`, and `autotrim=off`.
+The Talos ZFS extension service scans devices at startup to import pools
+without a cache file. Root and `linstor` parent datasets do not mount;
+LINSTOR creates the zvols. The parent datasets inherit `compression=lz4`
+and `sync=standard`. Keep DRBD data and metadata flushes enabled.
+
+For sparse zvols, register `r04-intel/linstor` and `r04-hgst/linstor` as
+existing `zfsThinPool.zPool` backends in the
+[Piraeus satellite configuration][r04-piraeus-pools], without
+`source.hostDevices`. Monitor free space before overcommitting. The
+satellite needs compatible ZFS userspace tools as well as the Talos kernel
+modules. Follow the [Piraeus Talos guide][r04-piraeus-talos] for DRBD module
+loading and test PVC provisioning before tuning zvol block size. These two
+pools are on the same host and cannot provide a second diskful replica.
+
+[r04-piraeus-pools]: https://piraeus.io/docs/stable/reference/linstorsatelliteconfiguration/#specstoragepools
+[r04-piraeus-talos]: https://piraeus.io/docs/stable/how-to/talos/
 
 ## Explicit R640 RAID0 storage
 
@@ -492,8 +673,9 @@ still requires a separately authorized apply.
 
 ## HTTP boot constraints and enrollment evidence
 
-The router allowlist derives from R640 **host NIC** MACs, not iDRAC MACs. Router
-deployments must load both inventories explicitly; do not alter global defaults:
+The router allowlist uses **host NIC** MACs from `idrac_talos_enrollment`,
+not iDRAC MACs. It includes the R640s and `idrac-8ZP4N83`; image selection
+does not depend on model. Load both inventories explicitly:
 
 ```sh
 just ansible-playbook -i inventory.yml -i idrac-inventory.yml router.yml \
@@ -540,8 +722,8 @@ success, stale console frames, module success, or local checks alone are not boo
 Leave successful machines powered on; do not test disk priority by booting an
 unknown existing disk OS.
 
-For already enrolled R640s, see the [Omni machine-class runbook](../omni/README.md)
-for identity labels, placement policy, and reviewed `omnictl` apply.
+For enrolled servers, see the [Omni cluster runbook](../omni/README.md) for
+explicit machine membership and reviewed template changes.
 
 ## Verified takeover and recovery archive
 

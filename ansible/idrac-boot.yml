@@ -1,6 +1,9 @@
 ---
-- name: Inspect Dell R640 boot state or request an explicit one-time boot
-  hosts: idrac_r640
+- name: Inspect boot settings or request an explicit one-time boot
+  hosts: >-
+    {{ {'inspect': 'idrac_boot_settings',
+        'arm_http': 'idrac_talos_enrollment',
+        'boot_once': 'idrac_talos_enrollment'}.get(idrac_boot_action | default('inspect'), 'idrac_r640') }}
   connection: local
   become: false
   gather_facts: false

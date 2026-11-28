@@ -10,7 +10,9 @@
       - idrac_connection_password is string
       - idrac_connection_password | length > 0
       - lookup('ansible.builtin.env', 'IDRAC_X_AUTH_TOKEN') | length == 0
-      - idrac_model == 'R640'
+      - >-
+        (idrac_boot_selected_action == 'boot_once' and inventory_hostname in groups.get('idrac_talos_enrollment', [])) or
+        (idrac_boot_selected_action == 'firmware_setup' and inventory_hostname in groups.get('idrac_r640', []) and idrac_model == 'R640')
     quiet: true
   no_log: true
   diff: false
@@ -29,7 +31,7 @@
   ansible.builtin.assert:
     that:
       - idrac_power_system | idrac_identity_valid(inventory_hostname)
-      - idrac_power_system.json.Model == 'PowerEdge R640'
+      - idrac_power_system.json.Model | lower == ('PowerEdge ' ~ idrac_model) | lower
       - idrac_power_system.json.UUID | lower == idrac_system_uuid | lower
       - idrac_power_system.json.Id == 'System.Embedded.1'
       - (idrac_power_system.json | idrac_path) == '/redfish/v1/Systems/System.Embedded.1'

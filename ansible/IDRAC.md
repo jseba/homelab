@@ -532,6 +532,14 @@ without a cache file. Root and `linstor` parent datasets do not mount;
 LINSTOR creates the zvols. The parent datasets inherit `compression=lz4`
 and `sync=standard`. Keep DRBD data and metadata flushes enabled.
 
+The [r04 memory patch](../omni/patches/talos-pju-r04-memory.yaml) belongs to
+this machine only. It caps ARC at 32 GiB when the ZFS module loads and sets
+the kubelet's `systemReserved.memory` to 36 GiB (ARC plus 4 GiB for other
+host memory). This reservation reduces Pod allocatable memory; it does not
+pin ARC pages. After applying the patch and rebooting in a maintenance
+window, verify `c_max` in `/proc/spl/kstat/zfs/arcstats` and
+`Node.status.allocatable.memory`, then confirm both pools reimported.
+
 For sparse zvols, register `r04-intel/linstor` and `r04-hgst/linstor` as
 existing `zfsThinPool.zPool` backends in the
 [Piraeus satellite configuration][r04-piraeus-pools], without

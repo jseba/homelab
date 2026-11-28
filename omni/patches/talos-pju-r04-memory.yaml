@@ -1,0 +1,11 @@
+apiVersion: v1alpha1
+kind: KernelModuleConfig
+name: zfs
+parameters:
+  - zfs_arc_max=34359738368
+---
+apiVersion: v1alpha1
+kind: KubeletConfig
+config:
+  systemReserved:
+    memory: 36Gi

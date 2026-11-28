@@ -13,10 +13,6 @@ router_wan_dhcp_pd_request: true             # source wan dhcp6-ia-pd-len=8 (/56
                                              # `ia_pd 1 -` requests PD, assigns to NOTHING, and a
                                              # missing PD never blocks ia_na (staging upstream).
 # --- routes -----------------------------------------------------------------
-router_static_routes:
-  - dest: 10.0.0.0/8
-    via: 172.16.255.1                        # source: staticroutes via gateway LAN_2
-    label: lan2
 router_tailscale_net4: 100.64.0.0/10         # host return routes via tailscale jail
 router_tailscale_net6: fd7a:115c:a1e0::/48   # (FreeBSD tailscale has no automatic SNAT)
 router_tailscale_snat_lan: true              # source: tailscale disableSNAT=0 (SNAT ON);

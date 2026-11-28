@@ -15,7 +15,7 @@ LAN_V4="{{ router_lan_address }}"
 LAN_V4_LEN="{{ router_lan_prefix }}"
 LAN_V6="{{ router_lan_ipv6 }}"
 LAN_V6_LEN="{{ router_lan_ipv6_prefix }}"
-ROUTES4="{% for r in router_static_routes %}{{ r.dest }}|{{ r.via }} {% endfor %}{{ router_tailscale_net4 }}|{{ router_jail_tailscale_ipv4 }}"
+ROUTE4="{{ router_tailscale_net4 }}|{{ router_jail_tailscale_ipv4 }}"
 ROUTE6="{{ router_tailscale_net6 }}|{{ router_jail_tailscale_ipv6 }}"
 STATUS_DIR="/var/db/freebsd_router"
 STATUS="$STATUS_DIR/activation.status"
@@ -124,7 +124,18 @@ ensure_route6() {
         step "route $dest via $via" route add -inet6 "$dest" "$via"
     fi
 }
-for r in $ROUTES4; do ensure_route4 "$r"; done
+# Withdraw only the retired managed static route, not a default, more
+# specific route, or a route to the same prefix through a different gateway.
+withdraw_lan2_route() {
+    routes=$(netstat -rn -f inet) || return
+    if printf '%s\n' "$routes" |
+        awk '$1 == "10.0.0.0/8" && $2 == "172.16.255.1" && $3 ~ /S/ { found = 1 } END { exit !found }'
+    then
+        route -n -4 delete -net 10.0.0.0/8 172.16.255.1
+    fi
+}
+step "withdraw retired LAN_2 route" withdraw_lan2_route
+ensure_route4 "$ROUTE4"
 ensure_route6 "$ROUTE6"
 
 # --- packet filter -----------------------------------------------------------

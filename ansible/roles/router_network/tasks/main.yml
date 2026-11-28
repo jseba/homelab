@@ -48,7 +48,7 @@
       - key: pflog_enable
         value: "YES"
       - key: static_routes
-        value: "{{ ((router_static_routes | map(attribute='label') | list) + ['ts4']) | join(' ') }}"
+        value: ts4
       - key: route_ts4
         value: "-net {{ router_tailscale_net4 }} {{ router_jail_tailscale_ipv4 }}"
       - key: ipv6_static_routes
@@ -84,13 +84,11 @@
     path: /etc/rc.conf
     regexp: '^ifconfig_DEFAULT='
     state: absent
-- name: Apply static route definitions
+- name: Remove retired LAN_2 static route from rc.conf
   ansible.builtin.lineinfile:
     path: /etc/rc.conf
-    regexp: "^route_{{ item.label }}="
-    line: 'route_{{ item.label }}="-net {{ item.dest }} {{ item.via }}"'
-    create: true
-  loop: "{{ router_static_routes }}"
+    regexp: '^route_lan2='
+    state: absent
 - name: Apply bridge filtering sysctls (PF sees LAN once, on the bridge)
   ansible.builtin.lineinfile:
     path: /etc/sysctl.conf

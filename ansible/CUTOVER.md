@@ -111,7 +111,7 @@ bastille list
 cat /var/db/freebsd_router/activation.status
 ```
 
-Expect the production LAN addresses on `bridge0` and the LAN member on that bridge. Expect an ISP WAN lease and default route on `vtnet0`. Expect PF enabled, LAN-to-WAN NAT rules, and a completed activation. Verify the configured `10.0.0.0/8` route via `172.16.255.1` and Tailscale return routes via its jail. Verify enabled jails are running at their production addresses. Inspect service status inside each enabled jail, for example:
+Expect the production LAN addresses on `bridge0` and the LAN member on that bridge. Expect an ISP WAN lease and default route on `vtnet0`. Expect PF enabled, LAN-to-WAN NAT rules, and a completed activation. Verify Tailscale return routes via its jail. After the approved router change, verify that the retired `10.0.0.0/8` route via `172.16.255.1` is absent from the IPv4 routing table and `route_lan2` is absent from `/etc/rc.conf`. Verify enabled jails are running at their production addresses. Inspect service status inside each enabled jail, for example:
 
 ```sh
 bastille cmd dnsmasq service dnsmasq status
@@ -127,7 +127,7 @@ From a dual-stack client, inspect the IPv6 address, default route, and DNS. Expe
 
 Query the gateway over UDP and TCP for `vm1.int.jseba.dev`; expect `172.16.228.1`. Query an external name and expect a public answer. Query a known filtered name and compare the result with the approved AdGuard policy. Repeat DNS over IPv6. The intended path is gateway port 53 redirect to AdGuard, local zones to dnsmasq, and public recursion through Unbound. Verify an ordinary LAN client can reach an external IPv4 service through NAT. Verify the required IPv6 Internet path separately. If Plex remote access is required, verify TCP `32400` from an external client reaches `172.16.48.1`.
 
-Verify `10.0.0.0/8` destinations and the existing authentication route work from a LAN client. Verify the existing `idp.jseba.dev` and wildcard authentication records resolve as expected. If Kanidm is enabled, query `sso.jseba-auth.dev` for both jail addresses and open `https://sso.jseba-auth.dev/` from the LAN. Expect a valid certificate and the intended service. Port 443 redirects to the jail backend on 8443; this is not a WAN exposure. Verify login with an authorized test account without recording credentials.
+From a LAN client, verify the existing `idp.jseba.dev` and wildcard authentication records resolve as expected. If Kanidm is enabled, query `sso.jseba-auth.dev` for both jail addresses and open `https://sso.jseba-auth.dev/` from the LAN. Expect a valid certificate and the intended service. Port 443 redirects to the jail backend on 8443; this is not a WAN exposure. Verify login with an authorized test account without recording credentials.
 
 Verify the target Tailscale node is authenticated and its approved `172.16.0.0/12` and exit-node advertisements match the maintenance decision. From an authorized tailnet client, reach a LAN service and exercise the exit node if enabled. Verify return traffic works and the source does not advertise conflicting routes. Verify APs still reach the source Omada controller and remain connected. Do not judge the new controller migration in this phase.
 

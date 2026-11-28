@@ -1,68 +1,67 @@
 # Omni cluster lifecycle
 
-The classes select **already enrolled** Dell PowerEdge R640s. Omni allocates
-and installs them when a cluster references those classes. The R740xd and
-any control-plane migration are separate operations.
+[`cluster.sops.yaml`](cluster.sops.yaml) is the desired Omni cluster template.
+The `ControlPlane` and `Workers` documents list explicit Omni machine UUIDs.
+Each member has a `Machine` document for install targets, labels and
+machine-specific patches. Keep shared properties in the machine set and
+cluster defaults in `Cluster`. Labels do not allocate machines.
 
-| User label | Source | Purpose |
-|---|---|---|
-| `kosmos/manufacturer` | Redfish `ComputerSystem.Manufacturer`, normalized to `dell` | Both selectors |
-| `kosmos/model` | iDRAC inventory, checked against Redfish `ComputerSystem.Model`, normalized to `poweredge-r640` | Both selectors |
-| `kosmos/placement` | `omni_placement` in the [iDRAC inventory](../ansible/idrac-inventory.yml) | Control plane requires `control-plane`; workers must not have that value |
+Use the enrolled Omni machine UUID, not an IP address, MAC, or iDRAC service
+tag. Compare it with the [iDRAC inventory](../ansible/idrac-inventory.yml) and
+live `MachineStatus` before adding or replacing a member. Treat UUIDs as
+private hardware identifiers; keep them in the encrypted template.
 
-Omni's machine UUID is required as the resource ID, not a new label. UUID
-matching and service-tag checks stay in the [iDRAC inventory and Redfish
-preflight](../ansible/idrac-inventory.yml). The three labels above are the
-entire allowlist: no service tags, serials, addresses, MACs, or free-form labels.
-[`machine-classes.yaml`](machine-classes.yaml) has one AND selector per class.
-An enrolled, verified R640 without a placement label matches the worker class.
-Both classes still require Dell and PowerEdge R640 labels. An unenrolled server gets no labels.
+## Migration from class allocation
 
-These R640s use firmware SMBIOS UUIDs. All four inventory UUIDs encode their
-Dell service tags; they are hardware identifiers, not credentials. Keep the
-inventory access-restricted. Do not duplicate UUIDs in placement policy or
-commit generated manifests. A reboot or Talos reinstall does not change the
-firmware UUID. Verify it after a board replacement or an
-[explicit Talos UUID override](https://github.com/siderolabs/talos/issues/7694).
+The template records the existing one R640 control-plane member and five R640
+workers in their current sets. It keeps the live R640 volume and uplink
+patches at worker-set scope. The repository no longer reconciles standalone
+`MachineLabels` or `MachineClass` resources.
 
-## Review placement policy
+**Do not sync this conversion to a populated class-based set.** [Omni
+v1.13.3 rejects changing its allocation mode][omni-mode-guard], even with
+exactly the same UUIDs. A native diff is not proof that the backend will
+allow the transition. The wrapper reports the blocking sets in preview and
+refuses apply while any such set has members.
 
-Use the pinned development environment (`omnictl`, `ansible-playbook`, Mike
-Farah `yq`, and Python 3), existing SOPS access, and your current Omni login.
-A read such as `omnictl get machinestatus` will prompt for browser login if the
-cached key has expired. Use the same Omni context and account throughout.
+Keep live classes and members in place until there is a supported cutover
+or a separately reviewed replacement plan. Do not empty class-based sets
+just to bypass this check: [removing a member can wipe its disks][omni-scale].
+This is especially risky for the single control-plane member. Do not delete
+the old live classes while any machine set references them.
 
-After checking the current Omni inventory, set `omni_placement: control-plane`
-on exactly one R640 inventory host. Omit `omni_placement` on workers. The
-designated control plane must be connected in maintenance mode and available
-to Omni before initial allocation, with a selectable disk reported by
-`MachineInstallDiskStatus`. Once assigned, verify it by its machine UUID,
-target cluster, and control-plane role; it is no longer `available`. Review the
-install target before creating the cluster. PSU telemetry is advisory.
+[omni-mode-guard]: https://github.com/siderolabs/omni/blob/v1.13.3/internal/backend/runtime/omni/validations/machine_set.go#L126-L150
+[omni-scale]: https://docs.siderolabs.com/omni/cluster-management/scale-your-cluster/scale-a-cluster-up-or-down
 
-PXE-booted nodes can remain in maintenance mode. [Omni installs Talos on
-allocation to the cluster](https://docs.siderolabs.com/omni/omni-cluster-setup/select-the-install-disk);
-an existing UEFI disk boot entry and a standalone Talos install are not
-prerequisites. Verify persistent boot as part of cluster provisioning, not
-class creation. The initial mapping reserves one interim R640 for the control
-plane; the other verified R640s are worker candidates.
+## R740xd onboarding
 
-The repo owns the full `MachineLabels` resource, and the UI is a view.
-Preview omits the retired `kosmos/service-tag` key and stops on other unapproved
-existing keys. Review their removal explicitly rather than adopting their values.
-If preflight flags stale placement on an unverifiable machine, halt provisioning
-and review explicit removal from its actual label source before retrying. A
-failed preview does not quarantine the machine or change anything in Omni.
+The `ssd-storage` Workers set is deliberately empty. It preserves the
+cluster extensions and adds `siderolabs/zfs` because extensions at machine-set
+scope replace the cluster list. The shared patch loads the ZFS kernel
+module; it does not provision data pools.
+
+[`r740xd-machine.sops.yaml`](r740xd-machine.sops.yaml) is the deferred Machine
+document, not an input to normal template sync. It carries the layout label,
+the WWID-scoped boot RAID1 patch and an `install.diskSelector` matching only
+`/dev/disk/by-id/md-name-talos:boot`. The [boot RAID1 runbook](../ansible/IDRAC.md#talos-boot-raid1-layout-draft)
+uses a machine-scoped bootstrap patch on the generic RAM image and sets the
+same selector in `MachineInstallDiskConfig` before allocating the machine.
+Never use Auto or select an array member.
+
+For an approved installation, first verify that `MDArrayStatus` is `ready`
+and `MachineInstallDiskStatus` selects the mirror. Then move the decrypted
+`Machine` document into `cluster.sops.yaml` via its SOPS editor and add its
+UUID to `ssd-storage.machines` in the same edit. After verifying that the
+installed node's active config contains the template-managed RAID and
+kernel module documents, remove `500-r740xd-8zp4n83-boot-raid-bootstrap` so
+the temporary machine-scoped patch doesn't override the cluster template.
 
 ## Validate, preview, apply, verify
 
-[`cluster.sops.yaml`](cluster.sops.yaml) is the desired Omni cluster template,
-including any per-machine documents that reference hardware UUIDs. Edit it
-with `just sops omni/cluster.sops.yaml`. Keep sensitive patch values inline
-in this encrypted template; the ordinary YAML in `patches/` is for
-non-sensitive patches. The generic class definitions do not contain hardware
-IDs and stay in plaintext. The existing iDRAC inventory remains a separate,
-access-restricted Ansible input.
+Use the pinned development environment and current Omni login for previews.
+Edit the encrypted template with `just sops edit omni/cluster.sops.yaml`.
+Keep nonsecret reusable patches in `omni/patches/` and private values and
+machine UUIDs in SOPS.
 
 ```sh
 just omni-cluster
@@ -71,26 +70,19 @@ just omni-cluster your-omni-context apply
 just omni-cluster your-omni-context verify
 ```
 
-`validate` decrypts and checks the template offline. The default `preview`
-checks identity, placement, disk readiness where needed, and drift in both
-machine resources and cluster configuration. `verify` checks persisted
-classes, labels, selector membership, and cluster template drift, then
-reports current cluster status without waiting. It does not require a
-provisioned control plane to become unassigned again.
+`validate` decrypts and checks the template offline. `preview` shows the
+native Omni diff and any migration blockers. `verify` checks the persisted
+template and reports cluster status without waiting.
 
-`apply` requires an interactive review of both diffs and typing `apply`. It
-stages the input again, checks for drift, applies only changed classes and
-labels, then runs native template sync if the cluster template changed.
-The recheck ignores only timestamps generated for resources not yet created.
-If it stops, it lists the changed input or review files and shows any changes
-to the reviewed diffs. It does not print the decrypted input files.
-Template sync can remove resources shown as deleted. Do not edit Omni
-concurrently; apply and sync are not one transaction.
+`apply` requires a review of the diff and typing `apply`. It revalidates the
+staged template and live diff before sync, ignoring only timestamps generated
+for newly created resources. Template sync can remove resources shown as
+deleted. Do not edit Omni concurrently or use raw template sync to bypass
+the migration guard.
 
 Decrypted files, staged patches, and diffs stay in a private temporary
 directory and are removed on exit. Do not publish preview or verification
 output: it can contain machine UUIDs and decrypted patch values.
 
-If the plan changed, review the new plan rather than applying it. If a write
-partly succeeds or Omni has not reconciled labels yet, inspect live state
-before proceeding.
+If the plan changed or a write partly succeeded, inspect live state and
+review a new preview before proceeding.

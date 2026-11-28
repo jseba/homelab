@@ -48,19 +48,11 @@ template_diff() {
 
 preview() {
     local stage=$1
-    local cluster
-    cluster=$(yq -er 'select(.kind == "Cluster") | .name' "$stage/cluster.yaml")
-    python3 "$omni_dir/scripts/machine-classes.py" preview --context "$context" --cluster "$cluster" \
-        --apply-file "$stage/changes.yaml" --review-file "$stage/classes.diff" >/dev/null
-    echo "Comparing the cluster template with live Omni configuration..." >&2
     template_diff "$stage" > "$stage/cluster.diff"
 }
 
 verify() {
     local stage=$1
-    local cluster
-    cluster=$(yq -er 'select(.kind == "Cluster") | .name' "$stage/cluster.yaml")
-    python3 "$omni_dir/scripts/machine-classes.py" verify --context "$context" --cluster "$cluster"
     echo "Verifying cluster template configuration..." >&2
     template_diff "$stage" > "$stage/verify.diff"
     if [[ -s "$stage/verify.diff" ]]; then
@@ -72,6 +64,39 @@ verify() {
     "${cli[@]}" cluster template status --wait=0s -f "$stage/cluster.yaml"
 }
 
+check_class_migration() {
+    local cluster
+    cluster=$(yq -er 'select(.kind == "Cluster") | .name' "$1/cluster.yaml")
+    echo "Checking live machine set allocation..." >&2
+    "${cli[@]}" get machinesets --selector "omni.sidero.dev/cluster=$cluster" -o json > "$work/machine-sets.json"
+    "${cli[@]}" get machinesetnodes --selector "omni.sidero.dev/cluster=$cluster" -o json > "$work/machine-set-nodes.json"
+    blocked_sets=$(jq -nr --slurpfile sets "$work/machine-sets.json" \
+        --slurpfile nodes "$work/machine-set-nodes.json" '
+        def resources: [ .[] | if type == "array" then .[] else . end ];
+        ($sets | resources) as $sets |
+        ($nodes | resources) as $nodes |
+        if (all($sets[]; type == "object" and
+            (.metadata.id | type == "string" and length > 0) and
+            (.spec | type == "object")) | not) then
+            error("invalid MachineSet response")
+        elif (all($nodes[]; type == "object" and
+            (.metadata.labels["omni.sidero.dev/machine-set"] |
+                type == "string" and length > 0)) | not) then
+            error("invalid MachineSetNode response")
+        else
+            $sets[] |
+            select(.spec.machineallocation != null or .spec.machineclass != null) |
+            .metadata.id as $id |
+            select(any($nodes[]; .metadata.labels["omni.sidero.dev/machine-set"] == $id)) |
+            $id
+        end
+    ')
+    if [[ -n "$blocked_sets" ]]; then
+        printf '\nMigration required: populated class-based machine sets cannot be switched to manual allocation by template sync:\n%s\n' "$blocked_sets" >&2
+        echo "No migration or sync was performed." >&2
+    fi
+}
+
 reviewed=$work/reviewed
 echo "Decrypting and validating the cluster template..." >&2
 stage_template "$reviewed"
@@ -81,17 +106,20 @@ case "$action" in
 esac
 
 preview "$reviewed"
-cat "$reviewed/classes.diff"
 if [[ -s "$reviewed/cluster.diff" ]]; then
     printf '\nCluster template changes:\n'
     cat "$reviewed/cluster.diff"
 else
     printf '\nCluster template unchanged.\n'
 fi
+check_class_migration "$reviewed"
 if [[ "$action" == preview ]]; then
     exit
 fi
-if [[ ! -s "$reviewed/changes.yaml" && ! -s "$reviewed/cluster.diff" ]]; then
+if [[ -n "$blocked_sets" ]]; then
+    exit 1
+fi
+if [[ ! -s "$reviewed/cluster.diff" ]]; then
     echo "No changes to apply."
     verify "$reviewed"
     exit
@@ -103,23 +131,6 @@ if ! IFS= read -r answer || [[ "$answer" != apply ]]; then
     exit 1
 fi
 
-echo "Rechecking the approved inputs and live configuration..." >&2
-current=$work/current
-stage_template "$current"
-preview "$current"
-if ! drift=$(cd "$work" && diff -qr reviewed current); then
-    printf '%s\n' "$drift" >&2
-    for review in classes.diff cluster.diff; do
-        diff -u -L "reviewed $review" -L "current $review" \
-            "$reviewed/$review" "$current/$review" >&2 || :
-    done
-    echo "Plan or live state changed. Review a fresh preview; nothing applied." >&2
-    exit 1
-fi
-if [[ -s "$reviewed/changes.yaml" ]]; then
-    echo "Applying changed machine labels and classes..." >&2
-    "${cli[@]}" apply -f "$reviewed/changes.yaml"
-fi
 if [[ -s "$reviewed/cluster.diff" ]]; then
     echo "Synchronizing the reviewed cluster template..." >&2
     "${cli[@]}" cluster template sync -f "$reviewed/cluster.yaml"

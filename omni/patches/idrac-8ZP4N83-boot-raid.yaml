@@ -1,0 +1,12 @@
+apiVersion: v1alpha1
+kind: RAIDArrayConfig
+name: boot
+level: raid1
+metadata: "1.0"
+provisioning:
+  volumeSelector:
+    match: disk.wwid in ["naa.55cd2e404c15f707", "naa.55cd2e404c17fbc0"]
+---
+apiVersion: v1alpha1
+kind: KernelModuleConfig
+name: raid1

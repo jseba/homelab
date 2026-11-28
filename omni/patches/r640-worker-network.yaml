@@ -1,0 +1,12 @@
+apiVersion: v1alpha1
+kind: LinkAliasConfig
+name: r640-uplink
+selector:
+  match: >-
+    (link.bus_path == "0000:19:00.0" && link.driver == "mlx5_core") ||
+    (link.bus_path == "0000:1a:00.0" && link.driver == "mlx5_core")
+---
+apiVersion: v1alpha1
+kind: DHCPv4Config
+name: r640-uplink
+clientIdentifier: mac

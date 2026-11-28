@@ -30,6 +30,10 @@ ansible-galaxy *args:
 omni-cluster context=OMNICONTEXT action="preview":
     @bash omni/scripts/cluster.sh "$@"
 
+# Compare the pinned clients to the running Omni instance and selected Talos nodes.
+cli-versions-check omni-context talos-context +nodes:
+    @bash omni/scripts/cli-versions-check.sh "$@"
+
 # Manage Kanidm identities with OpenTofu.
 tofu-kanidm *args:
     @bash tofu/kanidm/tofu.sh "$@"

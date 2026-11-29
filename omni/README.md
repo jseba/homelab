@@ -56,6 +56,58 @@ installed node's active config contains the template-managed RAID and
 kernel module documents, remove `500-r740xd-8zp4n83-boot-raid-bootstrap` so
 the temporary machine-scoped patch doesn't override the cluster template.
 
+## Storage VLAN host pilot
+
+The template stages two machine-scoped Talos patches after the
+[switch pilot](../ansible/README.md#storage-vlan-pilot). Both use VLAN 240 at
+MTU 1500. Neither configures DHCP, a gateway, or a resolver on the VLAN.
+Kubernetes continues to select node IPs from `172.16.0.0/16`.
+Adding a VLAN disables Talos's implicit DHCP. The R740xd patch explicitly
+keeps DHCPv4 on `ens6f1np1` with its existing MAC client identifier and
+route metric. The R640 already has explicit DHCP on `r640-uplink`.
+
+| Host | VLAN interface | Storage address |
+| --- | --- | --- |
+| `talos-yl7-iyo` (R740xd storage) | `ens6f1np1.240` | `192.168.240.10/28` |
+| `talos-x9q-80x` (R640 client) | `eno1np0.240` on `r640-uplink` | `192.168.240.11/28` |
+
+Preview the [Cilium node override](cilium/storage-vlan-240.yaml) first:
+
+```sh
+kubectl --context sebalabs-kosmos-a apply --server-side --dry-run=server \
+  -f omni/cilium/storage-vlan-240.yaml
+```
+
+It allows VLAN 240 through the uplinks' Cilium BPF filter on the two pilot
+nodes only. It excludes the VLAN interfaces from Cilium's native device list
+without turning off automatic detection for the existing uplinks.
+The switch trunk group remains the L2 isolation boundary.
+
+After approval, apply the same file without `--dry-run=server`. Restart only
+the Cilium agent Pod on `talos-x9q-80x`, then on `talos-yl7-iyo`. For each,
+wait for the replacement Pod to be Ready before proceeding. Verify the
+three override keys in `/tmp/cilium/config-map` and check
+`cilium-dbg status --verbose` for the existing uplink and the absence of the
+storage interface. Do not restart the full DaemonSet. The
+[per-node override](https://docs.cilium.io/en/v1.20/configuration/per-node-config/)
+is independent of the already-applied Omni one-time manifest.
+
+Once both agents are ready with the override, run
+`just omni-cluster sebalabs preview` before syncing Talos. Expect exactly two
+new machine-scoped `ConfigPatch` resources.
+
+After apply, confirm both nodes retain their management IPs and default routes
+and stay Ready. Verify the VLAN interfaces, addresses and connected route
+using Talos. Once both VLAN interfaces exist, restart the same two agents
+serially again. Cilium's [startup filter](https://docs.cilium.io/en/v1.20/configuration/vlan-802.1q/)
+can compile the bypass for the parent uplink only after the tagged interface
+exists. Verify both agents are Ready and still exclude the storage interfaces,
+then test source-bound TCP and 1472-byte IPv4 DF ping in both directions.
+To roll back the Talos stage, remove only these two patch references and
+review the two corresponding patch deletions before sync.
+To roll back Cilium after the host VLANs are gone, delete the node override
+and restart the same two agent Pods serially.
+
 ## Operator CLI versions
 
 Devenv pins the official Sidero `omnictl` and `talosctl` release binaries by

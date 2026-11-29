@@ -9,4 +9,8 @@
   vars:
     ansible_persistent_log_messages: false
   roles:
-    - switch_baseline
+    - role: switch_baseline
+      tags: [always]
+    - role: switch_vlans
+      when: switch_vlans_pilot is defined
+      tags: [never, switch_vlans]

@@ -11,6 +11,8 @@ devenv.local.yaml
 
 # Ansible runtime files and local secret inputs.
 *.retry
+/ansible/collections/ansible_collections/*
+!/ansible/collections/ansible_collections/kosmos/
 /ansible/secrets.yml
 /ansible/*.local.yml
 

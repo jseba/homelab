@@ -14,3 +14,9 @@ all:
           ansible_host: 172.16.255.2
         arista-7050s:
           ansible_host: 172.16.255.1
+          switch_vlans_pilot:
+            id: 240
+            name: DRBD_PILOT
+            ports:
+              - Ethernet21 # talos-yl7-iyo, R740xd storage
+              - Ethernet25 # talos-x9q-80x, R640 pilot client

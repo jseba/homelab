@@ -1,0 +1,51 @@
+---
+- name: Validate isolated VLAN input
+  ansible.builtin.assert:
+    that:
+      - switch_vlans_pilot is mapping
+      - switch_vlans_pilot.id is integer
+      - switch_vlans_pilot.id >= 2 and switch_vlans_pilot.id <= 4094
+      - switch_vlans_pilot.name is match('^[A-Za-z0-9_-]{1,32}$')
+      - switch_vlans_pilot.ports is sequence and switch_vlans_pilot.ports is not string
+      - switch_vlans_pilot.ports | length >= 2
+      - switch_vlans_pilot.ports | unique | list | length == switch_vlans_pilot.ports | length
+      - switch_vlans_pilot.ports | reject('match', '^Ethernet[1-9][0-9]*(/[1-9][0-9]*)?$') | list | length == 0
+    fail_msg: Specify a VLAN ID other than 1, a name, and at least two distinct Ethernet ports.
+
+- name: Derive the EOS trunk group and allowed VLANs
+  ansible.builtin.set_fact:
+    switch_vlans_group: "KOSMOS_VLAN_{{ switch_vlans_pilot.id }}"
+    switch_vlans_allowed: "1,{{ switch_vlans_pilot.id }}"
+
+- name: Render the candidate for config ownership checks
+  ansible.builtin.set_fact:
+    switch_vlans_fragment: "{{ lookup('ansible.builtin.template', 'pilot.j2') }}"
+
+- name: Read and validate the pre-change switch state
+  ansible.builtin.include_tasks: snapshot.yml
+  vars:
+    switch_vlans_postcheck: false
+
+- name: Apply the isolated VLAN as one configuration session
+  arista.eos.eos_config:
+    content: "{{ switch_vlans_fragment }}"
+    diff_against: session
+    save_when: never
+  become: true
+  become_method: enable
+  register: switch_vlans_candidate
+
+- name: Read and validate the committed switch state
+  ansible.builtin.include_tasks: snapshot.yml
+  vars:
+    switch_vlans_postcheck: true
+  when: not ansible_check_mode
+
+- name: Save the verified configuration
+  arista.eos.eos_config:
+    save_when: modified
+  become: true
+  become_method: enable
+  when:
+    - not ansible_check_mode
+    - switch_vlans_candidate.changed

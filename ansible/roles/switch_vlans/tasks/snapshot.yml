@@ -1,0 +1,70 @@
+---
+- name: Read running configuration and live VLAN and port state
+  arista.eos.eos_command:
+    commands:
+      - show running-config
+      - command: show vlan
+        output: json
+      - command: "show interfaces {{ switch_vlans_pilot.ports | join(',') }} switchport"
+        output: json
+  become: true
+  become_method: enable
+  register: switch_vlans_snapshot
+  no_log: true
+
+- name: Classify the live VLAN and port configuration
+  vars:
+    vlan_id: "{{ switch_vlans_pilot.id | string }}"
+    vlan_header: "vlan {{ vlan_id }}"
+    vlan_table: "{{ switch_vlans_snapshot.stdout[1].vlans }}"
+  ansible.builtin.set_fact:
+    switch_vlans_live_vlan: "{{ vlan_table.get(vlan_id, {}) }}"
+    switch_vlans_live_ports: "{{ switch_vlans_snapshot.stdout[2].switchports }}"
+    switch_vlans_native_active: "{{ vlan_table['1'].status == 'active' }}"
+    switch_vlans_native_members: "{{ vlan_table['1'].interfaces.keys() | list }}"
+    switch_vlans_svi_exists: "{{ switch_vlans_snapshot.stdout[0] is search('(?im)^interface Vlan' ~ vlan_id ~ '(?:[ \\t]|$)') }}"
+    switch_vlans_group_count: "{{ switch_vlans_snapshot.stdout[0] | regex_findall('(?m)^ +(?:switchport )?trunk group ' ~ switch_vlans_group ~ '$') | length }}"
+    switch_vlans_live_block: "{{ switch_vlans_snapshot.stdout[0] | regex_search('(?m)^' ~ vlan_header ~ '$(?:\\n [^\\n]*)*') | default('', true) }}"
+    switch_vlans_expected_block: "{{ switch_vlans_fragment | regex_search('(?m)^' ~ vlan_header ~ '$(?:\\n [^\\n]*)*') }}"
+  no_log: true
+
+- name: Reject a routed or conflicting VLAN and verify native VLAN membership
+  ansible.builtin.assert:
+    that:
+      - not switch_vlans_svi_exists
+      - switch_vlans_native_active
+      - switch_vlans_pilot.ports | difference(switch_vlans_native_members) | length == 0
+      - >-
+        (not switch_vlans_postcheck and not switch_vlans_live_vlan and not switch_vlans_live_block and
+         switch_vlans_group_count == 0)
+        or
+        (switch_vlans_live_vlan and switch_vlans_live_vlan.name == switch_vlans_pilot.name and
+         switch_vlans_live_vlan.status == 'active' and
+         (switch_vlans_live_vlan.interfaces.keys() | list | sort) == (switch_vlans_pilot.ports | sort) and
+         switch_vlans_group_count == (1 + switch_vlans_pilot.ports | length) and
+         (switch_vlans_live_block.splitlines() | sort) == (switch_vlans_expected_block.splitlines() | sort))
+    fail_msg: The storage VLAN is not absent or owned and isolated, or its ports are missing from native VLAN 1.
+
+- name: Verify each pilot port is pristine access or in the exact isolated trunk state
+  vars:
+    header: "interface {{ item }}"
+    section_pattern: "(?m)^{{ header }}$(?:\\n [^\\n]*)*"
+    live: "{{ switch_vlans_snapshot.stdout[0] | regex_search(section_pattern) | default('', true) }}"
+    expected: "{{ switch_vlans_fragment | regex_search(section_pattern) | default('', true) }}"
+    live_port: "{{ switch_vlans_live_ports[item] }}"
+    info: "{{ live_port.switchportInfo }}"
+  ansible.builtin.assert:
+    that:
+      - live_port.enabled
+      - info.accessVlanId == 1
+      - info.trunkingNativeVlanId == 1
+      - info.dynamicTrunkGroups | length == 0
+      - >-
+        (not switch_vlans_live_vlan and live.splitlines() == [header] and info.mode == 'access' and
+         info.trunkAllowedVlans == 'ALL' and info.staticTrunkGroups == [])
+        or
+        (switch_vlans_live_vlan and (live.splitlines() | sort) == (expected.splitlines() | sort) and
+         info.mode == 'trunk' and info.trunkAllowedVlans == switch_vlans_allowed and
+         info.staticTrunkGroups == [switch_vlans_group])
+    fail_msg: "{{ item }} is not in the expected VLAN 1 access or isolated trunk state."
+  loop: "{{ switch_vlans_pilot.ports }}"

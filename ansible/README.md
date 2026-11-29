@@ -31,10 +31,10 @@ runbook below. Ordinary enrollment/settings/boot runs never create arrays.
 console before updating it. Do not bypass host-key checking.
 
 For adoption, the following preparation does not authorize contacting or
-modifying a switch. Install the pinned collections with
-`just ansible-galaxy collection install -r requirements.yml`. If the dedicated
-key does not already exist, create it on the controller without overwriting
-an existing private or public key:
+modifying a switch. Install the pinned collections beside the playbook with
+`just ansible-galaxy collection install -r requirements.yml -p collections`.
+If the dedicated key does not already exist, create it on the controller
+without overwriting an existing private or public key:
 
 ```sh
 umask 077
@@ -69,6 +69,38 @@ configuration, or falls back to `admin`. It does not prove a new recovery
 password or serial login. Add future management roles after the baseline in
 `switch.yml`. The explicitly scoped bootstrap and recovery rotation entrypoints
 remain separate and reuse the relevant baseline checks.
+
+### Storage VLAN pilot
+
+The opt-in `switch_vlans` role uses `switch_vlans_pilot` from
+`switch-inventory.yml`. On `arista-7050s` it adds VLAN 240 (`DRBD_PILOT`) to
+Ethernet21 (R740xd) and Ethernet25 (R640). Those ports retain untagged native
+VLAN 1 and accept only VLANs 1 and 240. An EOS trunk group confines VLAN 240
+to these two ports, excluding even inter-switch trunks that allow all VLANs.
+It does not change the 7010T, add a routed VLAN interface, or change the
+router, PXE, Talos, or Cilium.
+
+Install the pinned collections beside the playbook so they take precedence
+over user-wide versions. Older `ansible.netcommon` imports
+`remove_internal_keys`, which is absent in ansible-core 2.21; older
+`arista.eos` does not support the configuration fragment used by this role.
+From the repository root:
+
+```sh
+devenv shell -- just ansible-galaxy collection install -r requirements.yml -p collections
+devenv shell -- just ansible-playbook -i switch-inventory.yml switch.yml \
+  --limit arista-7050s --tags switch_vlans --check --diff
+```
+
+The baseline runs first. The dry run uses an EOS configuration session and
+aborts it rather than committing or saving it. Run without `--check` only
+after separate approval, with console access, the verified port map, and no
+other configuration writer. Changing access ports to trunks can briefly
+interrupt the untagged path. Apply verifies the storage and native VLAN
+membership before saving. A failed post-check leaves the change unsaved;
+inspect running state before any retry. To roll back, return the two pilot
+ports to their saved VLAN 1 access configuration and remove VLAN 240 if it
+has no other consumers. Verify both existing links before saving.
 
 ### Bootstrap
 

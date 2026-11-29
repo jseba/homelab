@@ -1,0 +1,9 @@
+vlan {{ switch_vlans_pilot.id }}
+   name {{ switch_vlans_pilot.name }}
+   trunk group {{ switch_vlans_group }}
+{% for port in switch_vlans_pilot.ports %}
+interface {{ port }}
+   switchport mode trunk
+   switchport trunk allowed vlan {{ switch_vlans_allowed }}
+   switchport trunk group {{ switch_vlans_group }}
+{% endfor %}

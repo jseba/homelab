@@ -5,3 +5,22 @@ name: zfs
 apiVersion: v1alpha1
 kind: KernelModuleConfig
 name: raid1
+---
+apiVersion: v1alpha1
+kind: VolumeConfig
+name: EPHEMERAL
+provisioning:
+  diskSelector:
+    match: system_disk && '/dev/disk/by-id/md-name-talos:boot' in disk.symlinks
+  maxSize: 200GB
+  grow: false
+---
+apiVersion: v1alpha1
+kind: UserVolumeConfig
+name: local-path
+volumeType: partition
+provisioning:
+  diskSelector:
+    match: system_disk && '/dev/disk/by-id/md-name-talos:boot' in disk.symlinks
+  minSize: 100GB
+  grow: true

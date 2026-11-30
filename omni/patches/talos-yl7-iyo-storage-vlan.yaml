@@ -1,4 +1,9 @@
 apiVersion: v1alpha1
+kind: HostnameConfig
+hostname: talos-yl7-iyo
+auto: off
+---
+apiVersion: v1alpha1
 kind: KubeNodeConfig
 nodeIP:
   validSubnets:

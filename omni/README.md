@@ -56,6 +56,22 @@ installed node's active config contains the template-managed RAID and
 kernel module documents, remove `500-r740xd-8zp4n83-boot-raid-bootstrap` so
 the temporary machine-scoped patch doesn't override the cluster template.
 
+The [SSD worker patch](patches/r740xd-ssd-storage-worker.yaml) caps
+`EPHEMERAL` at 200 GB and allocates the remaining space to Local Path on
+the same boot mirror. Talos does not shrink an existing XFS partition.
+Before a reset, drain the worker, confirm no claims or attachments depend
+on it, export the LINSTOR metadata off-node, and record both ZFS pool
+GUIDs. On Omni-managed Talos, a direct `EPHEMERAL` reset may be denied.
+Use the [managed worker removal and re-enrollment][omni-wipe] only after
+confirming the reset targets reside on the boot mirror and the install
+selector still resolves to it. It resets `STATE` as well as `EPHEMERAL`.
+Do not wipe user disks. The machine-scoped network patch pins the
+R740xd hostname so wiping `STATE` does not change its LINSTOR identity.
+Verify the mirror, both volume mounts, pool GUIDs and Piraeus I/O before
+enabling Local Path or scheduling storage workloads.
+
+[omni-wipe]: https://docs.siderolabs.com/omni/cluster-management/wipe-a-machine
+
 ## Storage VLAN on workers
 
 The [switch configuration](../ansible/README.md#storage-vlan-on-workers)
@@ -186,6 +202,52 @@ To roll back the Talos stage, remove only these two patch references and
 review the two corresponding patch deletions before sync.
 To roll back Cilium after the host VLANs are gone, delete the node override
 and restart the same two agent Pods serially.
+
+## Local Path Provisioner
+
+[`local-path-ssd`](local-path/storage.yaml) is a non-default, `Retain`
+StorageClass for workloads with their own replication. It provisions
+node-affine `local` PVs after a consumer is scheduled. It is not shared
+storage, does not enforce the PVC's requested size, and does not move
+data when a node fails. Monitor free bytes and inodes on each worker.
+
+The five R640 workers have about 1.4 TB each on the XFS `u-local-path`
+partition (`/dev/sda5`). The R740xd allocates about 598 GB on its boot
+mirror. Both layouts mount the volume at `/var/mnt/local-path`. The
+control plane and HDD-storage worker are excluded. Do not put local claims
+on `/var` or shrink live partitions to admit a node. None of this changes
+`piraeus-hgst`.
+
+From the repo root in `devenv shell`, verify Talos `VolumeStatus` and
+`MountStatus` before initializing the marker and applying the manifest:
+
+```sh
+k() { kubectl --context sebalabs-kosmos-a "$@"; }
+yq -N 'select(.kind == "Namespace")' omni/local-path/storage.yaml | k apply --server-side -f -
+sh omni/local-path/mark-ssd.sh sebalabs-kosmos-a \
+  talos-87f-5l9 talos-ckb-axc talos-h5q-d7w talos-nr3-a2u talos-x9q-80x
+# Set this from the R740xd's ready u-local-path VolumeStatus location after
+# checking that its parent is the boot mirror and MountStatus shows XFS.
+sh omni/local-path/mark-ssd.sh sebalabs-kosmos-a "talos-yl7-iyo=$r740xd_local_path_device"
+k apply --server-side --dry-run=server -f omni/local-path/storage.yaml
+k apply --server-side -f omni/local-path/storage.yaml
+k -n local-path-storage rollout status deploy/local-path-provisioner
+```
+
+Only `local-path-storage` permits the helper's host bind mount. Do not
+grant workload users rights to create Pods or edit the ConfigMap there.
+Setup and teardown require the dedicated XFS mount and its root-owned
+marker. Keep the default flat PVC path; the helper mounts only the
+immediate parent directory. The local volume plugin does not recreate
+missing volume directories. After maintenance or a reboot, confirm the
+Talos mount and marker before returning a worker to workloads.
+
+To add a worker, verify its dedicated device and marker before adding it
+to both the ConfigMap allowlist and the StorageClass topology.
+For validation, schedule a disposable RWO filesystem PVC on each added
+node and check that the PV is `local`, its node affinity is correct, and
+data survives a pod remount. Reclaim only the test PVs explicitly; workload
+PVC deletion leaves retained data on disk.
 
 ## Operator CLI versions
 

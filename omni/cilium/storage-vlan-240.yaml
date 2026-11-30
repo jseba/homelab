@@ -11,6 +11,10 @@ spec:
         values:
           - talos-yl7-iyo
           - talos-x9q-80x
+          - talos-h5q-d7w
+          - talos-87f-5l9
+          - talos-ckb-axc
+          - talos-nr3-a2u
   defaults:
     # Exclude the VLAN links, not their parent uplinks; keep detecting other devices.
     devices: "!ens6f1np1.240 !eno1np0.240"

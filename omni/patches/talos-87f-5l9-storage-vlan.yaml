@@ -1,0 +1,24 @@
+apiVersion: v1alpha1
+kind: KubeNodeConfig
+nodeIP:
+  validSubnets:
+    - 172.16.0.0/16
+---
+apiVersion: v1alpha1
+kind: VLANConfig
+name: eno1np0.240
+parent: r640-uplink
+vlanID: 240
+mtu: 1500
+addresses:
+  - address: 192.168.240.13/28
+---
+apiVersion: v1alpha1
+kind: KernelModuleConfig
+name: drbd
+parameters:
+  - usermode_helper=disabled
+---
+apiVersion: v1alpha1
+kind: KernelModuleConfig
+name: drbd_transport_tcp

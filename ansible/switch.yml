@@ -12,5 +12,5 @@
     - role: switch_baseline
       tags: [always]
     - role: switch_vlans
-      when: switch_vlans_pilot is defined
+      when: switch_storage_vlan is defined
       tags: [never, switch_vlans]

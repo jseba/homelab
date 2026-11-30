@@ -2,24 +2,24 @@
 - name: Validate isolated VLAN input
   ansible.builtin.assert:
     that:
-      - switch_vlans_pilot is mapping
-      - switch_vlans_pilot.id is integer
-      - switch_vlans_pilot.id >= 2 and switch_vlans_pilot.id <= 4094
-      - switch_vlans_pilot.name is match('^[A-Za-z0-9_-]{1,32}$')
-      - switch_vlans_pilot.ports is sequence and switch_vlans_pilot.ports is not string
-      - switch_vlans_pilot.ports | length >= 2
-      - switch_vlans_pilot.ports | unique | list | length == switch_vlans_pilot.ports | length
-      - switch_vlans_pilot.ports | reject('match', '^Ethernet[1-9][0-9]*(/[1-9][0-9]*)?$') | list | length == 0
+      - switch_storage_vlan is mapping
+      - switch_storage_vlan.id is integer
+      - switch_storage_vlan.id >= 2 and switch_storage_vlan.id <= 4094
+      - switch_storage_vlan.name is match('^[A-Za-z0-9_-]{1,32}$')
+      - switch_storage_vlan.ports is sequence and switch_storage_vlan.ports is not string
+      - switch_storage_vlan.ports | length >= 2
+      - switch_storage_vlan.ports | unique | list | length == switch_storage_vlan.ports | length
+      - switch_storage_vlan.ports | reject('match', '^Ethernet[1-9][0-9]*(/[1-9][0-9]*)?$') | list | length == 0
     fail_msg: Specify a VLAN ID other than 1, a name, and at least two distinct Ethernet ports.
 
 - name: Derive the EOS trunk group and allowed VLANs
   ansible.builtin.set_fact:
-    switch_vlans_group: "KOSMOS_VLAN_{{ switch_vlans_pilot.id }}"
-    switch_vlans_allowed: "1,{{ switch_vlans_pilot.id }}"
+    switch_vlans_group: "KOSMOS_VLAN_{{ switch_storage_vlan.id }}"
+    switch_vlans_allowed: "1,{{ switch_storage_vlan.id }}"
 
 - name: Render the candidate for config ownership checks
   ansible.builtin.set_fact:
-    switch_vlans_fragment: "{{ lookup('ansible.builtin.template', 'pilot.j2') }}"
+    switch_vlans_fragment: "{{ lookup('ansible.builtin.template', 'storage-vlan.j2') }}"
 
 - name: Read and validate the pre-change switch state
   ansible.builtin.include_tasks: snapshot.yml

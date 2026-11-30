@@ -72,17 +72,16 @@ remain separate and reuse the relevant baseline checks.
 
 ### Storage VLAN on workers
 
-The opt-in `switch_vlans` role uses `switch_vlans_pilot` from
-`switch-inventory.yml`. VLAN 240 (`DRBD_PILOT`) on `arista-7050s` carries
-DRBD over TCP for six storage nodes: Ethernet21 (`talos-yl7-iyo`),
-Ethernet23 (`talos-h5q-d7w`), Ethernet25 (`talos-x9q-80x`), Ethernet22
-(`talos-87f-5l9`), Ethernet24 (`talos-ckb-axc`), and Ethernet27
-(`talos-nr3-a2u`). The first three are existing members; the last three
-are the staged expansion. The `talos-rkz-x08` control plane stays off
-VLAN 240. The trunks retain untagged native VLAN 1 and accept only VLANs
-1 and 240. An EOS trunk group confines VLAN 240 to those ports, excluding
-inter-switch trunks even if they allow all VLANs. The role does not change
-the 7010T or add an SVI.
+The opt-in `switch_vlans` role uses `switch_storage_vlan` from
+`switch-inventory.yml`. VLAN 240 (`DRBD_STORAGE`) on `arista-7050s`
+carries DRBD over TCP for six storage nodes: Ethernet21
+(`talos-yl7-iyo`), Ethernet23 (`talos-h5q-d7w`), Ethernet25
+(`talos-x9q-80x`), Ethernet22 (`talos-87f-5l9`), Ethernet24
+(`talos-ckb-axc`), and Ethernet27 (`talos-nr3-a2u`). The `talos-rkz-x08`
+control plane stays off VLAN 240. The trunks retain untagged native VLAN 1
+and accept only VLANs 1 and 240. An EOS trunk group confines VLAN 240 to
+those ports, excluding inter-switch trunks even if they allow all VLANs.
+The role does not change the 7010T or add an SVI.
 
 Install the pinned collections beside the playbook so they take precedence
 over user-wide versions. Older `ansible.netcommon` imports
@@ -92,22 +91,22 @@ From the repository root:
 
 ```sh
 devenv shell -- just ansible-galaxy collection install -r requirements.yml -p collections
+```
+
+Preview the storage VLAN configuration:
+
+```sh
 devenv shell -- just ansible-playbook -i switch-inventory.yml switch.yml \
   --limit arista-7050s --tags switch_vlans --check --diff
 ```
 
-The baseline runs first. The dry run uses an EOS configuration session and
-aborts it rather than committing or saving it. Run without `--check` only
-after separate approval, with console access, the verified port map, and no
-other configuration writer. Changing access ports to trunks can briefly
-interrupt the untagged path. Apply verifies the storage and native VLAN
-membership before saving. A failed post-check leaves the change unsaved;
-inspect running state before any retry. For the expansion, expect only the
-three trunk conversions on Ethernet22, Ethernet24, and Ethernet27 in the
-check-mode diff; stop and investigate any other changes. To roll back the
-expansion, restore only those three ports to their original VLAN 1 access
-state and verify that VLAN 240 still has its original members Ethernet21,
-Ethernet23, and Ethernet25 before saving.
+The baseline runs first. The dry run aborts its EOS configuration session
+without committing or saving. Expect no diff on a converged switch. An
+unexpected VLAN name or conflicting configuration fails the ownership check.
+Apply reviewed changes only after separate approval, with console access, the
+verified port map, and no other configuration writer. Apply verifies storage
+and native VLAN membership before saving. A failed post-check leaves the
+change unsaved; inspect running state before any retry.
 
 ### Bootstrap
 

@@ -5,7 +5,7 @@
       - show running-config
       - command: show vlan
         output: json
-      - command: "show interfaces {{ switch_vlans_pilot.ports | join(',') }} switchport"
+      - command: "show interfaces {{ switch_storage_vlan.ports | join(',') }} switchport"
         output: json
   become: true
   become_method: enable
@@ -14,7 +14,7 @@
 
 - name: Classify the live VLAN and port configuration
   vars:
-    vlan_id: "{{ switch_vlans_pilot.id | string }}"
+    vlan_id: "{{ switch_storage_vlan.id | string }}"
     vlan_header: "vlan {{ vlan_id }}"
     vlan_table: "{{ switch_vlans_snapshot.stdout[1].vlans }}"
   ansible.builtin.set_fact:
@@ -34,16 +34,16 @@
     that:
       - not switch_vlans_svi_exists
       - switch_vlans_native_active
-      - switch_vlans_pilot.ports | difference(switch_vlans_native_members) | length == 0
+      - switch_storage_vlan.ports | difference(switch_vlans_native_members) | length == 0
       - >-
         (not switch_vlans_postcheck and not switch_vlans_live_vlan and not switch_vlans_live_block and
          switch_vlans_group_count == 0)
         or
-        (switch_vlans_live_vlan and switch_vlans_live_vlan.name == switch_vlans_pilot.name and
+        (switch_vlans_live_vlan and switch_vlans_live_vlan.name == switch_storage_vlan.name and
          switch_vlans_live_vlan.status == 'active' and
          switch_vlans_live_members | length > 0 and
-         switch_vlans_live_members | difference(switch_vlans_pilot.ports) | length == 0 and
-         (not switch_vlans_postcheck or switch_vlans_pilot.ports | difference(switch_vlans_live_members) | length == 0) and
+         switch_vlans_live_members | difference(switch_storage_vlan.ports) | length == 0 and
+         (not switch_vlans_postcheck or switch_storage_vlan.ports | difference(switch_vlans_live_members) | length == 0) and
          switch_vlans_group_count == (1 + switch_vlans_live_members | length) and
          (switch_vlans_live_block.splitlines() | sort) == (switch_vlans_expected_block.splitlines() | sort))
     fail_msg: The storage VLAN is not absent or owned and isolated, or its ports are missing from native VLAN 1.
@@ -71,4 +71,4 @@
          info.mode == 'trunk' and info.trunkAllowedVlans == switch_vlans_allowed and
          info.staticTrunkGroups == [switch_vlans_group])
     fail_msg: "{{ item }} is not in the expected VLAN 1 access or isolated trunk state."
-  loop: "{{ switch_vlans_pilot.ports }}"
+  loop: "{{ switch_storage_vlan.ports }}"

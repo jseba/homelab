@@ -1,7 +1,7 @@
-vlan {{ switch_vlans_pilot.id }}
-   name {{ switch_vlans_pilot.name }}
+vlan {{ switch_storage_vlan.id }}
+   name {{ switch_storage_vlan.name }}
    trunk group {{ switch_vlans_group }}
-{% for port in switch_vlans_pilot.ports %}
+{% for port in switch_storage_vlan.ports %}
 interface {{ port }}
    switchport mode trunk
    switchport trunk allowed vlan {{ switch_vlans_allowed }}

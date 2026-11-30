@@ -19,6 +19,7 @@
     vlan_table: "{{ switch_vlans_snapshot.stdout[1].vlans }}"
   ansible.builtin.set_fact:
     switch_vlans_live_vlan: "{{ vlan_table.get(vlan_id, {}) }}"
+    switch_vlans_live_members: "{{ vlan_table.get(vlan_id, {}).get('interfaces', {}).keys() | list }}"
     switch_vlans_live_ports: "{{ switch_vlans_snapshot.stdout[2].switchports }}"
     switch_vlans_native_active: "{{ vlan_table['1'].status == 'active' }}"
     switch_vlans_native_members: "{{ vlan_table['1'].interfaces.keys() | list }}"
@@ -40,12 +41,14 @@
         or
         (switch_vlans_live_vlan and switch_vlans_live_vlan.name == switch_vlans_pilot.name and
          switch_vlans_live_vlan.status == 'active' and
-         (switch_vlans_live_vlan.interfaces.keys() | list | sort) == (switch_vlans_pilot.ports | sort) and
-         switch_vlans_group_count == (1 + switch_vlans_pilot.ports | length) and
+         switch_vlans_live_members | length > 0 and
+         switch_vlans_live_members | difference(switch_vlans_pilot.ports) | length == 0 and
+         (not switch_vlans_postcheck or switch_vlans_pilot.ports | difference(switch_vlans_live_members) | length == 0) and
+         switch_vlans_group_count == (1 + switch_vlans_live_members | length) and
          (switch_vlans_live_block.splitlines() | sort) == (switch_vlans_expected_block.splitlines() | sort))
     fail_msg: The storage VLAN is not absent or owned and isolated, or its ports are missing from native VLAN 1.
 
-- name: Verify each pilot port is pristine access or in the exact isolated trunk state
+- name: Verify existing trunks and require pristine access on any port being added
   vars:
     header: "interface {{ item }}"
     section_pattern: "(?m)^{{ header }}$(?:\\n [^\\n]*)*"
@@ -60,10 +63,11 @@
       - info.trunkingNativeVlanId == 1
       - info.dynamicTrunkGroups | length == 0
       - >-
-        (not switch_vlans_live_vlan and live.splitlines() == [header] and info.mode == 'access' and
+        (not switch_vlans_postcheck and item not in switch_vlans_live_members and
+         live.splitlines() == [header] and info.mode == 'access' and
          info.trunkAllowedVlans == 'ALL' and info.staticTrunkGroups == [])
         or
-        (switch_vlans_live_vlan and (live.splitlines() | sort) == (expected.splitlines() | sort) and
+        (item in switch_vlans_live_members and (live.splitlines() | sort) == (expected.splitlines() | sort) and
          info.mode == 'trunk' and info.trunkAllowedVlans == switch_vlans_allowed and
          info.staticTrunkGroups == [switch_vlans_group])
     fail_msg: "{{ item }} is not in the expected VLAN 1 access or isolated trunk state."

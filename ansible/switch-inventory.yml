@@ -19,4 +19,8 @@ all:
             name: DRBD_PILOT
             ports:
               - Ethernet21 # talos-yl7-iyo, R740xd storage
-              - Ethernet25 # talos-x9q-80x, R640 pilot client
+              - Ethernet22 # talos-87f-5l9
+              - Ethernet23 # talos-h5q-d7w
+              - Ethernet24 # talos-ckb-axc
+              - Ethernet25 # talos-x9q-80x
+              - Ethernet27 # talos-nr3-a2u

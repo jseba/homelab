@@ -70,15 +70,19 @@ password or serial login. Add future management roles after the baseline in
 `switch.yml`. The explicitly scoped bootstrap and recovery rotation entrypoints
 remain separate and reuse the relevant baseline checks.
 
-### Storage VLAN pilot
+### Storage VLAN on workers
 
 The opt-in `switch_vlans` role uses `switch_vlans_pilot` from
-`switch-inventory.yml`. On `arista-7050s` it adds VLAN 240 (`DRBD_PILOT`) to
-Ethernet21 (R740xd) and Ethernet25 (R640). Those ports retain untagged native
-VLAN 1 and accept only VLANs 1 and 240. An EOS trunk group confines VLAN 240
-to these two ports, excluding even inter-switch trunks that allow all VLANs.
-It does not change the 7010T, add a routed VLAN interface, or change the
-router, PXE, Talos, or Cilium.
+`switch-inventory.yml`. VLAN 240 (`DRBD_PILOT`) on `arista-7050s` carries
+DRBD over TCP for six storage nodes: Ethernet21 (`talos-yl7-iyo`),
+Ethernet23 (`talos-h5q-d7w`), Ethernet25 (`talos-x9q-80x`), Ethernet22
+(`talos-87f-5l9`), Ethernet24 (`talos-ckb-axc`), and Ethernet27
+(`talos-nr3-a2u`). The first three are existing members; the last three
+are the staged expansion. The `talos-rkz-x08` control plane stays off
+VLAN 240. The trunks retain untagged native VLAN 1 and accept only VLANs
+1 and 240. An EOS trunk group confines VLAN 240 to those ports, excluding
+inter-switch trunks even if they allow all VLANs. The role does not change
+the 7010T or add an SVI.
 
 Install the pinned collections beside the playbook so they take precedence
 over user-wide versions. Older `ansible.netcommon` imports
@@ -98,9 +102,12 @@ after separate approval, with console access, the verified port map, and no
 other configuration writer. Changing access ports to trunks can briefly
 interrupt the untagged path. Apply verifies the storage and native VLAN
 membership before saving. A failed post-check leaves the change unsaved;
-inspect running state before any retry. To roll back, return the two pilot
-ports to their saved VLAN 1 access configuration and remove VLAN 240 if it
-has no other consumers. Verify both existing links before saving.
+inspect running state before any retry. For the expansion, expect only the
+three trunk conversions on Ethernet22, Ethernet24, and Ethernet27 in the
+check-mode diff; stop and investigate any other changes. To roll back the
+expansion, restore only those three ports to their original VLAN 1 access
+state and verify that VLAN 240 still has its original members Ethernet21,
+Ethernet23, and Ethernet25 before saving.
 
 ### Bootstrap
 

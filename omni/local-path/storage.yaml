@@ -1,0 +1,203 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: local-path-storage
+  labels:
+    # Helpers bind the dedicated Talos filesystem through hostPath.
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/audit: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: local-path-provisioner-service-account
+  namespace: local-path-storage
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: local-path-provisioner
+  namespace: local-path-storage
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, watch, create, patch, update, delete]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+  # The controller's readiness probe lists ConfigMaps in this namespace.
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: local-path-provisioner
+rules:
+  - apiGroups: [""]
+    resources: [nodes, persistentvolumeclaims, pods]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [persistentvolumes]
+    verbs: [get, list, watch, create, patch, update, delete]
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create, patch]
+  - apiGroups: [storage.k8s.io]
+    resources: [storageclasses]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: local-path-provisioner
+  namespace: local-path-storage
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: local-path-provisioner
+subjects:
+  - kind: ServiceAccount
+    name: local-path-provisioner-service-account
+    namespace: local-path-storage
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: local-path-provisioner
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: local-path-provisioner
+subjects:
+  - kind: ServiceAccount
+    name: local-path-provisioner-service-account
+    namespace: local-path-storage
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: local-path-config
+  namespace: local-path-storage
+data:
+  config.json: |
+    {
+      "nodePathMap": [
+        {"node": "talos-87f-5l9", "paths": ["/var/mnt/local-path"]},
+        {"node": "talos-ckb-axc", "paths": ["/var/mnt/local-path"]},
+        {"node": "talos-h5q-d7w", "paths": ["/var/mnt/local-path"]},
+        {"node": "talos-nr3-a2u", "paths": ["/var/mnt/local-path"]},
+        {"node": "talos-x9q-80x", "paths": ["/var/mnt/local-path"]},
+        {"node": "talos-yl7-iyo", "paths": ["/var/mnt/local-path"]}
+      ]
+    }
+  # Upstream mounts only the immediate parent of the default flat PVC directory.
+  # The marker is initialized independently on the verified XFS filesystem.
+  setup: &volume_script |
+    #!/bin/sh
+    set -eu
+    fail() { echo "Local Path: $*" >&2; exit 1; }
+    base=/var/mnt/local-path
+    marker=$base/.kosmos-local-path-ssd
+    vol=${VOL_DIR:?}
+    [ "${VOL_MODE:-}" = Filesystem ] || fail 'only filesystem volumes are supported'
+    [ "${vol%/*}" = "$base" ] || fail 'unexpected volume parent'
+    printf '%s\n' "${vol##*/}" | grep -Eq '^pvc-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}_[a-z0-9][a-z0-9.-]*_[a-z0-9][a-z0-9.-]*$' || fail 'unexpected volume directory name'
+    awk -v base="$base" '$5==base { ++n; for (i=7;i<=NF && $i!="-";i++) {} if ($4!="/" || $(i+1)!="xfs") bad=1 } END {exit !(n==1 && !bad)}' /proc/self/mountinfo ||
+      fail 'expected dedicated XFS mount'
+    [ ! -L "$marker" ] && [ -f "$marker" ] &&
+      [ "$(stat -c '%u:%g:%a' "$marker")" = 0:0:444 ] &&
+      printf 'kosmos-local-path-ssd-v1\n' | cmp -s - "$marker" || fail 'dedicated SSD filesystem marker missing or invalid'
+    [ ! -L "$vol" ] || fail 'volume directory must not be a symlink'
+    case ${0##*/} in
+      setup) mkdir -m 0777 -p -- "$vol" ;;
+      teardown) rm -rf -- "$vol" ;;
+      *) fail 'unknown volume operation' ;;
+    esac
+  teardown: *volume_script
+  helperPod.yaml: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: local-path-helper
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: helper-pod
+          image: docker.io/library/busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: local-path-provisioner
+  namespace: local-path-storage
+spec:
+  replicas: 1
+  # The upstream provisioner does not use leader election.
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: local-path-provisioner}
+  template:
+    metadata:
+      labels: {app: local-path-provisioner}
+    spec:
+      serviceAccountName: local-path-provisioner-service-account
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: local-path-provisioner
+          image: docker.io/rancher/local-path-provisioner:v0.0.37@sha256:e757967a5ec338f6a9b371c5a9688bedaa8c3578ea3dd4db329ea0084be0a86f
+          command: [/usr/bin/local-path-provisioner]
+          args: [start, --config, /etc/config/config.json, --helper-pod-file, /etc/config/helperPod.yaml]
+          env:
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef: {fieldPath: metadata.namespace}
+            - name: CONFIG_MOUNT_PATH
+              value: /etc/config
+          ports:
+            - {name: health, containerPort: 8080}
+          startupProbe:
+            httpGet: {path: /health, port: health}
+            periodSeconds: 5
+            failureThreshold: 12
+          livenessProbe:
+            httpGet: {path: /health, port: health}
+          readinessProbe:
+            httpGet: {path: /ready, port: health}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 25m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          volumeMounts:
+            - {name: config, mountPath: /etc/config, readOnly: true}
+      volumes:
+        - name: config
+          configMap: {name: local-path-config}
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: local-path-ssd
+  annotations:
+    defaultVolumeType: local
+provisioner: rancher.io/local-path
+reclaimPolicy: Retain
+volumeBindingMode: WaitForFirstConsumer
+allowedTopologies:
+  - matchLabelExpressions:
+      - key: kubernetes.io/hostname
+        values:
+          - talos-87f-5l9
+          - talos-ckb-axc
+          - talos-h5q-d7w
+          - talos-nr3-a2u
+          - talos-x9q-80x
+          - talos-yl7-iyo

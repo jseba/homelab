@@ -1,0 +1,19 @@
+apiVersion: piraeus.io/v1
+kind: LinstorNodeConnection
+metadata:
+  name: storage-vlan-240
+spec:
+  selector:
+    - matchLabels:
+        - key: kubernetes.io/hostname
+          op: In
+          values:
+            - talos-yl7-iyo
+            - talos-x9q-80x
+            - talos-h5q-d7w
+            - talos-87f-5l9
+            - talos-ckb-axc
+            - talos-nr3-a2u
+  paths:
+    - name: vlan-240
+      interface: storage

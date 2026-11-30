@@ -1,0 +1,87 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: talos-lvm-config
+  namespace: piraeus-datastore
+data:
+  lvm.conf: |
+    backup {
+      backup = 1
+      archive = 1
+    }
+---
+apiVersion: piraeus.io/v1
+kind: LinstorSatelliteConfiguration
+metadata:
+  name: talos-storage
+spec:
+  internalTLS:
+    secretName: linstor-satellite-internal-tls
+  ipFamilies: [IPv4]
+  podTemplate:
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      initContainers:
+        - name: drbd-shutdown-guard
+          $patch: delete
+        - name: drbd-module-loader
+          $patch: delete
+      volumes:
+        - name: run-systemd-system
+          $patch: delete
+        - name: run-drbd-shutdown-guard
+          $patch: delete
+        - name: systemd-bus-socket
+          $patch: delete
+        - name: lib-modules
+          $patch: delete
+        - name: usr-src
+          $patch: delete
+        - name: etc-lvm
+          hostPath: null
+          configMap:
+            name: talos-lvm-config
+        - name: etc-lvm-backup
+          hostPath:
+            path: /var/etc/lvm/backup
+            type: DirectoryOrCreate
+        - name: etc-lvm-archive
+          hostPath:
+            path: /var/etc/lvm/archive
+            type: DirectoryOrCreate
+---
+apiVersion: piraeus.io/v1
+kind: LinstorSatelliteConfiguration
+metadata:
+  name: r04-hgst
+spec:
+  nodeSelector:
+    kubernetes.io/hostname: talos-yl7-iyo
+  storagePools:
+    - name: hgst-zfs
+      zfsThinPool:
+        zPool: r04-hgst/linstor
+---
+apiVersion: piraeus.io/v1
+kind: LinstorCluster
+metadata:
+  name: linstorcluster
+spec:
+  nodeAffinity:
+    nodeSelectorTerms:
+      - matchExpressions:
+          - key: kubernetes.io/hostname
+            operator: In
+            values:
+              - talos-yl7-iyo
+              - talos-x9q-80x
+              - talos-h5q-d7w
+              - talos-87f-5l9
+              - talos-ckb-axc
+              - talos-nr3-a2u
+  internalTLS:
+    secretName: linstor-controller-internal-tls
+  properties:
+    - name: TcpPortAutoRange
+      value: 7000-7099

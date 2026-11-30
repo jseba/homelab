@@ -13,6 +13,10 @@ all:
           idrac_mac: 2c:ea:7f:75:1c:f5
           idrac_model: R740XD
           idrac_validate_certs: false
+          idrac_boot_mac: ec:0d:9a:a4:a3:92
+          idrac_boot_nic: NIC.Integrated.1-1-1
+          idrac_boot_allow_diskless: true
+          idrac_system_uuid: 4c4c4544-0047-3010-805a-b4c04f4a3933
         idrac-1VNN543:
           ansible_host: 172.16.6.36
           idrac_mac: f4:02:70:db:3e:44
@@ -81,8 +85,10 @@ all:
             idrac_r640: {}
           hosts:
             idrac-8ZP4N83: {}
+            idrac-4G0ZJ93: {}
         idrac_talos_enrollment:
           children:
             idrac_r640: {}
           hosts:
             idrac-8ZP4N83: {}
+            idrac-4G0ZJ93: {}

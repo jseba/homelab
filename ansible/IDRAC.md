@@ -26,10 +26,10 @@ Entrypoints are isolated: settings, boot and storage do **not** reconcile
 accounts; settings and boot never create arrays. All plays are local, without
 become, serial one, and stop on an error. The canonical `idrac-inventory.yml`
 defines the flat `idracs.hosts` records and references R640s in `idrac_r640`.
-`idrac_boot_settings` includes `idrac_r640` and the opted-in `idrac-8ZP4N83`.
+`idrac_boot_settings` includes `idrac_r640` and the two opted-in R740xd hosts.
 `idrac_talos_enrollment` separately selects hosts eligible for the shared
-Talos RAM image and explicit one-time HTTP operations. The other R740xd is
-in neither group. RAID0 and BIOS Setup operations retain their R640 scope.
+Talos RAM image and explicit one-time HTTP operations. RAID0 and BIOS Setup
+operations retain their R640 scope.
 
 Install the pinned dependencies when preparing a controller:
 
@@ -240,6 +240,9 @@ The array must contain every actual unique `BootXXXX` reference exactly once.
 Keep all disks' relative order, then selected HTTP Device 1, then remaining
 entries. The helper rejects missing/duplicate IDs, inconsistent indices, and
 ambiguous or foreign-NIC HTTP associations.
+Disabled stale disk references explicitly reported as unavailable by both
+boot inventories remain in the full order after viable disks and HTTP. They
+do not count as bootable disks or satisfy the disk-first requirement.
 
 `idrac_boot_order_dir` selects the reviewed directory; the default is
 role-relative. A missing file reports incomplete adoption during inspection and
@@ -262,7 +265,7 @@ reset. If enrollment prearmed HTTP once in that case, the explicit final
 just to test a matching stage or to manufacture a configuration job.
 
 Dell's HDD placeholder does not guarantee a disk entry when no partition/boot
-target exists. The R640 group and `idrac-8ZP4N83` explicitly opt into
+target exists. The R640 group and both R740xd hosts explicitly opt into
 `idrac_boot_allow_diskless: true`; otherwise absent disks/placeholder fail
 closed. HTTP-first order with no disk entry is allowed only under that opt-in,
 never by creating RAID volumes, partitions, or boot IDs. When disks appear or
@@ -682,7 +685,7 @@ still requires a separately authorized apply.
 ## HTTP boot constraints and enrollment evidence
 
 The router allowlist uses **host NIC** MACs from `idrac_talos_enrollment`,
-not iDRAC MACs. It includes the R640s and `idrac-8ZP4N83`; image selection
+not iDRAC MACs. It includes the R640s and both R740xd hosts; image selection
 does not depend on model. Load both inventories explicitly:
 
 ```sh

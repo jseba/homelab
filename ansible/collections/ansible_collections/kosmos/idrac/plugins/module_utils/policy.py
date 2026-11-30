@@ -277,10 +277,16 @@ def boot_order(system, options, sources, nic, allow_diskless=False):
         name = option["DisplayName"]
         require(bool(re.match(r"^HTTP Device 1(?:\s|:|$)", name, re.I))
                 == (fqdd == "NIC.HttpDevice.1-1"))
-        if re.match(r"^(?:Disk|RAID|AHCI|NVMe)\.", fqdd, re.I) or re.search(
-                r"(?:^|/)HD\(", option["UefiDevicePath"], re.I):
-            disks.append(ref)
-            require(entry.get("Enabled") is True)
+        disk_path = bool(re.search(r"(?:^|/)HD\(", option["UefiDevicePath"], re.I))
+        if re.match(r"^(?:Disk|RAID|AHCI|NVMe)\.", fqdd, re.I) or disk_path:
+            stale = (disk_path and re.fullmatch(r"Unknown\.Unknown\.[^.]+", fqdd)
+                     and name.startswith("Unavailable: ")
+                     and option.get("BootOptionEnabled") is False
+                     and entry.get("Enabled") is False)
+            if not stale:
+                require(entry.get("Enabled") is True)
+                require(option.get("BootOptionEnabled", True) is True)
+                disks.append(ref)
         if re.match(r"^HTTP Device 1(?:\s|:|$)", name, re.I):
             require(entry.get("Enabled") is True)
             related = option.get("RelatedItem", [])

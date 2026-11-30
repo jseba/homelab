@@ -1163,8 +1163,8 @@ these historical checks; they do not replace live acceptance evidence.
 ## PXE Network Boot
 
 The role defaults to disabled; production host variables enable HTTP boot
-only for host NIC MACs derived from `idrac_r640` in the canonical iDRAC
-inventory. Always load **both** inventories (global defaults are unchanged):
+only for host NIC MACs derived from `idrac_talos_enrollment` in the canonical
+iDRAC inventory. Always load **both** inventories (global defaults are unchanged):
 
 ```sh
 just ansible-playbook -i inventory.yml -i idrac-inventory.yml router.yml --limit router --tags router_dnsmasq
@@ -1182,8 +1182,8 @@ owned by `root:wheel` with mode `0644` under a `0755` directory.
 Checksum/download failures stop before DHCP changes. A changed upstream
 artifact requires deliberate review of the pin, never automatic acceptance.
 
-Enabled configuration requires a loaded, nonempty R640 group, a nonempty
-duplicate-free list of full unicast MACs, nonempty HTTP(S) loader/script
+Enabled configuration requires a loaded, nonempty Talos enrollment group,
+a nonempty duplicate-free list of full unicast MACs, nonempty HTTP(S) loader/script
 URLs without commas or whitespace, a full SHA-256 checksum, and a safe
 absolute HTTP root other than `/` without traversal. nginx is validated,
 started/reloaded and probed locally before boot advertisements are rendered;
@@ -1196,8 +1196,8 @@ Allowlisted iPXE clients reporting architecture 7, 9 or 16 instead receive
 the exact Factory Talos v1.14.6 script configured in `host_vars/router.yml`.
 The script, kernel and initramfs remain on verified upstream HTTPS; no join
 material is cached locally. iPXE never receives the loader again.
-Other MACs (including iDRACs and R740XDs), legacy BIOS, ARM and conventional
-UEFI PXE firmware retain ordinary DHCP without boot advertisements.
+Other MACs (including iDRACs), legacy BIOS, ARM and conventional UEFI PXE
+firmware retain ordinary DHCP without boot advertisements.
 
 To withdraw boot advertisements and then stop/disable nginx, rerun the same
 scoped command with `-e router_services_pxe_enabled=false`; persist that flag

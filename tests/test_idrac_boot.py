@@ -57,6 +57,58 @@ class BootOrderTests(unittest.TestCase):
                     Name=fqdd, Id="BIOS.Setup.1-1#UefiBootSeq#" + fqdd + "#family-probe")
                 self.assertEqual(self.propose()[0], "Boot0003")
 
+    def stale_disk(self, index):
+        fqdd = "Unknown.Unknown.%d-1" % index
+        self.options[index].update(
+            DisplayName="Unavailable: old Linux",
+            UefiDevicePath="PciRoot(0x0)/HD(1,GPT,synthetic)",
+            BootOptionEnabled=False)
+        self.sources["Attributes"]["UefiBootSeq"][index].update(
+            Name=fqdd, Id="BIOS.Setup.1-1#UefiBootSeq#" + fqdd + "#synthetic",
+            Enabled=False)
+
+    def test_unavailable_disks_remain_after_http_in_live_relative_order(self):
+        self.stale_disk(1)
+        self.stale_disk(4)
+        original = copy.deepcopy((self.system, self.options, self.sources))
+        self.assertEqual(self.propose(), [
+            "Boot0003", "Boot0004", "Boot0006", "Boot0001", "Boot0002", "Boot0005",
+        ])
+        self.assertEqual((self.system, self.options, self.sources), original)
+        self.keep_entries([1, 0, 4])
+        with self.assertRaises(AnsibleFilterError):
+            self.propose()
+        self.assertEqual(self.propose(True), ["Boot0001", "Boot0002", "Boot0005"])
+
+    def test_inconsistent_unavailable_disks_fail_closed(self):
+        for mutation in (
+            lambda option, entry: option.update(BootOptionEnabled=True),
+            lambda option, entry: option.pop("BootOptionEnabled"),
+            lambda option, entry: entry.update(Enabled=True),
+            lambda option, entry: entry.pop("Enabled"),
+            lambda option, entry: option.update(DisplayName="old Linux"),
+            lambda option, entry: entry.update(
+                Name="RAID.Integrated.1-1",
+                Id="BIOS.Setup.1-1#UefiBootSeq#RAID.Integrated.1-1#synthetic"),
+            lambda option, entry: (
+                option.update(UefiDevicePath="VenHw(raid)"),
+                entry.update(Name="RAID.Integrated.1-1",
+                             Id="BIOS.Setup.1-1#UefiBootSeq#RAID.Integrated.1-1#synthetic")),
+        ):
+            self.setUp()
+            self.stale_disk(1)
+            mutation(self.options[1], self.sources["Attributes"]["UefiBootSeq"][1])
+            for allow_diskless in (False, True):
+                with self.subTest(mutation=mutation, allow_diskless=allow_diskless):
+                    with self.assertRaises(AnsibleFilterError):
+                        self.propose(allow_diskless)
+
+    def test_redfish_disabled_actual_disk_fails_even_when_oem_enabled(self):
+        self.options[2]["BootOptionEnabled"] = False
+        for allow_diskless in (False, True):
+            with self.assertRaises(AnsibleFilterError):
+                self.propose(allow_diskless)
+
     def test_missing_and_duplicate_http_fail(self):
         for indices in ([0], [1]):
             with self.subTest(indices=indices):

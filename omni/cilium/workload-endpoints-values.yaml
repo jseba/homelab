@@ -1,0 +1,21 @@
+# Overlay on the pinned Kosmos Cilium render for the private Gateway pilot.
+gatewayAPI:
+  enabled: true
+  gatewayClass:
+    create: false
+l2announcements:
+  enabled: true
+envoy:
+  # Talos mounts bpffs. With bpf.autoMount disabled, the chart omits
+  # the mount from standalone Envoy unless it is supplied explicitly.
+  extraHostPathMounts:
+    - name: bpf-maps
+      hostPath: /sys/fs/bpf
+      hostPathType: Directory
+      mountPath: /sys/fs/bpf
+      mountPropagation: HostToContainer
+      readOnly: true
+# Leave headroom above the chart defaults for the pilot's single L2 lease.
+k8sClientRateLimit:
+  qps: 20
+  burst: 40

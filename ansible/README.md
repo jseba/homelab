@@ -214,6 +214,22 @@ to `172.16.48.6` to fix a collision with `access`.
 
 ## Architecture
 
+### Kosmos workload Gateway address reservation
+
+Reserve `172.16.80.17` through `172.16.80.24` on the existing
+`172.16.0.0/16` LAN for Kosmos workload load balancers. The shared LAN
+Gateway uses `172.16.80.17`. Hold the other seven addresses for growth.
+Keep this range out of DHCP and other static assignments. The LAN mask
+remains `/16`.
+
+The range was checked against the live DHCP scope and lease file, the
+repository inventory, and Kubernetes node, Pod and Service addresses on
+2026-12-05. The LAN router received no ARP responses for the eight
+addresses. Repeat the conflict check immediately before announcing the
+Gateway VIP.
+
+### Router placement
+
 Inventory identifies VM 4000 on Proxmox host `pve1` (`172.16.228.2`).
 The recorded VM sizing is 4 CPUs, 12 GiB of RAM, and 60 GiB of storage
 from `local-zfs`. This is not evidence of new-cluster placement or a

@@ -249,6 +249,10 @@ Review both renders, CRD retention, service account, token audience, projected
 token mount and credential path. After approval install cert-manager first,
 then its issuer. Generate the nonsecret external-account configuration with
 no service-account impersonation; create the namespace only if absent.
+The example uses the shared values for a cold rebuild. When upgrading an
+existing release with workload DNS-01 enabled, include the
+[workload overlay](../workload-endpoints/https/cert-manager-values.yaml) after
+the shared values and check that its WIF ConfigMap and policies are installed.
 
 ```bash
 k get namespace cert-manager >/dev/null 2>&1 || k create namespace cert-manager
@@ -277,6 +281,7 @@ Apply the reviewed `omni/secrets/openbao-cas.yaml` namespaced
 for crd in certificates.cert-manager.io googlecasissuers.cas-issuer.jetstack.io; do
   k wait --for=condition=Established "crd/$crd" --timeout=120s
 done
+k get namespace openbao >/dev/null 2>&1 || k create namespace openbao
 k apply --server-side --dry-run=server -f omni/secrets/openbao-cas.yaml
 # Review before applying.
 k apply --server-side -f omni/secrets/openbao-cas.yaml
@@ -312,6 +317,7 @@ gcloud privateca roots describe kosmos-a-openbao --pool=kosmos-a-openbao \
   --location=us-central1 --project="$GCP_PROJECT" --format=json |
   jq -ej '.pemCaCertificates[0]' > "$work/cas-root.pem"
 cmp -s omni/secrets/openbao-ca.pem "$work/cas-root.pem"
+k apply --server-side -f omni/secrets/openbao-identities.yaml
 for ns in openbao cluster-secrets; do
   yq -o=json -I=0 "select(.metadata.namespace == \"$ns\")" omni/secrets/openbao-trust.yaml |
     jq -j '.data["ca.crt"]' > "$work/$ns-trust.pem"
@@ -618,7 +624,16 @@ On the trusted FileVault-protected operator Mac, from the repository root in
 with permission to create and read objects in the private versioned bucket.
 Ensure SOPS can decrypt using a repo age recipient, the iCloud folder below
 exists, and both Tofu roots have their current encrypted local state and
-lockfiles. The Google Cloud root is now `tofu/gcp`.
+lockfiles. The Google Cloud root is now `tofu/gcp`. When recovering a state
+backup from before the rename, restore the encrypted state into that root
+using the original `google-secrets` KMS key.
+The archive includes the exact workload Gateway, cert-manager, ExternalDNS,
+and health-check manifests and the Cilium values from the worktree. Recover
+the pinned Omni and Cilium artifacts using `omni/bootstrap-secrets.json`. The
+archive's Git commit identifies the base revision. Recover `omni/patches/`
+from that revision and use the archived files for worktree changes present at
+backup time. Recover the pilot ACME account Secrets separately using the
+[account key procedure](../workload-endpoints/README.md#provision-and-recover-acme-account-keys).
 Do not run Tofu applies or change secrets concurrently with a backup:
 the snapshot and configuration/state files are captured sequentially.
 

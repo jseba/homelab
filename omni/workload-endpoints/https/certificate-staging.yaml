@@ -1,0 +1,16 @@
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: pilot-staging
+  namespace: workload-gateway
+spec:
+  secretName: pilot-staging-tls
+  dnsNames:
+    - pilot.apps.jseba.dev
+  issuerRef:
+    name: pilot-lets-encrypt-staging
+    kind: Issuer
+  privateKey:
+    algorithm: RSA
+    size: 3072
+    rotationPolicy: Always

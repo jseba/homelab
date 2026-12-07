@@ -1,0 +1,11 @@
+apiVersion: cilium.io/v2
+kind: CiliumLoadBalancerIPPool
+metadata:
+  name: private-workloads
+spec:
+  blocks:
+    - cidr: 172.16.80.17/32
+  serviceSelector:
+    matchLabels:
+      io.kubernetes.service.namespace: workload-gateway
+      io.kubernetes.service.name: cilium-gateway-private-workloads

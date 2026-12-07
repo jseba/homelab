@@ -1,0 +1,53 @@
+apiVersion: cilium.io/v2alpha1
+kind: CiliumGatewayClassConfig
+metadata:
+  name: private-workloads
+  namespace: workload-gateway
+spec:
+  service:
+    type: LoadBalancer
+    loadBalancerClass: io.cilium/l2-announcer
+    allocateLoadBalancerNodePorts: false
+    externalTrafficPolicy: Cluster
+    ipFamilies:
+      - IPv4
+    ipFamilyPolicy: SingleStack
+    # Start with the wired Proxmox test host.
+    loadBalancerSourceRanges:
+      - 172.16.228.2/32
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata:
+  name: private-workloads
+spec:
+  controllerName: io.cilium/gateway-controller
+  parametersRef:
+    group: cilium.io
+    kind: CiliumGatewayClassConfig
+    name: private-workloads
+    namespace: workload-gateway
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: private-workloads
+  namespace: workload-gateway
+spec:
+  gatewayClassName: private-workloads
+  addresses:
+    - type: IPAddress
+      value: 172.16.80.17
+  listeners:
+    - name: pilot-http
+      protocol: HTTP
+      port: 80
+      hostname: pilot.apps.jseba.dev
+      allowedRoutes:
+        kinds:
+          - kind: HTTPRoute
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: workload-endpoint-pilot

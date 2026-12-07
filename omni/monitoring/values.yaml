@@ -4,7 +4,8 @@ fullnameOverride: prometheus-stack
 crds:
   enabled: false
 
-# LAB-34 will verify which Talos endpoints can be scraped.
+# Scheduler and controller-manager bind to loopback. The etcd listener uses mTLS.
+# See README.md for the verified scrape coverage.
 kubeEtcd:
   enabled: false
 kubeControllerManager:

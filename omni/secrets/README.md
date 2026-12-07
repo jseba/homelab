@@ -618,7 +618,8 @@ On the trusted FileVault-protected operator Mac, from the repository root in
 with permission to create and read objects in the private versioned bucket.
 Ensure SOPS can decrypt using a repo age recipient, the iCloud folder below
 exists, and both Tofu roots have their current encrypted local state and
-lockfiles. Do not run Tofu applies or change secrets concurrently with a backup:
+lockfiles. The Google Cloud root is now `tofu/gcp`.
+Do not run Tofu applies or change secrets concurrently with a backup:
 the snapshot and configuration/state files are captured sequentially.
 
 In a separate terminal start the production active-service forward, restarting

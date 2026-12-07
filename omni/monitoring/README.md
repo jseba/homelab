@@ -4,7 +4,7 @@ The `prometheus-stack` Helm release runs Prometheus, Alertmanager, and Grafana
 in `monitoring`. Node exporter runs in `monitoring-node-exporter` with access to
 the host namespaces and filesystems it measures. Alertmanager uses the chart's
 discard receiver until LAB-35 configures delivery. LAB-34 covers the remaining
-Talos scrape targets.
+Talos scrape targets and records the coverage below.
 
 ## Preview and deploy
 
@@ -92,3 +92,30 @@ Grafana login from the `prometheus-stack-grafana` Secret in `monitoring`
 (`admin-user` and `admin-password`). Store any manually edited dashboards
 outside Grafana before a pod replacement. Bootstrap dashboards and the
 Prometheus data source are provisioned by the chart.
+
+## Scrape coverage
+
+In Prometheus, compare `sum by (job, metrics_path) (up)` with
+`count by (job, metrics_path) (up)`. Use `up == 0` to identify individual
+failures. The API server, CoreDNS, kube-state-metrics, node exporter,
+and the monitoring components have scrape jobs. Each reachable node
+has three kubelet targets for metrics, cAdvisor, and probes. Check the
+Grafana **Kubernetes / Compute Resources / Nodes Overview** for allocatable
+CPU and memory and **Kubernetes / Compute Resources / Namespace (Workloads)**
+for workload data.
+
+Prometheus selects `ServiceMonitor` and `PodMonitor` objects across
+namespaces with `metadata.labels.release: prometheus-stack`. A ServiceMonitor
+must also select the intended Service and use its named port. To confirm
+discovery, check the new job in **Status → Targets** and query its `up` series.
+
+| Talos endpoint | Bootstrap coverage |
+| --- | --- |
+| API server | Scraped over HTTPS with the Prometheus bearer token and Kubernetes CA and server-name verification. |
+| Kubelet | Scraped over HTTPS with the Prometheus bearer token. The chart skips kubelet serving-certificate verification. |
+| Controller manager and scheduler | Both listen on loopback on the control-plane host (`10257` and `10259`). Their direct scrape jobs and rules are disabled. |
+| etcd | Talos 1.14 serves direct metrics on `2383` and requires a client certificate. The direct scrape job and rules are disabled. The API server scrape still exposes `etcd_request_duration_seconds`, `etcd_request_errors_total`, and `apiserver_storage_objects` for the API server's view of storage. |
+| kube-proxy | Cilium handles Service routing on kosmos-a. |
+
+The direct control-plane jobs can be enabled once the scraper has a reachable
+and authenticated metrics path. See the [Talos etcd listener change](https://github.com/siderolabs/talos/discussions/14230).

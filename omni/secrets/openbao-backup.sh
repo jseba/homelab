@@ -20,7 +20,7 @@ done
 }
 [[ -d "$icloud" ]] || { echo "iCloud backup folder missing: $icloud" >&2; exit 1; }
 [[ -f omni/secrets/openbao-ca.pem ]] || { echo 'OpenBao public CA missing' >&2; exit 1; }
-for rootdir in tofu/gcp-secrets tofu/openbao; do
+for rootdir in tofu/gcp tofu/openbao; do
   [[ -f "$rootdir/.terraform.lock.hcl" && -f "$rootdir/terraform.tfstate" ]] || {
     echo "Missing lockfile or current state in $rootdir" >&2; exit 1;
   }
@@ -89,7 +89,7 @@ paths=(
   omni/secrets/cert-manager-values.yaml omni/secrets/google-cas-issuer-values.yaml
   omni/secrets/google-cas-issuer-post-render/plugin.yaml
   omni/secrets/google-cas-issuer-post-render/post-render.sh
-  tofu/gcp-secrets/*.tf tofu/gcp-secrets/.terraform.lock.hcl
+  tofu/gcp/*.tf tofu/gcp/.terraform.lock.hcl
   tofu/openbao/*.tf tofu/openbao/.terraform.lock.hcl
 )
 for path in "${paths[@]}"; do
@@ -97,7 +97,7 @@ for path in "${paths[@]}"; do
   mkdir -p "$work/config/$(dirname "$path")"
   cp "$path" "$work/config/$path"
 done
-for rootdir in tofu/gcp-secrets tofu/openbao; do
+for rootdir in tofu/gcp tofu/openbao; do
   mkdir -p "$work/config/$rootdir"
   cp "$rootdir/terraform.tfstate" "$work/config/$rootdir/terraform.tfstate"
 done

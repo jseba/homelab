@@ -1,0 +1,54 @@
+fullnameOverride: prometheus-stack
+
+# The bootstrap workflow applies the pinned CRDs separately.
+crds:
+  enabled: false
+
+# LAB-34 will verify which Talos endpoints can be scraped.
+kubeEtcd:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+# Cilium replaces kube-proxy on kosmos-a.
+kubeProxy:
+  enabled: false
+defaultRules:
+  rules:
+    etcd: false
+    kubeControllerManager: false
+    kubeSchedulerAlerting: false
+    kubeSchedulerRecording: false
+    kubeProxy: false
+
+prometheus-node-exporter:
+  # The host mounts and namespaces are isolated from the rest of the stack.
+  namespaceOverride: monitoring-node-exporter
+
+prometheus:
+  service:
+    type: ClusterIP
+  prometheusSpec:
+    replicas: 1
+    retention: 14d
+    retentionSize: 16GiB
+    nodeSelector:
+      kubernetes.io/hostname: talos-87f-5l9
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: local-path-ssd
+          accessModes: [ReadWriteOnce]
+          resources:
+            requests:
+              storage: 20Gi
+
+alertmanager:
+  service:
+    type: ClusterIP
+  # LAB-35 will add and test the operator notification route.
+
+grafana:
+  service:
+    type: ClusterIP

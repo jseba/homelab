@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: workload-gateway
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: workload-endpoint-pilot

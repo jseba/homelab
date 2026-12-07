@@ -1,0 +1,16 @@
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: pilot
+  namespace: workload-gateway
+spec:
+  secretName: pilot-tls
+  dnsNames:
+    - pilot.apps.jseba.dev
+  issuerRef:
+    name: pilot-lets-encrypt
+    kind: Issuer
+  privateKey:
+    algorithm: RSA
+    size: 3072
+    rotationPolicy: Always

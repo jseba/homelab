@@ -272,10 +272,16 @@ any target differs from its pin or cannot be checked. Expect mismatches during
 a Talos rolling upgrade; the check does not install updates or change the
 cluster.
 
+## Private workload Gateway
+
+The [workload endpoint pilot](workload-endpoints/README.md) uses the reserved
+LAN VIP `172.16.80.17` and Cilium Layer 2 Announcements. The runbook covers
+the Cilium rollout, disposable HTTP backend and LAN reachability checks.
+
 ## Validate, preview, apply, verify
 
-For `kosmos-a` deployment and recovery, see the
-[Cilium cutover and rollback runbook](../docs/cilium-cutover.md).
+For `kosmos-a` workload Gateway deployment and recovery, see the
+[Cilium rollout and withdrawal runbook](workload-endpoints/README.md).
 
 Use the pinned development environment, a Google CLI login authorized to read
 the pinned secrets, and a current Omni login for previews. Keep nonsecret

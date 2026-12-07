@@ -87,6 +87,21 @@ paths=(
   omni/secrets/openbao-trust.yaml omni/secrets/openbao-cas.yaml
   omni/secrets/openbao-recover.py omni/secrets/openbao-backup.sh
   omni/secrets/cert-manager-values.yaml omni/secrets/google-cas-issuer-values.yaml
+  omni/cilium/values.yaml omni/cilium/workload-endpoints-values.yaml
+  omni/workload-endpoints/README.md omni/workload-endpoints/namespaces.yaml
+  omni/workload-endpoints/announce.yaml omni/workload-endpoints/gateway.yaml
+  omni/workload-endpoints/pilot.yaml omni/workload-endpoints/vip.yaml
+  omni/workload-endpoints/https/cert-manager-values.yaml
+  omni/workload-endpoints/https/cloud-dns-wif.yaml
+  omni/workload-endpoints/https/cloud-dns-policy.yaml
+  omni/workload-endpoints/https/issuers.yaml omni/workload-endpoints/https/certificate-staging.yaml
+  omni/workload-endpoints/https/certificate.yaml omni/workload-endpoints/https/gateway-listener.yaml
+  omni/workload-endpoints/https/route.yaml
+  omni/workload-endpoints/dns/rbac.yaml omni/workload-endpoints/dns/wif.yaml
+  omni/workload-endpoints/dns/deployment.yaml
+  omni/workload-endpoints/monitoring/check.py omni/workload-endpoints/monitoring/cronjob.yaml
+  omni/workload-endpoints/monitoring/kustomization.yaml
+  omni/workload-endpoints/monitoring/external-dns-metrics.yaml
   omni/secrets/google-cas-issuer-post-render/plugin.yaml
   omni/secrets/google-cas-issuer-post-render/post-render.sh
   tofu/gcp/*.tf tofu/gcp/.terraform.lock.hcl

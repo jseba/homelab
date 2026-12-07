@@ -1,0 +1,70 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: pilot-acme-cloud-dns-issuers
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [cert-manager.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [issuers, clusterissuers]
+  validations:
+    - expression: >-
+        !has(object.spec.acme) || !has(object.spec.acme.solvers) ||
+        object.spec.acme.solvers.all(s,
+          !has(s.dns01) || !has(s.dns01.cloudDNS) ||
+          (request.resource.resource == 'issuers' &&
+           request.namespace == 'workload-gateway' &&
+           object.metadata.name in ['pilot-lets-encrypt-staging', 'pilot-lets-encrypt'] &&
+           s.dns01.cloudDNS.project == 'project-1ddac4e9-eb29-4bf1-b5b' &&
+           has(s.dns01.cloudDNS.hostedZoneName) &&
+           s.dns01.cloudDNS.hostedZoneName == 'kosmos-workload-apps' &&
+           has(s.selector) && has(s.selector.dnsNames) &&
+           s.selector.dnsNames == ['pilot.apps.jseba.dev'] &&
+           (!has(s.selector.dnsZones) || size(s.selector.dnsZones) == 0)))
+      message: Ambient Cloud DNS authentication is limited to the pilot issuers, zone, and hostname.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: pilot-acme-cloud-dns-issuers
+spec:
+  policyName: pilot-acme-cloud-dns-issuers
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: pilot-acme-cloud-dns-challenges
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [acme.cert-manager.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [challenges]
+  validations:
+    - expression: >-
+        !has(object.spec.solver.dns01) || !has(object.spec.solver.dns01.cloudDNS) ||
+        (((request.operation == 'UPDATE' && oldObject.spec == object.spec) ||
+          request.userInfo.username == 'system:serviceaccount:cert-manager:cert-manager') &&
+         request.namespace == 'workload-gateway' &&
+         has(object.spec.issuerRef.kind) && object.spec.issuerRef.kind == 'Issuer' &&
+         object.spec.issuerRef.name in ['pilot-lets-encrypt-staging', 'pilot-lets-encrypt'] &&
+         object.spec.dnsName == 'pilot.apps.jseba.dev' &&
+         (!has(object.spec.wildcard) || !object.spec.wildcard) &&
+         object.spec.solver.dns01.cloudDNS.project == 'project-1ddac4e9-eb29-4bf1-b5b' &&
+         has(object.spec.solver.dns01.cloudDNS.hostedZoneName) &&
+         object.spec.solver.dns01.cloudDNS.hostedZoneName == 'kosmos-workload-apps')
+      message: Only cert-manager may create or change the spec of an ambient Cloud DNS Challenge for the pilot hostname.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: pilot-acme-cloud-dns-challenges
+spec:
+  policyName: pilot-acme-cloud-dns-challenges
+  validationActions: [Deny]

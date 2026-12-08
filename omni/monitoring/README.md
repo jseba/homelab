@@ -189,6 +189,55 @@ missing-metrics rule and the dashboard. Use the [Local Path procedure](../README
 to verify the Talos mount and marker after maintenance. These alerts
 depend on the in-cluster Prometheus instance staying reachable.
 
+## Certificate monitoring
+
+Apply the controller scrape and alert rules after cert-manager is running.
+The ServiceMonitor preserves the Certificate's namespace and issuer labels.
+
+```sh
+k apply --server-side --dry-run=server -k omni/monitoring/certificates
+k apply --server-side -k omni/monitoring/certificates
+```
+
+Check `up{job="cert-manager",namespace="cert-manager"}`, then query
+`certmanager_certificate_expiration_timestamp_seconds{job="cert-manager"}`
+and `certmanager_certificate_ready_status{job="cert-manager",condition="True"}`.
+The bootstrap inventory includes these Certificates.
+
+| Certificate | Issuer and renewal procedure |
+| --- | --- |
+| `openbao/openbao-cas` | `GoogleCASIssuer/openbao-cas`. Follow the [OpenBao CAS serving certificate procedure](../secrets/README.md#openbao-cas-serving-certificates). |
+| `workload-gateway/pilot` | `Issuer/pilot-lets-encrypt`. Check the [pilot HTTPS rollout](../workload-endpoints/README.md#https-rollout) and [ACME troubleshooting guide](https://cert-manager.io/docs/troubleshooting/acme/). |
+| `workload-gateway/pilot-staging` | `Issuer/pilot-lets-encrypt-staging`. Use the same pilot HTTPS procedure with the staging Issuer and Secret. |
+
+Expiry is critical at seven days remaining. The rules warn if a scheduled
+renewal is overdue by 24 hours or a Certificate stays unready for 15 minutes.
+For issuer readiness, inspect the named issuer's Ready condition and the
+CertificateRequest events. Check the leaf actually served by OpenBao or
+the pilot Gateway after renewal.
+
+To exercise the expiry rule during bootstrap, use a temporary self-signed
+Certificate with a two-hour duration and confirm that Alertmanager uses
+the discard receiver. Check that the alert fires, then delete the test
+Certificate, Issuer, and Secret and confirm the alert clears.
+
+Piraeus controller and satellite TLS are pre-provisioned through External
+Secrets. Check the public certificate expiry and rotate the pair through
+the [Piraeus TLS procedure](../secrets/README.md#prepare-and-publish-piraeus-tls).
+
+```sh
+for secret in linstor-controller-internal-tls linstor-satellite-internal-tls; do
+  k -n piraeus-datastore get secret "$secret" -o jsonpath='{.data.tls\.crt}' |
+    base64 -d | openssl x509 -noout -enddate
+done
+```
+
+Use the Google CA inventory for the OpenBao issuing CA, Talos and control
+plane diagnostics for their own certificates, and component-specific
+checks for Cilium Hubble TLS and webhook-generated certificates. The
+cert-manager scrape reports Certificate objects, so an independent TLS
+probe is needed to check what a network client receives.
+
 ## Notification routing
 
 Prometheus adds `cluster=kosmos-a` when it sends alerts to Alertmanager.

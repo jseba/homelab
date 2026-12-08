@@ -235,8 +235,10 @@ storage** dashboard shows LINSTOR satellite state and free and total
 capacity for the diskful `hgst-zfs` pool on `talos-yl7-iyo`. It also
 shows the `r04-hgst` pool's Online state from node exporter and Reactor
 scrape health. The pool warning starts below 15% free for 15 minutes.
-The DRBD connection alert checks the diskful side of each existing peer
-connection. Use the [Piraeus verification procedure](../piraeus/README.md#verify-storage)
+The DRBD connection alert warns when the diskful satellite reports an
+active non-Connected state for a peer for five minutes. Its timer follows
+the peer across changes between disconnected states. The Reactor scrape
+alert covers failed scrapes. Use the [Piraeus verification procedure](../piraeus/README.md#verify-storage)
 to identify the active transport and verify I/O. Use `zpool status` on
 the sole diskful node for device-level diagnosis. Drive SMART health,
 storage-path latency, and failover are outside the dashboard's coverage.
@@ -253,7 +255,9 @@ depend on the in-cluster Prometheus instance staying reachable.
 ## Certificate monitoring
 
 Apply the controller scrape and alert rules after cert-manager is running.
-The ServiceMonitor preserves the Certificate's namespace and issuer labels.
+The ServiceMonitor preserves the Certificate's namespace and issuer labels
+and selects the controller Service's named `http-metrics` port (TCP 9402
+in the pinned cert-manager chart).
 
 ```sh
 k apply --server-side --dry-run=server -k omni/monitoring/certificates

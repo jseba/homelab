@@ -57,6 +57,7 @@ spec:
           for: 5m
           labels:
             severity: warning
+            namespace: piraeus-datastore
           annotations:
             summary: LINSTOR controller metrics are unavailable
             description: Check the controller Deployment and the api port on the linstor-controller Service.
@@ -72,16 +73,19 @@ spec:
             runbook_url: https://github.com/jseba/homelab/blob/main/omni/piraeus/README.md
         - alert: PiraeusStoragePoolUnavailable
           expr: |
-            linstor_storage_pool_error_count{job="linstor-controller",storage_pool="hgst-zfs"} > 0
+            max(linstor_storage_pool_error_count{job="linstor-controller",node="talos-yl7-iyo",storage_pool="hgst-zfs"}) > 0
               or (
-                absent(linstor_storage_pool_capacity_total_bytes{job="linstor-controller",storage_pool="hgst-zfs"} > 0)
+                absent(linstor_storage_pool_capacity_total_bytes{job="linstor-controller",node="talos-yl7-iyo",storage_pool="hgst-zfs"} > 0)
                   and on () (up{job="linstor-controller",namespace="piraeus-datastore"} == 1)
               )
           for: 5m
           labels:
             severity: critical
+            namespace: piraeus-datastore
+            node: talos-yl7-iyo
+            storage_pool: hgst-zfs
           annotations:
-            summary: LINSTOR storage pool {{ $labels.storage_pool }} reports errors or missing capacity
+            summary: LINSTOR storage pool hgst-zfs on talos-yl7-iyo reports errors or missing capacity
             description: Check the diskful satellite, the ZFS dataset, and the LINSTOR storage-pool status.
             runbook_url: https://github.com/jseba/homelab/blob/main/omni/piraeus/README.md
         - alert: PiraeusStoragePoolLowSpace
@@ -101,8 +105,9 @@ spec:
           for: 5m
           labels:
             severity: warning
+            zpool: r04-hgst
           annotations:
-            summary: ZFS pool {{ $labels.zpool }} is not reporting Online
+            summary: ZFS pool r04-hgst is not reporting Online
             description: Check zpool status on the diskful node and verify node exporter can read the pool state.
             runbook_url: https://github.com/jseba/homelab/blob/main/omni/piraeus/README.md
         - alert: PiraeusDRBDReactorScrapeUnavailable
@@ -115,7 +120,10 @@ spec:
             description: Check the LINSTOR satellite Pods and their prometheus port.
             runbook_url: https://github.com/jseba/homelab/blob/main/omni/piraeus/README.md#verify-storage
         - alert: PiraeusDRBDPeerDisconnected
-          expr: drbd_connection_state{job="drbd-reactor",node="talos-yl7-iyo",drbd_connection_state="Connected"} == 0
+          expr: |
+            group by (namespace, node, name, conn_name, peer_node_id) (
+              drbd_connection_state{job="drbd-reactor",node="talos-yl7-iyo",drbd_connection_state!~"Connected|"} > 0
+            )
           for: 5m
           labels:
             severity: warning

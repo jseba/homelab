@@ -88,6 +88,14 @@ paths=(
   omni/secrets/openbao-recover.py omni/secrets/openbao-backup.sh
   omni/secrets/cert-manager-values.yaml omni/secrets/google-cas-issuer-values.yaml
   omni/cilium/values.yaml omni/cilium/workload-endpoints-values.yaml
+  omni/cilium/monitoring-values.yaml
+  omni/monitoring/README.md omni/monitoring/values.yaml omni/monitoring/namespaces.yaml
+  omni/monitoring/certificates/kustomization.yaml omni/monitoring/certificates/rules.yaml
+  omni/monitoring/certificates/service-monitor.yaml
+  omni/monitoring/cilium/kustomization.yaml omni/monitoring/cilium/rules.yaml
+  omni/monitoring/cilium/pod-monitors.yaml omni/monitoring/cilium/cilium.json
+  omni/monitoring/storage/kustomization.yaml omni/monitoring/storage/storage-rules.yaml
+  omni/monitoring/storage/piraeus-scrapes.yaml omni/monitoring/storage/storage.json
   omni/workload-endpoints/README.md omni/workload-endpoints/namespaces.yaml
   omni/workload-endpoints/announce.yaml omni/workload-endpoints/gateway.yaml
   omni/workload-endpoints/pilot.yaml omni/workload-endpoints/vip.yaml

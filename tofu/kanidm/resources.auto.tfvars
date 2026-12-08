@@ -10,7 +10,7 @@ service_accounts = {
   tofu_kanidm = {
     name             = "tofu-kanidm"
     displayname      = "Tofu Kanidm Service Account"
-    entry_managed_by = "tofu-kanidm-admins@sso.jseba-auth.dev"
+    entry_managed_by = "tofu-kanidm-admins@kanidm.jseba-auth.dev"
   }
 }
 groups = {

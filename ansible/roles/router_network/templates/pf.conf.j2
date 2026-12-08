@@ -48,7 +48,7 @@ rdr on $ext_if inet proto tcp from any to ($ext_if) port {{ router_pf_plex_port 
 rdr pass on $lan_if inet  proto { udp, tcp } from { $lan_net, {{ router_tailscale_net4 }} } to ($lan_if) port 53 -> $dns_v4 port 53
 rdr pass on $lan_if inet6 proto { udp, tcp } from { $lan_net6, {{ router_tailscale_net6 }} } to ($lan_if) port 53 -> $dns_v6 port 53
 
-# Kanidm SSO (sso.jseba-auth.dev): the jail daemon terminates TLS itself on
+# Kanidm SSO: the jail daemon terminates TLS itself on
 # the kanidm HTTPS port; LAN + tailnet bridge-ingress 443 translates to it.
 # The unchanged canonical origin stays on 443 — clients never see 8443, and
 # no privileged-port exemption is granted. Host-local probes connect to the

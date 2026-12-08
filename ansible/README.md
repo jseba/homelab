@@ -856,10 +856,10 @@ References:
 - FreeBSD port `net-mgmt/omada5`:
   <https://www.freshports.org/net-mgmt/omada5/>
 
-## Kanidm SSO (sso.jseba-auth.dev)
+## Kanidm SSO (kanidm.jseba-auth.dev)
 
 The `kanidm` jail runs the FreeBSD package `kanidm-server`. It serves the
-private origin `https://sso.jseba-auth.dev` to LAN and Tailscale clients
+private origin `https://kanidm.jseba-auth.dev` to LAN and Tailscale clients
 only. The daemon terminates TLS itself. No reverse proxy exists in this
 design. Kanidm is a new service. It does not migrate from the OPNsense
 export. Account enrollment and OAuth/OIDC client configuration stay
@@ -885,10 +885,10 @@ The target port renders from `router_jail_kanidm_https_port`. The WAN
 HTTPS policy and the Plex redirect stay unchanged.
 
 DNS uses exact overrides in `host_vars/router.yml`:
-`sso.jseba-auth.dev` resolves A to the jail IPv4 and AAAA to the jail
+`kanidm.jseba-auth.dev` resolves A to the jail IPv4 and AAAA to the jail
 IPv6. An exact entry beats the preserved `*.jseba-auth.dev` wildcard.
 The wildcard still returns `10.0.0.12` for every other name. Public DNS
-keeps no A or AAAA record for `sso`. Only ACME TXT records are public.
+keeps no exact A or AAAA record for `kanidm`. Only ACME TXT records are public.
 The existing AdGuard forwarding for this zone is unchanged.
 
 ### Jail restrictions and state

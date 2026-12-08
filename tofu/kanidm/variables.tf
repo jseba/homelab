@@ -1,6 +1,6 @@
 variable "kanidm_url" {
   type    = string
-  default = "https://sso.jseba-auth.dev"
+  default = "https://kanidm.jseba-auth.dev"
 }
 
 variable "secrets_file" {

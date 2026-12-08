@@ -92,6 +92,67 @@ Grafana login from the `prometheus-stack-grafana` Secret in `monitoring`
 outside Grafana before a pod replacement. Bootstrap dashboards and the
 Prometheus data source are provisioned by the chart.
 
+## Persistence and recovery
+
+### Verify persistence during a restart
+
+Use a maintenance window. With one replica, queries, scrapes, and rule
+evaluation pause until the replacement starts and replays its write-ahead
+log. Record the pod UID, PVC and PV UIDs, and PV node affinity before the
+restart. Use the Prometheus instant query API to record the sample
+`up{job="apiserver"}` and its source timestamp from
+`timestamp(up{job="apiserver"})` at a fixed evaluation time before the restart.
+
+```sh
+k -n monitoring get pod prometheus-prometheus-stack-prometheus-0 -o wide
+k -n monitoring get pvc -o wide
+k -n monitoring delete pod prometheus-prometheus-stack-prometheus-0
+```
+
+Wait for the StatefulSet to recreate the pod and for its Ready condition
+and Prometheus `/-/ready` to succeed. Verify the pod has a new UID and uses
+the same PVC, PV, node, and local path. Run the two queries at the original
+evaluation time and compare both the sample value and its source timestamp.
+Check that a fresh API-server scrape appears after the restart.
+
+### Recover from a worker or volume outage
+
+1. If the worker or dedicated XFS filesystem can be recovered, keep the
+   bound claim and volume. Restore the same node and follow the
+   [Local Path procedure](../README.md#local-path-provisioner) to verify the
+   mount and marker. Wait for the existing Prometheus pod to recover or
+   for Kubernetes to stop the old writer before creating a replacement.
+2. For confirmed loss of the original filesystem, record the claim and
+   volume identities and stop the writer using `replicas: 0` on the
+   Prometheus resource. With the Helm workflow above, temporarily set
+   `prometheus.prometheusSpec.replicas=0` for the upgrade. Verify the
+   StatefulSet is at zero replicas and the old pod is gone. Keep the old
+   PV under its `Retain` reclaim policy. After confirming the decision to
+   start fresh, remove the old claim so the StatefulSet can provision a
+   new one when it scales back up.
+3. Pick a Ready SSD worker from the `local-path-ssd` topology and verify
+   its dedicated XFS mount, marker, and available capacity. Set its hostname
+   in `prometheus.prometheusSpec.nodeSelector` and set replicas back to one.
+   Upgrade the same release with the pinned chart and updated values.
+   Confirm the new claim is Bound to a new PV on the chosen worker. Update
+   the hostname in the [storage monitoring](#storage-monitoring) rule and
+   dashboard for the moved Prometheus volume.
+
+A fresh volume starts a new metrics history. This bootstrap release keeps
+one copy of its TSDB on the attached SSD, so recovery of old samples depends
+on the original data or on an independently retained
+[TSDB snapshot](https://prometheus.io/docs/prometheus/latest/storage/).
+Expect a scrape gap during a restart or while the worker or cluster is down.
+The in-cluster stack depends on that same infrastructure to evaluate and
+send alerts during an outage.
+
+The Helm release provisions Alertmanager routing, the Grafana data source
+and built-in dashboards, and the default rules. After a cluster rebuild,
+reapply the [Cilium](#cilium-monitoring), [storage](#storage-monitoring),
+and [certificate](#certificate-monitoring) manifests to restore the added
+scrapes, rules, and dashboards. Restore any separately backed-up manual
+Grafana edits and rerun the scrape and rule checks.
+
 ## Scrape coverage
 
 In Prometheus, compare `sum by (job, metrics_path) (up)` with

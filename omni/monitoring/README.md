@@ -119,6 +119,37 @@ discovery, check the new job in **Status → Targets** and query its `up` series
 The direct control-plane jobs can be enabled once the scraper has a reachable
 and authenticated metrics path. See the [Talos etcd listener change](https://github.com/siderolabs/talos/discussions/14230).
 
+## Storage monitoring
+
+Apply the storage monitors, rules, and Grafana dashboard after both
+Prometheus and [Piraeus](../piraeus/README.md) are available.
+
+```sh
+k apply --server-side --dry-run=server -k omni/monitoring/storage
+k apply --server-side -k omni/monitoring/storage
+```
+
+Check that `up{job="linstor-controller"}` shows one healthy target and
+`up{job="drbd-reactor"}` shows one per registered satellite. The **Kosmos
+storage** dashboard shows LINSTOR satellite state and free and total
+capacity for the diskful `hgst-zfs` pool on `talos-yl7-iyo`. It also
+shows the `r04-hgst` pool's Online state from node exporter and Reactor
+scrape health. The pool warning starts below 15% free for 15 minutes.
+The DRBD connection alert checks the diskful side of each existing peer
+connection. Use the [Piraeus verification procedure](../piraeus/README.md#verify-storage)
+to identify the active transport and verify I/O. Use `zpool status` on
+the sole diskful node for device-level diagnosis. Drive SMART health,
+storage-path latency, and failover are outside the dashboard's coverage.
+
+The Local Path panels use available bytes and free inodes from the
+dedicated XFS mount at `/var/mnt/local-path` on each SSD worker. Both
+alerts warn below 10% free for 15 minutes. Compare the Prometheus PVC's
+bound PV `spec.local.path` and `spec.nodeAffinity` with the readings for
+`talos-87f-5l9`. After relocating the PVC, update the worker in the
+missing-metrics rule and the dashboard. Use the [Local Path procedure](../README.md#local-path-provisioner)
+to verify the Talos mount and marker after maintenance. These alerts
+depend on the in-cluster Prometheus instance staying reachable.
+
 ## Notification routing
 
 Prometheus adds `cluster=kosmos-a` when it sends alerts to Alertmanager.

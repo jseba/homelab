@@ -1,0 +1,40 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: linstor-controller
+  namespace: piraeus-datastore
+  labels:
+    release: prometheus-stack
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: linstor-controller
+      app.kubernetes.io/instance: linstorcluster
+      app.kubernetes.io/name: piraeus-datastore
+  endpoints:
+    - port: api
+      path: /metrics
+      interval: 60s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: drbd-reactor
+  namespace: piraeus-datastore
+  labels:
+    release: prometheus-stack
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: linstor-satellite
+      app.kubernetes.io/instance: linstorcluster
+      app.kubernetes.io/name: piraeus-datastore
+  podMetricsEndpoints:
+    - port: prometheus
+      path: /metrics
+      interval: 60s
+      relabelings:
+        - targetLabel: job
+          replacement: drbd-reactor
+        - sourceLabels: [__meta_kubernetes_pod_node_name]
+          targetLabel: node

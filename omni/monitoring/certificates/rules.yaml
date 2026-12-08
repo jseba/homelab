@@ -1,0 +1,58 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: kosmos-certificates
+  namespace: monitoring
+  labels:
+    release: prometheus-stack
+spec:
+  groups:
+    - name: kosmos-certificates
+      rules:
+        - alert: CertManagerScrapeUnavailable
+          expr: absent(up{job="cert-manager",namespace="cert-manager"} == 1)
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: cert-manager controller metrics are unavailable
+            description: Check the cert-manager Deployment and the Service's http-metrics port.
+            runbook_url: https://cert-manager.io/docs/devops-tips/prometheus-metrics/
+        - alert: CertManagerCertificateExpiring
+          expr: |
+            (certmanager_certificate_expiration_timestamp_seconds{job="cert-manager"} > 0)
+              - time() <= 7 * 24 * 60 * 60
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: Certificate {{ $labels.namespace }}/{{ $labels.name }} expires within seven days
+            description: The lifetime remaining is {{ $value | humanizeDuration }}. Check issuer {{ $labels.issuer_kind }}/{{ $labels.issuer_name }}.
+            runbook_url: &renewal_runbook |-
+              {{- if eq $labels.namespace "openbao" -}}
+              https://github.com/jseba/homelab/blob/main/omni/secrets/README.md#openbao-cas-serving-certificates
+              {{- else if eq $labels.namespace "workload-gateway" -}}
+              https://cert-manager.io/docs/troubleshooting/acme/
+              {{- else -}}
+              https://cert-manager.io/docs/troubleshooting/
+              {{- end -}}
+        - alert: CertManagerCertificateRenewalOverdue
+          expr: |
+            time() - (certmanager_certificate_renewal_timestamp_seconds{job="cert-manager"} > 0)
+              > 24 * 60 * 60
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: Certificate {{ $labels.namespace }}/{{ $labels.name }} is overdue for renewal
+            description: Its scheduled renewal was {{ $value | humanizeDuration }} ago. Check certificate events and issuer {{ $labels.issuer_kind }}/{{ $labels.issuer_name }}.
+            runbook_url: *renewal_runbook
+        - alert: CertManagerCertificateNotReady
+          expr: certmanager_certificate_ready_status{job="cert-manager",condition="True"} == 0
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: Certificate {{ $labels.namespace }}/{{ $labels.name }} is not Ready
+            description: Check the CertificateRequest and issuer {{ $labels.issuer_kind }}/{{ $labels.issuer_name }}.
+            runbook_url: *renewal_runbook

@@ -1,0 +1,32 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: kosmos-cilium
+  namespace: monitoring
+  labels:
+    release: prometheus-stack
+spec:
+  groups:
+    - name: kosmos-cilium
+      rules:
+        - alert: CiliumAgentCoverageMissing
+          expr: |
+            max by (node) (kube_node_status_condition{condition="Ready",status="true"} == 1)
+              unless on (node) (up{job="cilium-agent",namespace="kube-system"} == 1)
+          for: 10m
+          labels:
+            severity: warning
+            namespace: kube-system
+          annotations:
+            summary: Cilium agent metrics unavailable on {{ $labels.node }}
+            description: A Ready Kubernetes node has no healthy Cilium agent scrape. Check the agent Pod, port 9962, and Prometheus targets.
+            runbook_url: https://github.com/jseba/homelab/blob/main/omni/workload-endpoints/README.md#enable-the-controllers
+        - alert: CiliumOperatorScrapesUnavailable
+          expr: absent(up{job="cilium-operator",namespace="kube-system"} == 1)
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: Cilium operator metrics unavailable
+            description: No operator scrape is healthy. Check the cilium-operator Deployment and port 9963.
+            runbook_url: https://github.com/jseba/homelab/blob/main/omni/workload-endpoints/README.md#enable-the-controllers

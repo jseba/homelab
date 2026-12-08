@@ -1,0 +1,97 @@
+global:
+  image:
+    repository: ghcr.io/goauthentik/server
+    tag: "2026.11.0"
+    digest: sha256:2621c13c611ef730d1c8bbc807bd4d7e2e786738347352f1c9cc05dcbd005398
+  securityContext:
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  env:
+    - name: AUTHENTIK_SECRET_KEY
+      valueFrom:
+        secretKeyRef:
+          name: authentik-signing-key
+          key: AUTHENTIK_SECRET_KEY
+    - name: AUTHENTIK_POSTGRESQL__HOST
+      value: authentik-db-rw.authentik.svc.cluster.local
+    - name: AUTHENTIK_POSTGRESQL__NAME
+      valueFrom:
+        secretKeyRef:
+          name: authentik-db-app
+          key: dbname
+    - name: AUTHENTIK_POSTGRESQL__USER
+      valueFrom:
+        secretKeyRef:
+          name: authentik-db-app
+          key: username
+    - name: AUTHENTIK_POSTGRESQL__PASSWORD
+      valueFrom:
+        secretKeyRef:
+          name: authentik-db-app
+          key: password
+    - name: AUTHENTIK_POSTGRESQL__SSLMODE
+      value: verify-full
+    - name: AUTHENTIK_POSTGRESQL__SSLROOTCERT
+      value: /etc/authentik/postgres/ca.crt
+    - name: AUTHENTIK_WEB__BASE_URL
+      value: https://sso.jseba-auth.dev
+    - name: AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS
+      value: "127.0.0.1/32,::1/128"
+  volumes:
+    - name: postgres-ca
+      secret:
+        secretName: authentik-db-ca
+        items:
+          - key: ca.crt
+            path: ca.crt
+  volumeMounts:
+    - name: postgres-ca
+      mountPath: /etc/authentik/postgres
+      readOnly: true
+
+authentik:
+  # All runtime configuration comes from the shared environment above.
+  enabled: false
+
+postgresql:
+  enabled: false
+
+serviceAccount:
+  # Disable the chart's managed-outpost service account and permissions.
+  create: false
+
+server:
+  replicas: 1
+  serviceAccountName: authentik-runtime
+  automountServiceAccountToken: false
+  service:
+    type: ClusterIP
+    servicePortHttpAppProtocol: kubernetes.io/ws
+  ingress:
+    enabled: false
+  route:
+    main:
+      enabled: false
+  containerSecurityContext: &containerSecurityContext
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: [ALL]
+  resources:
+    requests:
+      cpu: 500m
+      memory: 768Mi
+    limits:
+      memory: 2Gi
+
+worker:
+  replicas: 1
+  serviceAccountName: authentik-runtime
+  automountServiceAccountToken: false
+  containerSecurityContext: *containerSecurityContext
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      memory: 1536Mi

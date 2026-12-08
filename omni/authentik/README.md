@@ -287,3 +287,48 @@ The Authentik origin is `https://sso.jseba-auth.dev`. The private IPv4 VIP is `1
 3. After Authentik bootstrap, attach the real route from the `authentik` namespace to `workload-gateway/private-workloads`, `sectionName: authentik-https`, with hostname `sso.jseba-auth.dev`. Use the Authentik server's ClusterIP HTTP port, the [tested header filter](edge/smoke.yaml), and the WebSocket-compatible Service port protocol. Allow TCP to the backend from Cilium's `ingress` identity and configure `AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS` with the verified proxy peers. At LAB-10 validation the eligible announcers used `10.244.0.26/32` and `10.244.1.6/32`. Recheck those peers when attaching the service and after announcer changes. [Authentik reverse proxy requirements](https://docs.goauthentik.io/install-config/reverse-proxy/)
 
 For edge rollback, withdraw the Authentik route and private A record, then remove only `authentik-https` from the shared Gateway. If restoring the prior shared pilot access, change its class source range back to `172.16.228.2/32` and verify the generated Service converges. Remove the Authentik Certificates and Issuers and their exact admission entries after withdrawing the listener. Leave the DNS-01 delegation and exact router forwarding in place for subsequent Authentik issuance, or remove both when retiring the edge. The router's LAB-10 configuration backup is `/var/backups/authentik-lab10.27Sg1r/dnsmasq.conf.original`. Revert the inventory and validate dnsmasq before restarting it. [LAB-10 verification](../../.scratch/authentik/issues/06-prepare-https-edge.md)
+
+## Private bootstrap
+
+The release uses Authentik chart and application version `2026.11.0`. The same image digest runs the server and worker. The [Helm values](values.yaml) consume the ESO signing key and CNPG credentials by reference, with `verify-full` against `authentik-db-rw.authentik.svc.cluster.local`. The CA volume projects only `ca.crt`. The [bootstrap access policy](bootstrap-access.yaml) denies pod ingress and allows pod egress to PostgreSQL and cluster DNS. The runtime service account has no role bindings and no mounted token. The server uses a ClusterIP Service, and the setup flow is reached through an Omni-authenticated loopback port-forward. [Release notes](https://docs.goauthentik.io/releases/2026.11/) · [Authentik on CNPG](https://docs.goauthentik.io/install-config/cloudnative-pg/)
+
+### Preview and install
+
+Run from the repository root in the project shell. Confirm the CNPG cluster and signing ExternalSecret are Ready and the Authentik Gateway listener has zero attached routes.
+
+```bash
+set -euo pipefail
+k() { kubectl --context sebalabs-kosmos-a "$@"; }
+umask 077
+work=$(mktemp -d)
+chart="$work/authentik-2026.11.0.tgz"
+values=omni/authentik/values.yaml
+helm pull --repo https://charts.goauthentik.io authentik --version 2026.11.0 --destination "$work"
+printf '7717d892931d6fa94026e5b175efdfed37c502a5edacd9854d503eb0326ef360  %s\n' "$chart" | shasum -a 256 -c -
+helm lint "$chart" -f "$values"
+helm template authentik "$chart" --namespace authentik -f "$values" > "$work/rendered.yaml"
+k apply --server-side --dry-run=server -f omni/authentik/bootstrap-access.yaml -f "$work/rendered.yaml"
+helm --kube-context sebalabs-kosmos-a upgrade --install authentik "$chart" \
+  --namespace authentik -f "$values" --dry-run=server --hide-secret
+k apply --server-side -f omni/authentik/bootstrap-access.yaml
+helm --kube-context sebalabs-kosmos-a upgrade --install authentik "$chart" \
+  --namespace authentik -f "$values" --wait --timeout 8m
+k -n authentik rollout status deployment/authentik-server --timeout=90s
+k -n authentik rollout status deployment/authentik-worker --timeout=90s
+k -n authentik exec deployment/authentik-worker -c worker -- ak healthcheck
+```
+
+### Operator setup and recovery
+
+In a private terminal, start the forward using your own Omni session. Keep the address bound to loopback.
+
+```bash
+kubectl --context sebalabs-kosmos-a -n authentik port-forward \
+  --address 127.0.0.1 service/authentik-server 9000:80
+```
+
+Open `http://127.0.0.1:9000/setup`. The root redirects to this page. Once the worker has imported the setup blueprint, `/setup` starts the setup session and redirects to `/if/flow/initial-setup/`. Replace the prefilled `http://127.0.0.1:9000` in the Base URL field with `https://sso.jseba-auth.dev`. Authentik seeded the canonical value in the database from `AUTHENTIK_WEB__BASE_URL` at startup. The form saves the entered value, and the persisted setting takes precedence on later starts. Keep the initial admin password in the operator's private store and close the port-forward with `Ctrl-C` when finished. [System settings](https://docs.goauthentik.io/sys-mgmt/settings/) · [First steps](https://docs.goauthentik.io/install-config/first-steps/)
+
+If `/setup` returns HTTP 503, check worker health and the setup blueprint import, then retry `/setup`. Check both rollouts and `/-/health/ready/` over the forward for server errors. If setup left the local administrator inaccessible, the operator can run `ak changepassword akadmin` interactively in `deployment/authentik-server` with `kubectl exec -it` in namespace `authentik`, then return through the private forward. Authentik's worker also supports time-limited recovery links once the operator has a local account. Use only the recovery URL path and query with the loopback origin during private bootstrap. Keep recovery links private. [Authentik login recovery](https://docs.goauthentik.io/troubleshooting/login/)
+
+To stop the release, close the forward and uninstall the Helm release in `authentik`. Keep CNPG, ESO and the backup catalog. Take a verified database backup before attempting a schema rollback or starting over after administrator setup.

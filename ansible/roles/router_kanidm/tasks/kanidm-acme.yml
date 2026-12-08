@@ -7,7 +7,7 @@
 # router or any other jail.
 #
 # Interface (consumed from Service-owned scope):
-#   router_services_kanidm_domain              sso.jseba-auth.dev
+#   router_services_kanidm_domain              kanidm.jseba-auth.dev
 #   router_services_kanidm_acme_email          encrypted host variable
 #   router_services_kanidm_cloudflare_api_token  encrypted host variable
 #   router_services_kanidm_uid / _gid          numeric strings via jexec id -u/-g

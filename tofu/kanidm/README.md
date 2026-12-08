@@ -1,6 +1,6 @@
 # Kanidm OpenTofu root
 
-This root manages Kanidm identity objects at `https://sso.jseba-auth.dev`.
+This root manages Kanidm identity objects at `https://kanidm.jseba-auth.dev`.
 Ansible manages the server, network, certificates, database, and backups.
 The initial catalog is empty. It does not create or import identities.
 
@@ -87,7 +87,7 @@ service_accounts = {
   robot = {
     name               = "robot"
     displayname        = "Robot"
-    entry_managed_by   = "automation@sso.jseba-auth.dev"
+    entry_managed_by   = "automation@kanidm.jseba-auth.dev"
     mail               = ["robot@example.test"]
     valid_from         = "2026-01-01T00:00:00Z"
     expire_at          = "2030-01-01T00:00:00Z"
@@ -99,7 +99,7 @@ groups = {
     name                 = "app-users"
     description          = "Application users"
     mail                 = ["app-users@example.test"]
-    entry_managed_by     = "automation@sso.jseba-auth.dev"
+    entry_managed_by     = "automation@kanidm.jseba-auth.dev"
     person_keys          = ["alice"]
     service_account_keys = ["robot"]
     existing_member_ids  = []

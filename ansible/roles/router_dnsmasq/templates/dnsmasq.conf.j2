@@ -42,6 +42,11 @@ host-record={{ h.hostname }}.{{ h.domain }},{{ h.server }}
 {% endif %}
 {% endfor %}
 
+{% for name in router_services_dns_public_forward_names | default([]) %}
+# Forward the public challenge delegation through the private wildcard zone.
+server=/{{ name }}/{{ router_services_wildcard_public_resolver }}
+{% endfor %}
+
 {% if not (router_staging | bool) %}
 # Permanent DNS for DHCP reservations (source regdhcpstatic=1).
 {% for m in router_services_dhcp_static_maps %}

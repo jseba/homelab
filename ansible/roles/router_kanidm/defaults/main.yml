@@ -11,6 +11,6 @@ router_services_kanidm_newsyslog_config: /usr/local/etc/newsyslog.conf.d/kanidmd
 # credentials come from encrypted host variables; empty values never
 # overwrite stored host files
 # (enforced in tasks/kanidm-acme.yml).
-router_services_kanidm_domain: sso.jseba-auth.dev
+router_services_kanidm_domain: kanidm.jseba-auth.dev
 router_services_kanidm_acme_email: ""
 router_services_kanidm_cloudflare_api_token: ""

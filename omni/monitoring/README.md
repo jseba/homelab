@@ -2,9 +2,8 @@
 
 The `prometheus-stack` Helm release runs Prometheus, Alertmanager, and Grafana
 in `monitoring`. Node exporter runs in `monitoring-node-exporter` with access to
-the host namespaces and filesystems it measures. Alertmanager uses the chart's
-discard receiver until LAB-35 configures delivery. LAB-34 covers the remaining
-Talos scrape targets and records the coverage below.
+the host namespaces and filesystems it measures. See [scrape coverage](#scrape-coverage)
+and [notification routing](#notification-routing) for the bootstrap defaults.
 
 ## Preview and deploy
 
@@ -119,3 +118,30 @@ discovery, check the new job in **Status → Targets** and query its `up` series
 
 The direct control-plane jobs can be enabled once the scraper has a reachable
 and authenticated metrics path. See the [Talos etcd listener change](https://github.com/siderolabs/talos/discussions/14230).
+
+## Notification routing
+
+Prometheus adds `cluster=kosmos-a` when it sends alerts to Alertmanager.
+Alertmanager groups alerts by cluster, namespace, and alert name, waits
+30 seconds for the first notification in each group, and checks for
+changes every five minutes. An unchanged firing group repeats after four
+hours. `Watchdog` and `InfoInhibitor` go to the discard receiver. The
+bootstrap root route also discards until an operator destination is
+available.
+
+Use an alert's `runbook_url` for recovery steps. For `TargetDown` and
+`KubeletInstanceUnreachable`, check Prometheus **Status → Targets**, then
+compare the failed node with `kubectl --context sebalabs-kosmos-a get nodes`.
+For `KubePodNotReady` and `KubeDaemonSetRolloutStuck`, check the affected
+namespace and controller before restarting a component. A powered-off worker
+can cause both alert types. Keep the warnings visible so a new outage is
+still apparent.
+
+Verify the notification path with a temporary `PrometheusRule` in
+`monitoring` labeled `release: prometheus-stack`. Use a unique alert name,
+a `warning` severity, the `monitoring` namespace label, and annotations
+with a test summary and runbook link. Evaluate `vector(1)` to fire, then
+change the expression to `vector(1) == 0` to resolve. Check both transitions
+in Alertmanager and at the configured operator destination, allowing for
+the group wait and group interval. Record the cluster label, status, and
+runbook link from both deliveries, then remove the temporary rule.

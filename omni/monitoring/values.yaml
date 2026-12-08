@@ -32,6 +32,8 @@ prometheus:
     type: ClusterIP
   prometheusSpec:
     replicas: 1
+    externalLabels:
+      cluster: kosmos-a
     retention: 14d
     retentionSize: 16GiB
     nodeSelector:
@@ -48,7 +50,17 @@ prometheus:
 alertmanager:
   service:
     type: ClusterIP
-  # LAB-35 will add and test the operator notification route.
+  config:
+    route:
+      group_by: [cluster, namespace, alertname]
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 4h
+      receiver: "null"
+      routes:
+        - receiver: "null"
+          matchers:
+            - 'alertname =~ "Watchdog|InfoInhibitor"'
 
 grafana:
   service:

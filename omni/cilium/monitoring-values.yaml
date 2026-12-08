@@ -1,0 +1,3 @@
+# Enable the agent endpoint. The pinned render already enables operator metrics.
+prometheus:
+  enabled: true

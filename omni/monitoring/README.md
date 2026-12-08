@@ -119,6 +119,45 @@ discovery, check the new job in **Status → Targets** and query its `up` series
 The direct control-plane jobs can be enabled once the scraper has a reachable
 and authenticated metrics path. See the [Talos etcd listener change](https://github.com/siderolabs/talos/discussions/14230).
 
+## Cilium monitoring
+
+Render Cilium 1.20.5 with the base values, the
+[workload endpoint overlay](../cilium/workload-endpoints-values.yaml), and the
+[monitoring overlay](../cilium/monitoring-values.yaml). Compare the render
+with and without the monitoring overlay. Merge the two agent metrics
+ConfigMap keys and the agent pod's metrics port 9962 and scrape annotations
+into the [protected Cilium render](../README.md#validate-preview-apply-verify).
+The pinned render already enables operator metrics on port 9963.
+
+Review and sync the new Omni pin. If the existing one-time bootstrap
+manifest has already been applied, reconcile only the live `cilium-config`
+and `cilium` DaemonSet metrics fields after a server dry run. Put the
+ConfigMap change in place before the DaemonSet rolls. Verify the agents
+on all Ready nodes converge at the new revision. Follow the
+[Cilium rollout and rollback procedure](../workload-endpoints/README.md#enable-the-controllers)
+for the rolling budget and health checks.
+
+Once the agent metrics endpoints are ready, apply the scrape monitors,
+rules, and Grafana dashboard.
+
+```sh
+k apply --server-side --dry-run=server -k omni/monitoring/cilium
+k apply --server-side -k omni/monitoring/cilium
+```
+
+The **Kosmos Cilium** dashboard shows agent and operator scrape health,
+managed endpoints, BPF map pressure, and packet forwards and drops.
+The rate panels display the counters that have samples in the query window.
+`CiliumAgentCoverageMissing` warns if a Ready node has no healthy agent
+scrape for ten minutes. `CiliumOperatorScrapesUnavailable` warns after
+five minutes without a healthy operator scrape.
+
+Hubble continues to serve its existing flow API. This overlay leaves its
+Prometheus metrics disabled. Use `count({job=~"cilium-agent|cilium-operator"})`
+for the Cilium series count and `count({__name__=~"hubble_.+"}) or vector(0)`
+to check for Hubble series before and after enabling Hubble metrics for
+troubleshooting.
+
 ## Storage monitoring
 
 Apply the storage monitors, rules, and Grafana dashboard after both

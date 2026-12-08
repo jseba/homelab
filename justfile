@@ -38,6 +38,10 @@ cli-versions-check omni-context talos-context +nodes:
 tofu-kanidm *args:
     @bash tofu/kanidm/tofu.sh "$@"
 
+# Manage Authentik configuration with OpenTofu.
+tofu-authentik *args:
+    @bash tofu/authentik/tofu.sh "$@"
+
 # Create or edit encrypted files with the same age identity command.
 sops *args:
     @sops "$@"

@@ -1,0 +1,84 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: kosmos-authentik
+  namespace: monitoring
+  labels:
+    release: prometheus-stack
+spec:
+  groups:
+    - name: kosmos-authentik
+      rules:
+        - alert: AuthentikHTTPSCheckFailed
+          expr: |
+            (time() - max(kube_cronjob_status_last_successful_time{namespace="monitoring",cronjob="authentik-https-check"}) > 12 * 60)
+            or absent(kube_cronjob_status_last_successful_time{namespace="monitoring",cronjob="authentik-https-check"})
+            or (
+              (time() - max(kube_cronjob_status_last_schedule_time{namespace="monitoring",cronjob="authentik-https-check"}) > 2 * 60)
+              and (
+                max(kube_cronjob_status_last_schedule_time{namespace="monitoring",cronjob="authentik-https-check"})
+                > max(kube_cronjob_status_last_successful_time{namespace="monitoring",cronjob="authentik-https-check"})
+              )
+            )
+          for: 1m
+          labels:
+            severity: critical
+            namespace: authentik
+            owner: josh
+          annotations:
+            summary: Authentik HTTPS readiness or served certificate check failed
+            description: Check the latest authentik-https-check Job in monitoring for the HTTP, TLS, or scheduling error.
+            runbook_url: https://github.com/jseba/homelab/blob/main/omni/authentik/README.md#monitoring
+        - alert: AuthentikBackupFailed
+          expr: |
+            max(barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp{namespace="authentik",job="authentik/authentik-postgres"}) > 0
+            and (
+              max(barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp{namespace="authentik",job="authentik/authentik-postgres"})
+              > max(barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="authentik",job="authentik/authentik-postgres"})
+            )
+          for: 2m
+          labels:
+            severity: critical
+            namespace: authentik
+            owner: josh
+          annotations:
+            summary: Authentik's latest base backup attempt failed
+            description: Check the latest CloudNativePG Backup and current primary's Barman sidecar logs.
+            runbook_url: https://github.com/jseba/homelab/blob/main/omni/authentik/README.md#monitoring
+        - alert: AuthentikBackupMissingOrStale
+          expr: |
+            (time() - max(barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="authentik",job="authentik/authentik-postgres"}) > 26 * 60 * 60)
+            or absent(barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="authentik",job="authentik/authentik-postgres"})
+          for: 5m
+          labels:
+            severity: critical
+            namespace: authentik
+            owner: josh
+          annotations:
+            summary: Authentik has no recent off-cluster base backup or backup metrics
+            description: Check the authentik-daily schedule, Barman access to GCS, and Prometheus targets for authentik/authentik-postgres.
+            runbook_url: https://github.com/jseba/homelab/blob/main/omni/authentik/README.md#monitoring
+        - alert: AuthentikWALArchivingStalled
+          expr: |
+            (
+              max(cnpg_pg_stat_archiver_last_failed_time{namespace="authentik",job="authentik/authentik-postgres"}) > 0
+              and (
+                max(cnpg_pg_stat_archiver_last_failed_time{namespace="authentik",job="authentik/authentik-postgres"})
+                > max(cnpg_pg_stat_archiver_last_archived_time{namespace="authentik",job="authentik/authentik-postgres"})
+              )
+            )
+            or (
+              max(cnpg_collector_pg_wal_archive_status{namespace="authentik",job="authentik/authentik-postgres",value="ready"}) > 0
+              and (
+                time() - max(cnpg_pg_stat_archiver_last_archived_time{namespace="authentik",job="authentik/authentik-postgres"}) > 15 * 60
+              )
+            )
+          for: 5m
+          labels:
+            severity: critical
+            namespace: authentik
+            owner: josh
+          annotations:
+            summary: Authentik PostgreSQL WAL archiving has stalled
+            description: Check the primary archiver and Barman sidecar before relying on recent point-in-time recovery.
+            runbook_url: https://github.com/jseba/homelab/blob/main/omni/authentik/README.md#monitoring

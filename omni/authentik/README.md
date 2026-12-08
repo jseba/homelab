@@ -250,6 +250,50 @@ k -n authentik-restore wait --for=condition=Ready cluster/authentik-db-restore -
 
 Query the restored test rows at `authentik-db-restore-rw.authentik-restore.svc.cluster.local` with `verify-full`, credentials from `authentik-db-restore-app`, and `ca.crt` from `authentik-db-restore-ca`. Keep production routes and scheduled backups detached from the restore cluster. Discard the isolated cluster only after recording the restore evidence. The five-minute archive timeout targets roughly five minutes plus upload lag when the archiver is healthy. Recheck archival lag during the restore drill.
 
+### Restore Authentik for a login check
+
+1. Use a base backup taken after setup and before the recovery target. With the Google Cloud custodian account, verify the base directory contains `backup.info` and `data.tar.gz`, and verify the named point's WAL object. On a healthy primary, obtain the segment with `SELECT pg_walfile_name(pg_create_restore_point('unique_drill_name'))` and then run `SELECT pg_switch_wal()` before checking GCS. Record the backup ID, restore point, segment and UTC time. Run [the isolated database restore](#restore-to-an-isolated-database) using the read-only restore identity.
+2. Obtain the chart and image pins for the selected database restore point from the repository revision used at that time. For the current drill, see [Preview and install](#preview-and-install). Prepare the restored application configuration and network policy as below before deploying the app.
+3. Through an Omni-authenticated loopback port-forward, check the readiness endpoint and open the login screen. Use `ak shell` in the restored server with an explicit read-only transaction to verify the canonical Base URL, active administrator accounts, confirmed TOTP, the pilot role and dashboard grant, and the PostgreSQL TLS session. Record database Ready time, app Ready time, and the point through which WAL was recovered. Give the operator the isolated URL for a credentialed test. [Authentik backup and restore](https://docs.goauthentik.io/sys-mgmt/ops/backup-restore/)
+
+```bash
+# Use the pinned, checksum-verified chart at "$chart" and a private "$work".
+set -euo pipefail
+umask 077
+restore=authentik-restore
+k() { kubectl --context sebalabs-kosmos-a "$@"; }
+test -z "$(k -n "$restore" get httproute,ingress,scheduledbackup -o name)"
+test -z "$(k -n "$restore" get secret authentik-signing-key --ignore-not-found -o name)"
+yq '.metadata.namespace = "authentik-restore" |
+  (select(.kind == "NetworkPolicy").spec.podSelector.matchLabels."app.kubernetes.io/instance") = "authentik-restore" |
+  (select(.kind == "NetworkPolicy").spec.egress[0].to[0].podSelector.matchLabels."cnpg.io/cluster") = "authentik-db-restore"' \
+  omni/authentik/bootstrap-access.yaml > "$work/restore-access.yaml"
+yq '(.global.env[] | select(.name == "AUTHENTIK_POSTGRESQL__HOST").value) = "authentik-db-restore-rw.authentik-restore.svc.cluster.local" |
+  (.global.env[] | select(.valueFrom.secretKeyRef.name == "authentik-db-app").valueFrom.secretKeyRef.name) = "authentik-db-restore-app" |
+  .global.volumes[0].secret.secretName = "authentik-db-restore-ca" |
+  (.global.env[] | select(.name == "AUTHENTIK_WEB__BASE_URL").value) = "http://localhost:19100" |
+  (.global.env[] | select(.name == "AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS").value) = "127.0.0.1/32,::1/128" |
+  .worker.enabled = false' omni/authentik/values.yaml > "$work/restore-values.yaml"
+k apply --server-side --field-manager=kosmos-authentik --dry-run=server -f "$work/restore-access.yaml"
+k apply --server-side --field-manager=kosmos-authentik -f "$work/restore-access.yaml"
+
+escrow="$HOME/Library/Mobile Documents/com~apple~CloudDocs/Backups/Authentik/kosmos-a-authentik-signing-key.sops.json"
+(
+  key=$(mktemp "$work/restore-key.XXXXXX")
+  trap 'rm -f -- "$key"' EXIT
+  sops decrypt --input-type json --output-type binary "$escrow" > "$key"
+  test -s "$key"
+  k -n "$restore" create secret generic authentik-signing-key --from-file="AUTHENTIK_SECRET_KEY=$key" -o name
+)
+helm --kube-context sebalabs-kosmos-a -n "$restore" upgrade --install authentik-restore "$chart" \
+  -f "$work/restore-values.yaml" --dry-run=server --hide-secret > "$work/restore-preview.txt"
+helm --kube-context sebalabs-kosmos-a -n "$restore" upgrade --install authentik-restore "$chart" \
+  -f "$work/restore-values.yaml" --wait --timeout 5m
+k -n "$restore" port-forward --address 127.0.0.1 svc/authentik-restore-server 19100:80
+```
+
+Use `http://127.0.0.1:19100/` in a private window and use TOTP for the login from the loopback origin. The clone runs without a worker and has app egress only to its restored PostgreSQL instance and cluster DNS. Use the login form, then open the Admin interface and sign out. Close the port-forward afterward. When the operator confirms the result, uninstall the `authentik-restore` Helm release and delete the drill's signing Secret, runtime ServiceAccount and private-bootstrap NetworkPolicy from `authentik-restore`. Follow the [disposable volume cleanup](#failover-and-node-affine-volumes) for that restore cluster and verify the retained production claims are present.
+
 ### Failover and node-affine volumes
 
 CNPG promotes an eligible replica after primary failure and moves the `-rw` endpoint to it. The replicas use asynchronous streaming, so recent commits can be lost before a standby receives them. Check the lease holder, service endpoints, and replica streaming before taking further action. [CloudNativePG automated failover](https://cloudnative-pg.io/docs/1.30/failover/)
@@ -278,15 +322,42 @@ Remove the federated ESO IAM binding and its provider subject only after no cons
 
 If backup activation fails before PostgreSQL is installed, remove the test Jobs and temporary accounts, then remove the ADC configuration. Keep the bucket, objects, Cloud custodian access, signing-key versions and escrow. To unwind a running backup integration, suspend the ScheduledBackup, preserve a verified restore point, and migrate to a verified replacement archive destination before revoking writer access. Do not point an unrelated cluster at the existing Barman server path. Review any IAM rollback in the existing Tofu state so unrelated provider subjects remain active.
 
+### Roll back after a schema-changing release
+
+1. Withdraw the Authentik HTTPRoute and its Gateway ingress policy as described under [Private HTTPS edge](#private-https-edge). Pause application changes and scale both Authentik Deployments to zero to stop writes. Record the deployed versions, PostgreSQL timeline, and the current base backup and WAL inventory. Preserve the current database, retained PVCs, and both the pre-change and subsequent backups.
+2. Select the verified point immediately before the migration and restore it to a separate CloudNativePG Cluster. Start the last compatible pinned Authentik image with the escrowed signing key. Verify the restored schema and login over the isolated path before cutover. A Helm downgrade alone does not revert a PostgreSQL schema change.
+3. Promote the verified recovery database through the reviewed production deployment changes. Update the PostgreSQL host, app Secret and CA together, with hostname verification. Set up the replacement writer identity and a separate archive path before resuming service. Verify archiving and a fresh off-cluster base backup, then check readiness, the login path, and Gateway source restrictions before reattaching the Authentik route. Retain the prior cluster's backups and PVCs for investigation and until recovery is accepted.
+
 ## Private HTTPS edge
 
 The Authentik origin is `https://sso.jseba-auth.dev`. The private IPv4 VIP is `172.16.80.17` and admits `172.16.8.29/32` through the shared Cilium class. The router's production dnsmasq inventory owns the private A record. Cloudflare delegates `_acme-challenge.sso.jseba-auth.dev` to `_acme-challenge.authentik-sso.apps.jseba.dev` for cert-manager. The exact router DNS forwarding rule lets local resolvers see that delegation. [Gateway ownership and apply workflow](../workload-endpoints/README.md) · [Router DNS inventory](../../ansible/host_vars/router.yml)
 
 1. Apply the shared [Cloud DNS admission policies](../workload-endpoints/https/cloud-dns-policy.yaml), then [Authentik's issuers](edge/issuers.yaml). Apply [the staging Certificate](edge/certificate-staging.yaml) and confirm `Ready` before applying [the production Certificate](edge/certificate.yaml).
 2. After `workload-gateway/authentik-tls` is ready, apply [the HTTPS listener](edge/gateway-listener.yaml) with server-side apply and `--field-manager=authentik-https`. The listener permits routes from the `authentik` namespace. Apply [the temporary check](edge/smoke.yaml) for edge validation during the pilot. On the permitted workstation, check `https://sso.jseba-auth.dev/health` with normal TLS verification. On initial activation, pass `--resolve sso.jseba-auth.dev:443:172.16.80.17` before publishing the router record, then repeat through normal DNS. Delete the temporary HTTPRoute, Service, Deployment and CiliumNetworkPolicy after validation.
-3. After Authentik bootstrap, attach the real route from the `authentik` namespace to `workload-gateway/private-workloads`, `sectionName: authentik-https`, with hostname `sso.jseba-auth.dev`. Use the Authentik server's ClusterIP HTTP port, the [tested header filter](edge/smoke.yaml), and the WebSocket-compatible Service port protocol. Allow TCP to the backend from Cilium's `ingress` identity and configure `AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS` with the verified proxy peers. At LAB-10 validation the eligible announcers used `10.244.0.26/32` and `10.244.1.6/32`. Recheck those peers when attaching the service and after announcer changes. [Authentik reverse proxy requirements](https://docs.goauthentik.io/install-config/reverse-proxy/)
+3. After the operator completes [LAB-12](../../.scratch/authentik/issues/08-operator-bootstrap-admin.md), verify the reserved Cilium ingress endpoint and `CiliumInternalIP` for each eligible VIP announcer. The same-node path can present the node's `CiliumInternalIP` to Authentik. Upgrade the pinned Helm release with `AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS` set to those exact addresses and loopback, then wait for both workloads to become Ready. Apply [the application ingress policy and HTTPRoute](edge/application-route.yaml) using server-side apply. The route uses `authentik-server:80`, listener `authentik-https`, and hostname `sso.jseba-auth.dev`. The ingress policy admits Cilium's `ingress` identity to the server pods on port 9000. From the approved source, verify in the Authentik server logs that a request with forged forwarded headers arrives with the workstation IP, canonical host and HTTPS scheme. Recheck the peers after announcer changes. [Authentik reverse proxy requirements](https://docs.goauthentik.io/install-config/reverse-proxy/)
 
-For edge rollback, withdraw the Authentik route and private A record, then remove only `authentik-https` from the shared Gateway. If restoring the prior shared pilot access, change its class source range back to `172.16.228.2/32` and verify the generated Service converges. Remove the Authentik Certificates and Issuers and their exact admission entries after withdrawing the listener. Leave the DNS-01 delegation and exact router forwarding in place for subsequent Authentik issuance, or remove both when retiring the edge. The router's LAB-10 configuration backup is `/var/backups/authentik-lab10.27Sg1r/dnsmasq.conf.original`. Revert the inventory and validate dnsmasq before restarting it. [LAB-10 verification](../../.scratch/authentik/issues/06-prepare-https-edge.md)
+To withdraw the application, delete `httproute/authentik` and `ciliumnetworkpolicy/authentik-gateway-ingress` in the `authentik` namespace. Verify the listener has zero attached routes and use the Omni loopback forward for recovery. To revert the trusted proxy update, use the previous Authentik Helm revision.
+
+For full edge rollback, withdraw the private A record and remove only `authentik-https` from the shared Gateway. If restoring the prior shared pilot access, change its class source range back to `172.16.228.2/32` and verify the generated Service converges. Remove the Authentik Certificates and Issuers and their exact admission entries after withdrawing the listener. Leave the DNS-01 delegation and exact router forwarding in place for subsequent Authentik issuance, or remove both when retiring the edge. The router's LAB-10 configuration backup is `/var/backups/authentik-lab10.27Sg1r/dnsmasq.conf.original`. Revert the inventory and validate dnsmasq before restarting it. [LAB-10 verification](../../.scratch/authentik/issues/06-prepare-https-edge.md)
+
+## Monitoring
+
+Josh owns the Authentik HTTPS readiness and served certificate checks. Josh also owns the PostgreSQL backup and WAL alerts as the Google Cloud custodian (`josh_gcp@jseba.dev`). Review the rules in Prometheus and firing alerts in Alertmanager through the [monitoring runbook](../monitoring/README.md#notification-routing). The live Alertmanager receiver is `null`, which discards notifications. Operators can view alerts in the stack, and external delivery needs a configured receiver.
+
+```bash
+k() { kubectl --context sebalabs-kosmos-a "$@"; }
+k apply --server-side --field-manager=kosmos-authentik --dry-run=server -k omni/authentik/monitoring
+k apply --server-side --field-manager=kosmos-authentik -k omni/authentik/monitoring
+k -n monitoring get cronjob authentik-https-check
+job=$(k -n monitoring get jobs -o json | jq -er '
+  [.items[] | select(any(.metadata.ownerReferences[]?; .name == "authentik-https-check"))]
+  | max_by(.metadata.creationTimestamp).metadata.name')
+k -n monitoring logs "job/$job"
+```
+
+- The CronJob checks the served certificate chain and hostname, flags less than seven days of validity, and requires HTTP 200 from Authentik's PostgreSQL-backed readiness endpoint every five minutes. It dials the Gateway ClusterIP with the real SNI and HTTP host. From `172.16.8.29`, separately verify private DNS and the VIP with `curl -fsS https://sso.jseba-auth.dev/-/health/ready/`. For synthetic failure, inspect the latest check Job for certificate, HTTP or scheduling errors and check the Gateway listener and backend.
+- Confirm three healthy `up{job="authentik/authentik-postgres"}` targets and a recent `barman_cloud_cloudnative_pg_io_last_available_backup_timestamp`. Use the Barman plugin timestamp for the off-cluster catalog. A newer backup failure, no available backup within 26 hours, missing backup metrics, or stalled WAL archiving generates an alert.
+- To investigate a backup alert, inspect `Backup/authentik-*` in the `authentik` namespace, the `authentik-daily` schedule, and the current primary's Barman sidecar logs. Verify the bucket objects with the custodian, and verify a replacement backup before treating a failure as resolved. For a WAL alert, inspect `pg_stat_archiver` and use the [isolation procedure](#restore-to-an-isolated-database) to validate a recoverable point.
 
 ## Private bootstrap
 

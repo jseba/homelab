@@ -258,6 +258,11 @@ router_services_dns_static_hosts:
     domain: jseba-auth.dev
     rr: AAAA
     server: "{{ router_jail_kanidm_ipv6 }}"
+  - hostname: sso
+    domain: jseba-auth.dev
+    rr: A
+    server: 172.16.80.17
+    production_only: true
 
 # Resolve the Authentik ACME delegation through public DNS even on the LAN.
 router_services_dns_public_forward_names:

@@ -1,0 +1,16 @@
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: authentik
+  namespace: workload-gateway
+spec:
+  secretName: authentik-tls
+  dnsNames:
+    - sso.jseba-auth.dev
+  issuerRef:
+    name: authentik-lets-encrypt
+    kind: Issuer
+  privateKey:
+    algorithm: RSA
+    size: 3072
+    rotationPolicy: Always

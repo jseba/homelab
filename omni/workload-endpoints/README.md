@@ -2,7 +2,7 @@
 
 The first stage serves a disposable echo backend at
 `http://pilot.apps.jseba.dev` on `172.16.80.17`. The Gateway Service accepts
-traffic to the VIP from the wired Proxmox test host at `172.16.228.2`. Confirm
+traffic to the VIP from the Authentik pilot workstation at `172.16.8.29`. Confirm
 that source address on `vmbr0` before starting. Add a Wi-Fi client's verified
 IPv4 `/32` to the source ranges when testing Wi-Fi. Router PF does not see
 same-subnet traffic. Test denial from an unlisted LAN host. Keep DNS
@@ -98,10 +98,10 @@ kubectl_kosmos apply --server-side -f announce.yaml
 kubectl_kosmos -n kube-system get lease cilium-l2announce-workload-gateway.cilium-gateway-private-workloads
 ```
 
-From the wired test host, expect `kosmos workload endpoint pilot`.
+From the permitted workstation, expect `kosmos workload endpoint pilot`.
 
 ```sh
-curl --fail --max-time 5 --interface 172.16.228.2 \
+curl --fail --max-time 5 --interface 172.16.8.29 \
   --resolve pilot.apps.jseba.dev:80:172.16.80.17 http://pilot.apps.jseba.dev/
 ```
 
@@ -147,9 +147,9 @@ generate its default RSA 2048 account keys.
      -f omni/workload-endpoints/https/cert-manager-values.yaml --wait --timeout 120s
    ```
 
-   The policies restrict Cloud DNS solvers to the two pilot issuers and
-   reserve Cloud DNS Challenge creation and spec changes for cert-manager
-   for the pilot hostname. Existing RBAC governs metadata-only updates.
+   The policies restrict Cloud DNS solvers to exact issuer and hostname pairs
+   for the original pilot and Authentik. Only cert-manager may create or
+   update the corresponding Cloud DNS Challenges.
 3. Restore or provision the [ACME account Secrets](#provision-and-recover-acme-account-keys),
    then apply `https/issuers.yaml` and `https/certificate-staging.yaml`.
    Wait for `certificate/pilot-staging` to be Ready in `workload-gateway`
@@ -171,11 +171,11 @@ generate its default RSA 2048 account keys.
    ```sh
    kubectl_kosmos apply --server-side --field-manager=pilot-https -f https/gateway-listener.yaml
    kubectl_kosmos apply --server-side -f https/route.yaml
-   curl --fail --max-time 5 --interface 172.16.228.2 \
+   curl --fail --max-time 5 --interface 172.16.8.29 \
      --resolve pilot.apps.jseba.dev:443:172.16.80.17 https://pilot.apps.jseba.dev/
    ```
 
-   Run the curl check from the wired Proxmox host. Verify the echo body
+   Run the curl check from the permitted workstation. Verify the echo body
    with normal certificate trust and repeat the unlisted LAN denial check
    on port 443 before publishing the pilot DNS record.
 

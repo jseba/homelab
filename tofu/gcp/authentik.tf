@@ -41,6 +41,12 @@ resource "google_storage_bucket" "authentik_backups" {
     retention_period = 604800 # 7 days, below Barman's recovery window.
   }
 
+  # Barman replaces backup.info as a base backup progresses. Versioning keeps
+  # the superseded generation under retention while permitting the new write.
+  versioning {
+    enabled = true
+  }
+
   soft_delete_policy {
     retention_duration_seconds = 604800 # 7 days after deletion.
   }
@@ -53,6 +59,16 @@ resource "google_storage_bucket" "authentik_backups" {
     condition {
       age            = 8
       matches_prefix = ["smoke/"]
+    }
+  }
+
+  lifecycle_rule {
+    action {
+      type = "Delete"
+    }
+    condition {
+      with_state                 = "ARCHIVED"
+      days_since_noncurrent_time = 8
     }
   }
 
@@ -73,6 +89,8 @@ resource "google_project_iam_custom_role" "authentik_backup_writer" {
   role_id = "kosmosAuthentikBackupWriter"
   title   = "Kosmos Authentik backup writer"
   permissions = concat(local.authentik_backup_read_permissions, [
+    "storage.multipartUploads.abort",
+    "storage.multipartUploads.create",
     "storage.objects.create",
     "storage.objects.delete",
   ])

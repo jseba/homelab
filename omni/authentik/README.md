@@ -8,11 +8,11 @@ LAB-6 prepares the Google Cloud and Kubernetes configuration. The Google Cloud c
 | ESO identity | `authentik/eso-gcpsm`, with accessor on that single secret |
 | Kubernetes destination | `authentik/authentik-signing-key`, key `AUTHENTIK_SECRET_KEY` |
 | Backup destination | `gs://kosmos-a-authentik-backups-<project-number>/postgres`, with Barman server name `authentik-db` |
-| Backup writer | `authentik/authentik-db`, with bucket metadata and object list, read, create, and delete |
+| Backup writer | `authentik/authentik-db`, with bucket metadata, object list, read, create and delete, and multipart upload create and abort |
 | Restore reader | `authentik-restore/authentik-db-restore`, with bucket metadata and object list and read |
 | Google Cloud custodian | Explicit user or group with the reader permissions and signing-key version publish and read |
 
-The bucket uses uniform bucket-level access, public access prevention, Google Cloud encryption at rest, a seven-day minimum object age before deletion, and seven-day soft delete. The minimum age policy is unlocked. Barman manages the 30-day recovery window under `postgres/`. The bucket lifecycle rule expires only `smoke/` objects after eight days. Review those durations before applying.
+The bucket uses uniform bucket-level access, public access prevention, Google Cloud encryption at rest, a seven-day minimum object age before deletion, and seven-day soft delete. The minimum age policy is unlocked. Object versioning lets Barman publish updated `backup.info` metadata while each superseded generation stays protected by retention. Barman manages the 30-day recovery window for the live backup catalog under `postgres/`. Lifecycle rules expire smoke objects at eight days and also expire noncurrent generations eight days after replacement or deletion. [Google Cloud bucket retention](https://docs.cloud.google.com/storage/docs/bucket-lock) · [Google Cloud object versioning](https://docs.cloud.google.com/storage/docs/object-versioning)
 
 ## Review and activate Google Cloud
 
@@ -159,26 +159,111 @@ k -n authentik-restore delete serviceaccount authentik-db-restore
 
 Expect the writer to report a `smoke/` object path and the reader to report `Restore identity read succeeded and write was denied`. The custodian comparison should exit zero. The bucket lifecycle expires the smoke object after its retention period. On failure, inspect the exact Job and its logs, then delete only its Job and temporary service account after diagnosing the error. A failed STS exchange points to issuer, JWKS, subject or audience. A GCS permission error after STS points to bucket IAM or propagation. Rerun with a new Job so its unique smoke path does not collide with a retained object.
 
-## Enable archiving and prove a restore in LAB-8
+## Deploy PostgreSQL and enable archiving
 
-The verified integration versions are CloudNativePG **1.30.1** and Barman Cloud plugin **0.16.0** with the sidecar digest pinned in the patches and smoke Job. The published plugin manifest SHA-256 is `aee614683892dd4b44ff9f7afaca55254f1c28de17abbaa0552bf2e1228f7155`. Review these versions again if the operator or plugin pin changes. [Barman installation](https://cloudnative-pg.io/plugin-barman-cloud/docs/0.16.0/installation/) · [CloudNativePG projected volumes](https://github.com/cloudnative-pg/cloudnative-pg/blob/v1.30.1/docs/src/cluster_conf.md)
-
-CloudNativePG uses the Cluster name as the default service account and projects the token at `/projected/google-wif/token`. The plugin copies that volume mount into its steady-state sidecar and recovery Job sidecar. Barman writes the referenced external-account config to its scratch area and passes it as `GOOGLE_APPLICATION_CREDENTIALS`. `GOOGLE_CLOUD_PROJECT` provides the project explicitly. The released sidecar's GCS backend can exchange and refresh that file-based credential without a GKE metadata server. [Barman Cloud credential handling](https://github.com/cloudnative-pg/barman-cloud/blob/v0.7.0/pkg/credentials/env.go) · [Barman plugin volume injection](https://github.com/cloudnative-pg/plugin-barman-cloud/blob/v0.16.0/internal/cnpgi/operator/lifecycle.go)
-
-After CNPG and the plugin are installed, dry-run and review the ObjectStore first. Merge `cnpg-backup-patch.yaml` into the planned `authentik/authentik-db` Cluster. Preserve any other projected sources and plugins when merging. Keep CNPG's default service account name. Wait for the first successful WAL archive and apply `scheduled-backup.yaml` after dry-run. It requests an immediate base backup and daily backups at 03:20 in the operator's time zone. Verify a `Backup` resource reaches `completed` and both base backup and WAL objects appear under `postgres/authentik-db/`.
+Run from the repository root in `devenv shell` after LAB-7 and set `work` to a private staging directory. [install-operators.sh](install-operators.sh) installs CloudNativePG **1.30.2** and the Barman Cloud plugin **0.16.0** using release checksums and immutable operator images. The database image is PostgreSQL **17.12**, pinned in the Cluster manifests. [CloudNativePG 1.30.2 release](https://github.com/cloudnative-pg/cloudnative-pg/releases/tag/v1.30.2) · [PostgreSQL 17.12 release](https://www.postgresql.org/docs/17/release-17-12.html)
 
 ```bash
-k apply --server-side --dry-run=server -f "$work/rendered/object-store.yaml"
-# Apply the reviewed ObjectStore and Cluster, then check WAL archival before scheduling.
-k -n authentik get cluster authentik-db \
-  -o jsonpath='{.status.conditions[?(@.type=="ContinuousArchiving")].status}{"\n"}'
-k apply --server-side --dry-run=server -f "$work/rendered/scheduled-backup.yaml"
-# Verify after applying the reviewed schedule and allowing the base backup to finish.
+k() { kubectl --context sebalabs-kosmos-a "$@"; }
+apply() { k apply --server-side --field-manager=kosmos-authentik "$@"; }
+bash omni/authentik/install-operators.sh
+
+# Render with the GCP_PROJECT, WIF_AUDIENCE and AUTHENTIK_BACKUP_BUCKET from LAB-7.
+bash omni/authentik/render.sh "$work/database"
+yq eval-all 'select(fileIndex == 0) * select(fileIndex == 1)' \
+  omni/authentik/postgres.yaml "$work/database/cnpg-backup-patch.yaml" > "$work/postgres.yaml"
+
+apply --dry-run=server -f omni/authentik/postgres-network.yaml -f "$work/database/object-store.yaml"
+apply -f omni/authentik/postgres-network.yaml -f "$work/database/object-store.yaml"
+apply --dry-run=server -f "$work/postgres.yaml"
+apply -f "$work/postgres.yaml"
+k -n authentik wait --for=condition=Ready cluster/authentik-db --timeout=360s
+k -n authentik get pod,pvc -l cnpg.io/cluster=authentik-db -o wide
+job=$(k -n authentik create -f omni/authentik/postgres-check.yaml -o name)
+k -n authentik wait --for=condition=Complete "$job" --timeout=145s
+k -n authentik logs "$job"
+k -n authentik delete "$job"
+
+k -n authentik wait --for=condition=ContinuousArchiving cluster/authentik-db --timeout=180s
+apply --dry-run=server -f "$work/database/scheduled-backup.yaml"
+apply -f "$work/database/scheduled-backup.yaml"
 k -n authentik get backup
 gcloud storage ls "gs://$AUTHENTIK_BACKUP_BUCKET/postgres/authentik-db/**"
 ```
 
-For the isolated restore, apply `restore-object-store.yaml` in `authentik-restore` and merge `cnpg-restore-patch.yaml` into a separate Cluster of the same PostgreSQL major version. Retain the source server name, select an explicit recovery target for the drill, and keep production routes and automated notifications detached. Verify recovery from the resulting database before handing it to the identity operator. The restore Cluster has no write-side plugin or schedule. The five-minute archive timeout targets roughly five minutes of potential data loss plus upload lag under a healthy archiver. Measure actual WAL lag and achieved recovery point in LAB-8.
+Expect three Ready instances, three Bound `local-path-ssd` claims, and three distinct eligible SSD workers. The connection Job should report the `authentik` database and role, `UTF8`, a TLS connection, and a non-superuser session on the primary. The schedule requests an immediate base backup and daily backups at 03:20 in the operator's time zone. A healthy backup reaches `completed`. Confirm the base backup and WAL objects exist under `postgres/authentik-db/`.
+
+Use these references for the Authentik server and worker. [Authentik PostgreSQL configuration](https://docs.goauthentik.io/install-config/configuration/#postgresql-settings)
+
+| Setting | Value |
+| --- | --- |
+| Host and port | `authentik-db-rw.authentik.svc.cluster.local:5432` |
+| Database | `authentik` |
+| Credentials | Keys `username` and `password` in Secret `authentik/authentik-db-app` |
+| TLS | Set `AUTHENTIK_POSTGRESQL__SSLMODE=verify-full` and point `AUTHENTIK_POSTGRESQL__SSLROOTCERT` at the mounted `ca.crt` key from Secret `authentik/authentik-db-ca`. Mount only `ca.crt`. |
+| Pod access | Keep the `app.kubernetes.io/name=authentik` label on server and worker pods in `authentik`. The ingress policy also admits database replication and CNPG management traffic on their respective ports. |
+
+CloudNativePG uses the Cluster name as its default Kubernetes service account and projects a token at `/projected/google-wif/token`. Barman copies that mount into its sidecars, uses its external-account configuration through `GOOGLE_APPLICATION_CREDENTIALS`, and refreshes the short-lived credential from the token. The backup writer and restore reader use different service accounts. Barman streams base backup data through the GCS XML multipart API. [Barman credentials](https://github.com/cloudnative-pg/barman-cloud/blob/v0.7.0/pkg/credentials/env.go) · [Barman volume injection](https://github.com/cloudnative-pg/plugin-barman-cloud/blob/v0.16.0/internal/cnpgi/operator/lifecycle.go) · [Cloud Storage XML IAM permissions](https://docs.cloud.google.com/storage/docs/access-control/iam-xml)
+
+### Take an on-demand backup
+
+Use the scheduled backup for routine coverage. For a new restore point before planned maintenance, create a named Backup and check the completed object and archived WAL. Initial archive checks can wait for activity or use a reviewed `pg_switch_wal()` on the current primary.
+
+```bash
+backup=$(k create -f - -o name <<'YAML'
+apiVersion: postgresql.cnpg.io/v1
+kind: Backup
+metadata:
+  generateName: authentik-db-manual-
+  namespace: authentik
+spec:
+  cluster:
+    name: authentik-db
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io
+YAML
+)
+k -n authentik wait --for=jsonpath='{.status.phase}'=completed "$backup" --timeout=300s
+k -n authentik get "$backup" -o jsonpath='{.status.backupId}{"\n"}'
+```
+
+### Restore to an isolated database
+
+Choose a completed Barman backup ID and an archived named PostgreSQL restore point. For a drill, commit a test row after the base backup and query it on the primary. Once the row is visible, create a named point with `pg_create_restore_point()`, switch WAL, and confirm that segment is in GCS. Set `BACKUP_ID` and `RESTORE_POINT` before rendering. [CloudNativePG recovery](https://cloudnative-pg.io/docs/1.30/recovery/)
+
+```bash
+export BACKUP_ID RESTORE_POINT
+yq eval-all '
+  (select(fileIndex == 0) * select(fileIndex == 1)) |
+  .spec.bootstrap.recovery.recoveryTarget = {
+    "backupID": strenv(BACKUP_ID), "targetName": strenv(RESTORE_POINT)
+  }
+' omni/authentik/postgres-restore.yaml "$work/database/cnpg-restore-patch.yaml" > "$work/restore.yaml"
+
+apply --dry-run=server -f "$work/database/restore-object-store.yaml"
+apply -f "$work/database/restore-object-store.yaml"
+apply --dry-run=server -f "$work/restore.yaml"
+apply -f "$work/restore.yaml"
+k -n authentik-restore wait --for=condition=Ready cluster/authentik-db-restore --timeout=360s
+```
+
+Query the restored test rows at `authentik-db-restore-rw.authentik-restore.svc.cluster.local` with `verify-full`, credentials from `authentik-db-restore-app`, and `ca.crt` from `authentik-db-restore-ca`. Keep production routes and scheduled backups detached from the restore cluster. Discard the isolated cluster only after recording the restore evidence. The five-minute archive timeout targets roughly five minutes plus upload lag when the archiver is healthy. Recheck archival lag during the restore drill.
+
+### Failover and node-affine volumes
+
+CNPG promotes an eligible replica after primary failure and moves the `-rw` endpoint to it. The replicas use asynchronous streaming, so recent commits can be lost before a standby receives them. Check the lease holder, service endpoints, and replica streaming before taking further action. [CloudNativePG automated failover](https://cloudnative-pg.io/docs/1.30/failover/)
+
+```bash
+k -n authentik get cluster authentik-db
+k -n authentik get lease authentik-db
+k -n authentik get endpointslice -l kubernetes.io/service-name=authentik-db-rw
+k -n authentik get pod,pvc -l cnpg.io/cluster=authentik-db -o wide
+```
+
+Each local PV stays tied to its SSD worker. Preserve retained PVs during diagnosis, and check their node affinity and claim UID before manipulating them. For permanent worker loss, verify a healthy primary, an up-to-date replica, a restorable off-cluster backup, and capacity on another eligible worker before replacing the failed instance and its claim. If the cluster has no reliable primary or replica, bootstrap isolated recovery from GCS and verify the database before redirecting applications. Use a separate archive path or Barman server name when starting a replacement writer so it cannot overwrite the source archive.
+
+For a disposable restore, verify the exact PVC and PV belong to `authentik-restore/authentik-db-restore`. Set reclaim policy to `Delete` on that test PV before deleting the restore Cluster. Confirm the claim, PV, and backing directory are gone. Keep the restore namespace and ADC Secret for subsequent drills.
 
 ## Rollback
 

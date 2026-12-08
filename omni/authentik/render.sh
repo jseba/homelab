@@ -8,11 +8,11 @@ output_dir=${1:?Usage: bash omni/authentik/render.sh OUTPUT_DIRECTORY}
 : "${GCP_PROJECT:?Set the Google project ID}"
 : "${WIF_AUDIENCE:?Set the audience from the tofu/gcp output}"
 : "${AUTHENTIK_BACKUP_BUCKET:?Set the bucket name from the tofu/gcp output}"
-: "${AUTHENTIK_SECRET_VERSION:?Set the published Secret Manager version number}"
+AUTHENTIK_SECRET_VERSION=${AUTHENTIK_SECRET_VERSION:-}
 
 if [[ ! "$GCP_PROJECT" =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ||
-      ! "$AUTHENTIK_SECRET_VERSION" =~ ^[1-9][0-9]*$ ]]; then
-  echo 'Expected a Google project ID and a positive numeric Secret Manager version.' >&2
+      ( -n "$AUTHENTIK_SECRET_VERSION" && ! "$AUTHENTIK_SECRET_VERSION" =~ ^[1-9][0-9]*$ ) ]]; then
+  echo 'Expected a Google project ID and, when supplied, a positive numeric Secret Manager version.' >&2
   exit 1
 fi
 if [[ ! "$WIF_AUDIENCE" =~ ^//iam\.googleapis\.com/projects/([0-9]+)/locations/global/workloadIdentityPools/kosmos-a/providers/kubernetes$ ||
@@ -37,8 +37,10 @@ yq '
   (select(.kind == "SecretStore").spec.provider.gcpsm.auth.workloadIdentityFederation.audience) = strenv(WIF_AUDIENCE) |
   (select(.kind == "SecretStore").spec.provider.gcpsm.auth.workloadIdentityFederation.serviceAccountRef.audiences[0]) = strenv(WIF_AUDIENCE)
 ' "$source_dir/../secrets/authentik-store.yaml" > "$output_dir/secret-store.yaml"
-yq '.spec.data[0].remoteRef.version = strenv(AUTHENTIK_SECRET_VERSION)' \
-  "$source_dir/../secrets/authentik-signing-key.yaml" > "$output_dir/signing-key.yaml"
+if [[ -n "$AUTHENTIK_SECRET_VERSION" ]]; then
+  yq '.spec.data[0].remoteRef.version = strenv(AUTHENTIK_SECRET_VERSION)' \
+    "$source_dir/../secrets/authentik-signing-key.yaml" > "$output_dir/signing-key.yaml"
+fi
 yq '.data."credentials.json" = strenv(AUTHENTIK_ADC_BASE64)' \
   "$source_dir/backup-credentials.yaml" > "$output_dir/backup-adc.yaml"
 yq '.metadata.namespace = "authentik-restore"' \

@@ -52,19 +52,28 @@ gcloud storage buckets get-iam-policy "gs://$AUTHENTIK_BACKUP_BUCKET"
 
 With the foundation admin identity, confirm the IAM members and roles against the table and verify public access prevention and retention in the bucket description. The workload bindings are on the single secret and single bucket. Review any inherited project permissions with the custodian.
 
+If Cloud Storage rejects a new custom IAM role immediately after creation, confirm the role and bucket belong to the intended project. Allow IAM propagation, then replan from the updated state and verify the plan contains only the remaining approved bindings before retrying.
+
 ## Escrow and publish the signing key
 
-If the secret already has a valid published key, obtain and verify its existing escrow copy and reuse the recorded numeric version. For first activation, set `AUTHENTIK_ESCROW_RECIPIENTS` to a verified age recipients file, `AUTHENTIK_ESCROW_IDENTITY` to an independently recoverable age identity, and `AUTHENTIK_ESCROW_FILE` to a new file at the approved protected off-cluster destination. Keep the identity and encrypted copy independently accessible during a cluster outage. Verify access to the remote copy before publishing.
+If the secret already has a valid published key, obtain and verify its existing escrow copy and reuse the recorded numeric version. The approved Kosmos escrow is `Backups/Authentik/kosmos-a-authentik-signing-key.sops.json` in iCloud Drive, encrypted with the repository's SOPS/age recipients. Keep an independent recovery identity available during a cluster outage. For first activation, verify that the Secret Manager container has no versions and that the escrow file does not already exist.
 
 ```bash
-: "${AUTHENTIK_ESCROW_RECIPIENTS:?}" "${AUTHENTIK_ESCROW_IDENTITY:?}" "${AUTHENTIK_ESCROW_FILE:?}"
+unset SOPS_AGE_RECIPIENTS SOPS_KMS_ARN SOPS_PGP_FP SOPS_GCP_KMS_IDS SOPS_AZURE_KEYVAULT_URLS
+export SOPS_AGE_KEY_CMD='age-plugin-yubikey --identity'
+escrow_dir="$HOME/Library/Mobile Documents/com~apple~CloudDocs/Backups/Authentik"
+mkdir -p "$escrow_dir"
+escrow="$escrow_dir/kosmos-a-authentik-signing-key.sops.json"
+test ! -e "$escrow"
 openssl rand -hex 64 | tr -d '\n' > "$work/authentik.key"
 test "$(wc -c < "$work/authentik.key")" -eq 128
-age -R "$AUTHENTIK_ESCROW_RECIPIENTS" -o "$work/authentik.key.age" "$work/authentik.key"
-(set -o noclobber; cat "$work/authentik.key.age" > "$AUTHENTIK_ESCROW_FILE")
-age -d -i "$AUTHENTIK_ESCROW_IDENTITY" -o "$work/escrow-readback.key" "$AUTHENTIK_ESCROW_FILE"
+sops --config .sops.yaml encrypt --filename-override authentik-signing-key.sops.json \
+  --input-type binary --output-type json "$work/authentik.key" > "$work/escrow.sops.json"
+(set -o noclobber; cat "$work/escrow.sops.json" > "$escrow")
+sops decrypt --input-type json --output-type binary "$escrow" > "$work/escrow-readback.key"
 cmp -s "$work/authentik.key" "$work/escrow-readback.key"
 
+# Confirm iCloud reports the encrypted escrow uploaded before publishing.
 # Use the approved custodian identity.
 version_name=$(gcloud secrets versions add "$signing_secret" --project="$GCP_PROJECT" \
   --data-file="$work/authentik.key" --format='value(name)')
@@ -88,6 +97,20 @@ k -n authentik get secret authentik-signing-key --ignore-not-found -o name
 k apply --server-side --dry-run=server -f "$work/rendered/secret-store.yaml" \
   -f "$work/rendered/signing-key.yaml"
 k apply --server-side -f "$work/rendered/secret-store.yaml" -f "$work/rendered/signing-key.yaml"
+for account in eso-gcpsm authentik-db; do
+  jq -n --arg account "$account" '{
+    apiVersion: "authorization.k8s.io/v1",
+    kind: "SubjectAccessReview",
+    spec: {
+      user: "system:serviceaccount:external-secrets:external-secrets",
+      groups: ["system:serviceaccounts", "system:serviceaccounts:external-secrets", "system:authenticated"],
+      resourceAttributes: {
+        namespace: "authentik", verb: "create", resource: "serviceaccounts",
+        subresource: "token", name: $account
+      }
+    }
+  }' | k create -f - -o json | jq '{account: .spec.resourceAttributes.name, allowed: .status.allowed}'
+done
 k -n authentik wait --for=condition=Ready secretstore/eso-gcpsm --timeout=120s
 k -n authentik wait --for=condition=Ready externalsecret/authentik-signing-key --timeout=120s
 k -n authentik get externalsecret authentik-signing-key
@@ -95,11 +118,13 @@ test "$(k -n authentik get secret authentik-signing-key \
   -o go-template='{{if index .data "AUTHENTIK_SECRET_KEY"}}present{{end}}')" = present
 ```
 
-Review each namespace and the rendered, nonsecret references before applying. The renderer requires a new output directory. The ExternalSecret should report `SecretSynced`, and the presence check should exit zero with no payload in the output. The store has a single TokenRequest Role and RoleBinding for ESO in `authentik`. Limit pod and secret configuration in these namespaces to trusted Kubernetes operators. The server and worker use the same key reference. CNPG creates and owns the database credentials separately.
+Review each namespace and the rendered, nonsecret references before applying. The renderer requires a new output directory. The authorization reviews should return `true` for `eso-gcpsm` and `false` for `authentik-db`. The ExternalSecret should report `SecretSynced`, and the presence check should exit zero with no payload in the output. The store has a single TokenRequest Role and RoleBinding for ESO in `authentik`. Limit pod and secret configuration in these namespaces to trusted Kubernetes operators. The server and worker use the same key reference. CNPG creates and owns the database credentials separately.
 
 ## Prove bucket access before installing PostgreSQL
 
 The rendered `*-adc.yaml` files contain only public external-account configuration. The actual JWT is a rotating projected token. The Barman API uses a Kubernetes Secret to reference that configuration. No service-account key or project-wide storage role is needed.
+
+The bucket checks can run before key publication. Render into a fresh directory with `AUTHENTIK_SECRET_VERSION` unset and apply the two reviewed namespaces. The renderer omits the signing-key ExternalSecret until it receives a numeric version.
 
 ```bash
 k apply --server-side --dry-run=server -f "$work/rendered/backup-adc.yaml" -f "$work/rendered/restore-adc.yaml"

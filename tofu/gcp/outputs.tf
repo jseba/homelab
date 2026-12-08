@@ -7,3 +7,13 @@ output "openbao_backups_bucket" {
   description = "Bucket for client-side encrypted OpenBao backups and matching nonsecret configuration."
   value       = google_storage_bucket.openbao_backups.name
 }
+
+output "authentik_signing_key_secret" {
+  description = "Secret Manager container for the operator-published Authentik signing key."
+  value       = google_secret_manager_secret.authentik_signing_key.secret_id
+}
+
+output "authentik_backups_bucket" {
+  description = "Private Google Cloud Storage bucket for Authentik PostgreSQL backups."
+  value       = google_storage_bucket.authentik_backups.name
+}

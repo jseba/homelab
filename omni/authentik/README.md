@@ -1,0 +1,169 @@
+# Authentik signing key and PostgreSQL backups
+
+LAB-6 prepares the Google Cloud and Kubernetes configuration. The Google Cloud custodian activates it in [LAB-7](https://linear.app/sebalabs/issue/LAB-7/activate-authentik-secret-and-backup-access). Install CloudNativePG and enable archiving in LAB-8 only after the bucket access checks pass.
+
+| Resource | Name or permission |
+| --- | --- |
+| Secret Manager container | `kosmos-a-authentik-signing-key` |
+| ESO identity | `authentik/eso-gcpsm`, with accessor on that single secret |
+| Kubernetes destination | `authentik/authentik-signing-key`, key `AUTHENTIK_SECRET_KEY` |
+| Backup destination | `gs://kosmos-a-authentik-backups-<project-number>/postgres`, with Barman server name `authentik-db` |
+| Backup writer | `authentik/authentik-db`, with bucket metadata and object list, read, create, and delete |
+| Restore reader | `authentik-restore/authentik-db-restore`, with bucket metadata and object list and read |
+| Google Cloud custodian | Explicit user or group with the reader permissions and signing-key version publish and read |
+
+The bucket uses uniform bucket-level access, public access prevention, Google Cloud encryption at rest, a seven-day minimum object age before deletion, and seven-day soft delete. The minimum age policy is unlocked. Barman manages the 30-day recovery window under `postgres/`. The bucket lifecycle rule expires only `smoke/` objects after eight days. Review those durations before applying.
+
+## Review and activate Google Cloud
+
+Run from the repository root in `devenv shell` on an encrypted operator workstation. Use the existing encrypted local state and foundation inputs for `tofu/gcp`. Confirm the Kubernetes issuer and JWKS still match the live provider. Keep shell tracing disabled and work in a private directory.
+
+```bash
+set -euo pipefail
+set +x
+umask 077
+k() { kubectl --context sebalabs-kosmos-a "$@"; }
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+
+GCP_PROJECT=$(jq -er '.project_id' omni/bootstrap-secrets.json)
+export GCP_PROJECT
+# Set this to the approved custodian. Supply the existing foundation inputs as usual.
+export TF_VAR_authentik_custodian_member='user:operator@example.com'
+test -s tofu/gcp/terraform.tfstate
+tofu -chdir=tofu/gcp init -lockfile=readonly
+tofu -chdir=tofu/gcp plan -out="$work/authentik.tfplan"
+tofu -chdir=tofu/gcp show -no-color "$work/authentik.tfplan"
+```
+
+Expect the existing `kosmos-a` provider allowlist to gain three exact Kubernetes subjects. Review the new secret container, its three IAM bindings, the private bucket, two custom roles, and three bucket-level bindings. Existing subject entries and unrelated infrastructure should be preserved. Investigate unrelated drift before applying. Cloud Console locations are **IAM & Admin → Workload Identity Federation**, **Security → Secret Manager**, and **Cloud Storage → Buckets**.
+
+```bash
+# Apply the reviewed plan in LAB-7.
+tofu -chdir=tofu/gcp apply "$work/authentik.tfplan"
+WIF_AUDIENCE=$(tofu -chdir=tofu/gcp output -raw wif_audience)
+AUTHENTIK_BACKUP_BUCKET=$(tofu -chdir=tofu/gcp output -raw authentik_backups_bucket)
+export WIF_AUDIENCE AUTHENTIK_BACKUP_BUCKET
+signing_secret=$(tofu -chdir=tofu/gcp output -raw authentik_signing_key_secret)
+gcloud secrets get-iam-policy "$signing_secret" --project="$GCP_PROJECT"
+gcloud storage buckets describe "gs://$AUTHENTIK_BACKUP_BUCKET"
+gcloud storage buckets get-iam-policy "gs://$AUTHENTIK_BACKUP_BUCKET"
+```
+
+With the foundation admin identity, confirm the IAM members and roles against the table and verify public access prevention and retention in the bucket description. The workload bindings are on the single secret and single bucket. Review any inherited project permissions with the custodian.
+
+## Escrow and publish the signing key
+
+If the secret already has a valid published key, obtain and verify its existing escrow copy and reuse the recorded numeric version. For first activation, set `AUTHENTIK_ESCROW_RECIPIENTS` to a verified age recipients file, `AUTHENTIK_ESCROW_IDENTITY` to an independently recoverable age identity, and `AUTHENTIK_ESCROW_FILE` to a new file at the approved protected off-cluster destination. Keep the identity and encrypted copy independently accessible during a cluster outage. Verify access to the remote copy before publishing.
+
+```bash
+: "${AUTHENTIK_ESCROW_RECIPIENTS:?}" "${AUTHENTIK_ESCROW_IDENTITY:?}" "${AUTHENTIK_ESCROW_FILE:?}"
+openssl rand -hex 64 | tr -d '\n' > "$work/authentik.key"
+test "$(wc -c < "$work/authentik.key")" -eq 128
+age -R "$AUTHENTIK_ESCROW_RECIPIENTS" -o "$work/authentik.key.age" "$work/authentik.key"
+(set -o noclobber; cat "$work/authentik.key.age" > "$AUTHENTIK_ESCROW_FILE")
+age -d -i "$AUTHENTIK_ESCROW_IDENTITY" -o "$work/escrow-readback.key" "$AUTHENTIK_ESCROW_FILE"
+cmp -s "$work/authentik.key" "$work/escrow-readback.key"
+
+# Use the approved custodian identity.
+version_name=$(gcloud secrets versions add "$signing_secret" --project="$GCP_PROJECT" \
+  --data-file="$work/authentik.key" --format='value(name)')
+export AUTHENTIK_SECRET_VERSION=${version_name##*/}
+[[ "$AUTHENTIK_SECRET_VERSION" =~ ^[1-9][0-9]*$ ]]
+gcloud secrets versions access "$AUTHENTIK_SECRET_VERSION" --project="$GCP_PROJECT" \
+  --secret="$signing_secret" --out-file="$work/gsm-readback.key"
+cmp -s "$work/authentik.key" "$work/gsm-readback.key"
+```
+
+Record the numeric version, escrow location and owner in the recovery inventory. Store the key and its readbacks only in the private workspace and erase that workspace after activation. If an upload response is lost, have the foundation admin inspect version metadata and verify a candidate version's bytes privately before retrying. During recovery, decrypt the escrowed key and publish those same bytes if the original version or project is unavailable. Use the resulting numeric version for the new store. Both recovery paths work before OpenBao is restored.
+
+## Confirm signing-key delivery
+
+```bash
+bash omni/authentik/render.sh "$work/rendered"
+k apply --server-side --dry-run=server -f omni/authentik/namespaces.yaml
+k apply --server-side -f omni/authentik/namespaces.yaml
+k -n authentik get secret authentik-signing-key --ignore-not-found -o name
+# If a target already exists, verify its ownership and key before proceeding.
+k apply --server-side --dry-run=server -f "$work/rendered/secret-store.yaml" \
+  -f "$work/rendered/signing-key.yaml"
+k apply --server-side -f "$work/rendered/secret-store.yaml" -f "$work/rendered/signing-key.yaml"
+k -n authentik wait --for=condition=Ready secretstore/eso-gcpsm --timeout=120s
+k -n authentik wait --for=condition=Ready externalsecret/authentik-signing-key --timeout=120s
+k -n authentik get externalsecret authentik-signing-key
+test "$(k -n authentik get secret authentik-signing-key \
+  -o go-template='{{if index .data "AUTHENTIK_SECRET_KEY"}}present{{end}}')" = present
+```
+
+Review each namespace and the rendered, nonsecret references before applying. The renderer requires a new output directory. The ExternalSecret should report `SecretSynced`, and the presence check should exit zero with no payload in the output. The store has a single TokenRequest Role and RoleBinding for ESO in `authentik`. Limit pod and secret configuration in these namespaces to trusted Kubernetes operators. The server and worker use the same key reference. CNPG creates and owns the database credentials separately.
+
+## Prove bucket access before installing PostgreSQL
+
+The rendered `*-adc.yaml` files contain only public external-account configuration. The actual JWT is a rotating projected token. The Barman API uses a Kubernetes Secret to reference that configuration. No service-account key or project-wide storage role is needed.
+
+```bash
+k apply --server-side --dry-run=server -f "$work/rendered/backup-adc.yaml" -f "$work/rendered/restore-adc.yaml"
+k apply --server-side -f "$work/rendered/backup-adc.yaml" -f "$work/rendered/restore-adc.yaml"
+
+# Create temporary service accounts before CNPG owns these names.
+k -n authentik create serviceaccount authentik-db
+k -n authentik-restore create serviceaccount authentik-db-restore
+k -n authentik create --dry-run=server -f "$work/rendered/backup-smoke.yaml"
+backup_job=$(k -n authentik create -f "$work/rendered/backup-smoke.yaml" -o name)
+k -n authentik wait --for=condition=Complete "$backup_job" --timeout=150s
+SMOKE_OBJECT=$(k -n authentik logs "$backup_job")
+[[ "$SMOKE_OBJECT" =~ ^smoke/[0-9a-f-]{36}\.txt$ ]]
+export SMOKE_OBJECT
+
+yq '(.spec.template.spec.containers[0].env[] | select(.name == "SMOKE_OBJECT").value) = strenv(SMOKE_OBJECT)' \
+  "$work/rendered/restore-smoke.yaml" > "$work/restore-smoke-run.yaml"
+k -n authentik-restore create --dry-run=server -f "$work/restore-smoke-run.yaml"
+restore_job=$(k -n authentik-restore create -f "$work/restore-smoke-run.yaml" -o name)
+k -n authentik-restore wait --for=condition=Complete "$restore_job" --timeout=150s
+k -n authentik-restore logs "$restore_job"
+
+# Check recovery access with the designated Google Cloud custodian identity.
+printf '%s' 'authentik backup WIF smoke check' > "$work/smoke-expected"
+gcloud storage cat "gs://$AUTHENTIK_BACKUP_BUCKET/$SMOKE_OBJECT" | cmp -s "$work/smoke-expected" -
+
+k -n authentik delete "$backup_job" --ignore-not-found
+k -n authentik-restore delete "$restore_job" --ignore-not-found
+k -n authentik delete serviceaccount authentik-db
+k -n authentik-restore delete serviceaccount authentik-db-restore
+```
+
+Expect the writer to report a `smoke/` object path and the reader to report `Restore identity read succeeded and write was denied`. The custodian comparison should exit zero. The bucket lifecycle expires the smoke object after its retention period. On failure, inspect the exact Job and its logs, then delete only its Job and temporary service account after diagnosing the error. A failed STS exchange points to issuer, JWKS, subject or audience. A GCS permission error after STS points to bucket IAM or propagation. Rerun with a new Job so its unique smoke path does not collide with a retained object.
+
+## Enable archiving and prove a restore in LAB-8
+
+The verified integration versions are CloudNativePG **1.30.1** and Barman Cloud plugin **0.16.0** with the sidecar digest pinned in the patches and smoke Job. The published plugin manifest SHA-256 is `aee614683892dd4b44ff9f7afaca55254f1c28de17abbaa0552bf2e1228f7155`. Review these versions again if the operator or plugin pin changes. [Barman installation](https://cloudnative-pg.io/plugin-barman-cloud/docs/0.16.0/installation/) · [CloudNativePG projected volumes](https://github.com/cloudnative-pg/cloudnative-pg/blob/v1.30.1/docs/src/cluster_conf.md)
+
+CloudNativePG uses the Cluster name as the default service account and projects the token at `/projected/google-wif/token`. The plugin copies that volume mount into its steady-state sidecar and recovery Job sidecar. Barman writes the referenced external-account config to its scratch area and passes it as `GOOGLE_APPLICATION_CREDENTIALS`. `GOOGLE_CLOUD_PROJECT` provides the project explicitly. The released sidecar's GCS backend can exchange and refresh that file-based credential without a GKE metadata server. [Barman Cloud credential handling](https://github.com/cloudnative-pg/barman-cloud/blob/v0.7.0/pkg/credentials/env.go) · [Barman plugin volume injection](https://github.com/cloudnative-pg/plugin-barman-cloud/blob/v0.16.0/internal/cnpgi/operator/lifecycle.go)
+
+After CNPG and the plugin are installed, dry-run and review the ObjectStore first. Merge `cnpg-backup-patch.yaml` into the planned `authentik/authentik-db` Cluster. Preserve any other projected sources and plugins when merging. Keep CNPG's default service account name. Wait for the first successful WAL archive and apply `scheduled-backup.yaml` after dry-run. It requests an immediate base backup and daily backups at 03:20 in the operator's time zone. Verify a `Backup` resource reaches `completed` and both base backup and WAL objects appear under `postgres/authentik-db/`.
+
+```bash
+k apply --server-side --dry-run=server -f "$work/rendered/object-store.yaml"
+# Apply the reviewed ObjectStore and Cluster, then check WAL archival before scheduling.
+k -n authentik get cluster authentik-db \
+  -o jsonpath='{.status.conditions[?(@.type=="ContinuousArchiving")].status}{"\n"}'
+k apply --server-side --dry-run=server -f "$work/rendered/scheduled-backup.yaml"
+# Verify after applying the reviewed schedule and allowing the base backup to finish.
+k -n authentik get backup
+gcloud storage ls "gs://$AUTHENTIK_BACKUP_BUCKET/postgres/authentik-db/**"
+```
+
+For the isolated restore, apply `restore-object-store.yaml` in `authentik-restore` and merge `cnpg-restore-patch.yaml` into a separate Cluster of the same PostgreSQL major version. Retain the source server name, select an explicit recovery target for the drill, and keep production routes and automated notifications detached. Verify recovery from the resulting database before handing it to the identity operator. The restore Cluster has no write-side plugin or schedule. The five-minute archive timeout targets roughly five minutes of potential data loss plus upload lag under a healthy archiver. Measure actual WAL lag and achieved recovery point in LAB-8.
+
+## Rollback
+
+If the signing-key reference was changed, render the last verified numeric pin into a fresh output directory and reapply its `signing-key.yaml`. Wait for ESO to converge before restarting consumers. To unwind the initial ESO setup, run the following after confirming there are no other users of the store. The orphaned workload Secret stays in place for recovery.
+
+```bash
+k -n authentik delete externalsecret authentik-signing-key
+k delete -f "$work/rendered/secret-store.yaml"
+```
+
+Remove the federated ESO IAM binding and its provider subject only after no consumer depends on syncing.
+
+If backup activation fails before PostgreSQL is installed, remove the test Jobs and temporary accounts, then remove the ADC configuration. Keep the bucket, objects, Cloud custodian access, signing-key versions and escrow. To unwind a running backup integration, suspend the ScheduledBackup, preserve a verified restore point, and migrate to a verified replacement archive destination before revoking writer access. Do not point an unrelated cluster at the existing Barman server path. Review any IAM rollback in the existing Tofu state so unrelated provider subjects remain active.

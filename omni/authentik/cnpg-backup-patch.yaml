@@ -1,0 +1,20 @@
+# Merge into the CNPG Cluster spec for authentik/authentik-db in LAB-8.
+metadata:
+  name: authentik-db
+  namespace: authentik
+spec:
+  projectedVolumeTemplate:
+    sources:
+      - serviceAccountToken:
+          audience: ""
+          expirationSeconds: 3600
+          path: google-wif/token
+  postgresql:
+    parameters:
+      archive_timeout: "5min"
+  plugins:
+    - name: barman-cloud.cloudnative-pg.io
+      isWALArchiver: true
+      parameters:
+        barmanObjectName: authentik-backups
+        sidecarImage: ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar@sha256:c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0

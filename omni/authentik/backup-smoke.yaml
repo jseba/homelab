@@ -1,0 +1,99 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  generateName: authentik-backup-smoke-
+  namespace: authentik
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 120
+  ttlSecondsAfterFinished: 3600
+  template:
+    spec:
+      restartPolicy: Never
+      serviceAccountName: authentik-db
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 26
+        runAsGroup: 26
+        fsGroup: 26
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: gcs
+          image: ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar@sha256:c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0
+          command: ["/venv/bin/python3", "-u", "-c"]
+          args:
+            - |
+              import os
+
+              from google.api_core.exceptions import Forbidden
+              from google.cloud import storage
+
+              supplied_object = os.environ["SMOKE_OBJECT"]
+              if os.environ["SMOKE_MODE"] == "restore" and not supplied_object.startswith("smoke/"):
+                  raise ValueError("Restore requires an object under smoke/")
+              bucket = storage.Client().bucket(os.environ["BACKUP_BUCKET"])
+              marker = b"authentik backup WIF smoke check"
+              probe = f"smoke/{os.environ['POD_UID']}.txt"
+              blob = bucket.blob(supplied_object or probe)
+              if not bucket.exists():
+                  raise RuntimeError("backup bucket is missing")
+              if not supplied_object:
+                  blob.upload_from_string(marker, if_generation_match=0)
+              if not any(match.name == blob.name for match in bucket.list_blobs(prefix=blob.name)):
+                  raise RuntimeError("smoke object missing from listing")
+              if blob.download_as_bytes() != marker:
+                  raise RuntimeError("smoke marker mismatch")
+              if supplied_object:
+                  try:
+                      bucket.blob(probe).upload_from_string(marker, if_generation_match=0)
+                  except Forbidden:
+                      print("Restore identity read succeeded and write was denied")
+                  else:
+                      raise RuntimeError("restore identity can write")
+              else:
+                  print(blob.name)
+          env:
+            - name: GOOGLE_CLOUD_PROJECT
+              value: ""
+            - name: GOOGLE_APPLICATION_CREDENTIALS
+              value: /projected/google-wif/credentials.json
+            - name: BACKUP_BUCKET
+              value: ""
+            - name: SMOKE_OBJECT
+              value: ""
+            - name: SMOKE_MODE
+              value: backup
+            - name: POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          volumeMounts:
+            - name: google-wif
+              mountPath: /projected/google-wif
+              readOnly: true
+      volumes:
+        - name: google-wif
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: ""
+                  expirationSeconds: 3600
+                  path: token
+              - secret:
+                  name: authentik-backup-adc
+                  items:
+                    - key: credentials.json
+                      path: credentials.json

@@ -15,6 +15,9 @@ locals {
     cas_issuer         = "system:serviceaccount:cert-manager:google-cas-issuer"
     pilot_acme         = "system:serviceaccount:cert-manager:cert-manager"
     pilot_external_dns = "system:serviceaccount:workload-gateway:pilot-external-dns"
+    authentik_eso      = "system:serviceaccount:authentik:eso-gcpsm"
+    authentik_backup   = "system:serviceaccount:authentik:authentik-db"
+    authentik_restore  = "system:serviceaccount:authentik-restore:authentik-db-restore"
   }
   principals = { for name, subject in local.subjects : name => "principal://iam.googleapis.com/${local.pool_name}/subject/${subject}" }
 }
@@ -37,6 +40,9 @@ resource "google_iam_workload_identity_pool_provider" "kubernetes" {
     local.subjects.cas_issuer,
     local.subjects.pilot_acme,
     local.subjects.pilot_external_dns,
+    local.subjects.authentik_eso,
+    local.subjects.authentik_backup,
+    local.subjects.authentik_restore,
   ])}']"
 
   oidc {

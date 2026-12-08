@@ -1,0 +1,36 @@
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: authentik-backups
+  namespace: authentik
+spec:
+  configuration:
+    destinationPath: ""
+    googleCredentials:
+      applicationCredentials:
+        name: authentik-backup-adc
+        key: credentials.json
+    wal:
+      compression: gzip
+    data:
+      compression: gzip
+  instanceSidecarConfiguration:
+    env:
+      - name: GOOGLE_CLOUD_PROJECT
+        value: ""
+  retentionPolicy: "30d"
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: authentik-daily
+  namespace: authentik
+spec:
+  schedule: "0 20 3 * * *"
+  immediate: true
+  backupOwnerReference: self
+  cluster:
+    name: authentik-db
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io

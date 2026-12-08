@@ -12,9 +12,9 @@ spec:
     ipFamilies:
       - IPv4
     ipFamilyPolicy: SingleStack
-    # Start with the wired Proxmox test host.
+    # Shared private frontend. Admit only the Authentik pilot workstation.
     loadBalancerSourceRanges:
-      - 172.16.228.2/32
+      - 172.16.8.29/32
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: GatewayClass

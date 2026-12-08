@@ -31,7 +31,7 @@ local-ttl=300
 no-hosts
 
 # --- Static host overrides (migrated from unbound overrides; enabled only) ---
-{% for h in router_services_dns_static_hosts %}
+{% for h in router_services_dns_static_hosts if not (router_staging | bool and h.production_only | default(false) | bool) %}
 {% if h.hostname == '*' %}
 # Wildcard subdomains answered locally; bare apex recursed via public resolver.
 local=/*.{{ h.domain }}/

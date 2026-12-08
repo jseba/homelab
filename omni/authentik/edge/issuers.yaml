@@ -1,0 +1,41 @@
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: authentik-lets-encrypt-staging
+  namespace: workload-gateway
+spec:
+  acme:
+    server: https://acme-staging-v02.api.letsencrypt.org/directory
+    disableAccountKeyGeneration: true
+    privateKeySecretRef:
+      name: pilot-lets-encrypt-staging-account
+    solvers:
+      - selector:
+          dnsNames:
+            - sso.jseba-auth.dev
+        dns01:
+          cnameStrategy: Follow
+          cloudDNS:
+            project: project-1ddac4e9-eb29-4bf1-b5b
+            hostedZoneName: kosmos-workload-apps
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: authentik-lets-encrypt
+  namespace: workload-gateway
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    disableAccountKeyGeneration: true
+    privateKeySecretRef:
+      name: pilot-lets-encrypt-account
+    solvers:
+      - selector:
+          dnsNames:
+            - sso.jseba-auth.dev
+        dns01:
+          cnameStrategy: Follow
+          cloudDNS:
+            project: project-1ddac4e9-eb29-4bf1-b5b
+            hostedZoneName: kosmos-workload-apps

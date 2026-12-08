@@ -627,8 +627,10 @@ exists, and both Tofu roots have their current encrypted local state and
 lockfiles. The Google Cloud root is now `tofu/gcp`. When recovering a state
 backup from before the rename, restore the encrypted state into that root
 using the original `google-secrets` KMS key.
-The archive includes the exact workload Gateway, cert-manager, ExternalDNS,
-and health-check manifests and the Cilium values from the worktree. Recover
+The archive includes the workload Gateway, cert-manager, ExternalDNS,
+and health-check manifests, the Cilium values with the monitoring overlay,
+and the [Prometheus bootstrap configuration](../monitoring/README.md) from
+the worktree. Recover
 the pinned Omni and Cilium artifacts using `omni/bootstrap-secrets.json`. The
 archive's Git commit identifies the base revision. Recover `omni/patches/`
 from that revision and use the archived files for worktree changes present at

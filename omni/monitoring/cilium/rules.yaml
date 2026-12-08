@@ -26,6 +26,7 @@ spec:
           for: 5m
           labels:
             severity: warning
+            namespace: kube-system
           annotations:
             summary: Cilium operator metrics unavailable
             description: No operator scrape is healthy. Check the cilium-operator Deployment and port 9963.

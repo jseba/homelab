@@ -14,6 +14,7 @@ spec:
           for: 5m
           labels:
             severity: warning
+            namespace: cert-manager
           annotations:
             summary: cert-manager controller metrics are unavailable
             description: Check the cert-manager Deployment and the Service's http-metrics port.

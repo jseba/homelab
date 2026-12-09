@@ -70,7 +70,7 @@ in {
   env.KOSMOS_TALOS_VERSION = talosVersion;
 
   packages = with pkgs; [
-    # Kubernetes administration and Kanidm-backed OIDC login.
+    # Kubernetes administration and Omni OIDC login.
     kubectl
     kubernetes-helm
     kubelogin-oidc # int128/kubelogin, exposed as kubectl oidc-login.

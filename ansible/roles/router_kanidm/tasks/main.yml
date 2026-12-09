@@ -1,3 +1,0 @@
----
-- ansible.builtin.import_tasks: configure.yml
-  when: router_services_enabled | bool

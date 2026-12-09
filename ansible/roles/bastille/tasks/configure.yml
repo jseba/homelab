@@ -210,53 +210,6 @@
   register: router_jail_fwd_results
   notify: bastille_restart_jails
 
-# Kanidm-only jail.conf hardening — applies to the SSO jail's EXISTING
-# stanza only; the ordinary per-jail tasks above stay shared. Each entry
-# replaces BOTH declaration forms the stanza may already carry:
-#   bare:     `allow.mount;`          (jail(8) reads a bare name as true)
-#   assigned: `allow.mount = 1;` / `= 0;`
-# Absent parameters are inserted before the stanza's closing brace, never
-# outside it. Host-managed devfs_ruleset and Bastille's required base
-# mounts (mount.devfs, mount.fstab) are untouched: allow.mount=0 forbids
-# IN-JAIL mount syscalls only, and allow.socket_af=0 does not affect the
-# host-owned epair/bridge plumbing.
-# Fail-closed support contract: every parameter below is a stock jail(8)
-# parameter on 15.1-RELEASE (sysvmsg/sysvsem/sysvshm accept "disable",
-# children.max/enforce_statfs are standard). If the running jail(8) ever
-# rejects one, bastille restart/start refuses to start the jail and the
-# restart/start task fails the play with the jail STOPPED — the service
-# can never come up partially hardened.
-- name: Apply kanidm-only jail hardening parameters
-  ansible.builtin.lineinfile:
-    path: "{{ router_bastille_root }}/jails/kanidm/jail.conf"
-    regexp: '^\s*{{ item.param | regex_escape }}\s*(=\s*[^;]*)?;'
-    line: "  {{ item.param }} = {{ item.value }};"
-    insertbefore: '^\}'
-  loop:
-    - { param: allow.raw_sockets, value: 0 }
-    - { param: allow.chflags, value: 0 }
-    - { param: allow.mount, value: 0 }
-    - { param: allow.socket_af, value: 0 }
-    - { param: children.max, value: 0 }
-    - { param: enforce_statfs, value: 2 }
-    - { param: sysvmsg, value: disable }
-    - { param: sysvsem, value: disable }
-    - { param: sysvshm, value: disable }
-  when: "'kanidm' in (router_jails | map(attribute='name') | list)"
-  register: router_jail_kanidm_hardening_results
-  notify: bastille_restart_jails
-
-# Persist the SSO jail's forwarding-off policy; runtime convergence reasserts it.
-- name: Disable in-jail forwarding in kanidm (persisted)
-  ansible.builtin.blockinfile:
-    path: "{{ router_bastille_root }}/jails/kanidm/root/etc/sysctl.conf"
-    create: true
-    marker: "# {mark} freebsd_router kanidm forwarding-off"
-    block: |
-      net.inet.ip.forwarding=0
-      net.inet6.ip6.forwarding=0
-  when: "'kanidm' in (router_jails | map(attribute='name') | list)"
-
 - name: Flush jail restart handlers
   ansible.builtin.meta: flush_handlers
 

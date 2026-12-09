@@ -24,7 +24,6 @@ devenv.local.yaml
 *.tfplan
 crash.log
 crash.*.log
-/tofu/kanidm/.plans/
 
 # Python cache files
 __pycache__

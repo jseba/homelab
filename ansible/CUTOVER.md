@@ -72,7 +72,6 @@ The repository records these production values. They are intended values, not in
 | Unbound | `172.16.0.54`, `fd26:a8:6010::54` |
 | Tailscale | `172.16.0.68`, `fd26:a8:6010::68` |
 | Omada | `172.16.0.69`, `fd26:a8:6010::69` |
-| Kanidm | `172.16.0.70`, `fd26:a8:6010::70`, backend TCP `8443` |
 
 Inventory identifies VM `4000` on `pve1` at `172.16.228.2`. It does not establish physical port numbers, bridge membership, or new-cluster placement. Record actual VM/host identities, MACs, VLANs, switch ports, bridges, and independent management paths before any future topology change. Discover the source Omada endpoint rather than assuming reserved `172.16.48.2` is its runtime address.
 
@@ -127,7 +126,7 @@ From a dual-stack client, inspect the IPv6 address, default route, and DNS. Expe
 
 Query the gateway over UDP and TCP for `vm1.int.jseba.dev`; expect `172.16.228.1`. Query an external name and expect a public answer. Query a known filtered name and compare the result with the approved AdGuard policy. Repeat DNS over IPv6. The intended path is gateway port 53 redirect to AdGuard, local zones to dnsmasq, and public recursion through Unbound. Verify an ordinary LAN client can reach an external IPv4 service through NAT. Verify the required IPv6 Internet path separately. If Plex remote access is required, verify TCP `32400` from an external client reaches `172.16.48.1`.
 
-From a LAN client, verify the existing `idp.jseba.dev` and wildcard authentication records resolve as expected. If Kanidm is enabled, query `kanidm.jseba-auth.dev` for both jail addresses and open `https://kanidm.jseba-auth.dev/` from the LAN. Expect a valid certificate and the intended service. Port 443 redirects LAN traffic to the jail backend on 8443. Verify login with an authorized test account without recording credentials.
+From a LAN client, verify `idp.jseba.dev` and the wildcard authentication records resolve as expected. Verify the Authentik and Grafana endpoints from the approved pilot workstation.
 
 Verify the target Tailscale node is authenticated and its approved `172.16.0.0/12` and exit-node advertisements match the maintenance decision. From an authorized tailnet client, reach a LAN service and exercise the exit node if enabled. Verify return traffic works and the source does not advertise conflicting routes. Verify APs still reach the source Omada controller and remain connected. Do not judge the new controller migration in this phase.
 

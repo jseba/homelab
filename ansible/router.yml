@@ -32,7 +32,5 @@
       tags: [router_adguard]
     - role: router_omada
       tags: [router_omada]
-    - role: router_kanidm
-      tags: [router_kanidm]
     - role: router_tailscale
       tags: [router_tailscale]

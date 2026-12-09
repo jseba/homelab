@@ -34,10 +34,6 @@ omni-cluster context=OMNICONTEXT action="preview":
 cli-versions-check omni-context talos-context +nodes:
     @bash omni/scripts/cli-versions-check.sh "$@"
 
-# Manage Kanidm identities with OpenTofu.
-tofu-kanidm *args:
-    @bash tofu/kanidm/tofu.sh "$@"
-
 # Manage Authentik configuration with OpenTofu.
 tofu-authentik *args:
     @bash tofu/authentik/tofu.sh "$@"

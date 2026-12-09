@@ -30,6 +30,3 @@ router_jail_tailscale_ipv4: 172.16.0.68
 router_jail_tailscale_ipv6: fd26:a8:6010::68
 router_jail_omada_ipv4: 172.16.0.69
 router_jail_omada_ipv6: fd26:a8:6010::69
-router_jail_kanidm_ipv4: 172.16.0.70
-router_jail_kanidm_ipv6: fd26:a8:6010::70
-router_jail_kanidm_https_port: 8443

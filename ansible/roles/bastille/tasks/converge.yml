@@ -19,4 +19,4 @@
   loop: "{{ router_jails }}"
   loop_control:
     loop_var: bastille_forwarding_jail
-  when: bastille_forwarding_jail.forwarding | bool or bastille_forwarding_jail.name == 'kanidm'
+  when: bastille_forwarding_jail.forwarding | bool

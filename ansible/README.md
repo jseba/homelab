@@ -253,7 +253,6 @@ Historical isolated staging service addresses (not production endpoints):
 | adguard | `192.168.0.53` | `fd26:a8:4000::53` |
 | tailscale | `192.168.0.68` | `fd26:a8:4000::68` |
 | omada | `192.168.0.69` | `fd26:a8:4000::69` |
-| kanidm | `192.168.0.70` | `fd26:a8:4000::70` |
 
 The isolated staging LAN address is `192.168.0.1/24`, IPv6
 `fd26:a8:4000::1/64`. Production topology defaults (WAN and LAN interfaces,
@@ -383,16 +382,9 @@ Create or edit the encrypted host variables:
 just sops edit host_vars/router.sops.yaml
 ```
 
-Enter these variables in the SOPS editor:
-
-- `router_services_tailscale_auth_key`
-- `router_services_kanidm_acme_email`
-- `router_services_kanidm_cloudflare_api_token`
-
-You can omit the Tailscale key to use interactive authorization. ACME
-requires supplied values or existing nonempty host files. Ansible loads
-the encrypted host variables automatically. Do not add an extra
-`-e @...` argument for this file.
+Set `router_services_tailscale_auth_key` in the SOPS editor if you want to
+authorize Tailscale unattended. You can also authorize interactively. Ansible
+loads the encrypted host variables automatically.
 
 Commit only the encrypted file, with `ENC[...]` values and SOPS metadata.
 Never put private identities, plaintext credentials, or shell-history
@@ -856,325 +848,34 @@ References:
 - FreeBSD port `net-mgmt/omada5`:
   <https://www.freshports.org/net-mgmt/omada5/>
 
-## Kanidm SSO (kanidm.jseba-auth.dev)
+## Retired Kanidm recovery
 
-The `kanidm` jail runs the FreeBSD package `kanidm-server`. It serves the
-private origin `https://kanidm.jseba-auth.dev` to LAN and Tailscale clients
-only. The daemon terminates TLS itself. No reverse proxy exists in this
-design. Kanidm is a new service. It does not migrate from the OPNsense
-export. Account enrollment and OAuth/OIDC client configuration stay
-outside this deployment.
-
-### Address, port, and DNS contract
-
-Staging addresses are `192.168.0.70` and `fd26:a8:4000::70`. Production
-defaults are `172.16.0.70` and `fd26:a8:6010::70` in
-`group_vars/routers.yml`. The daemon binds port `8443` on both addresses.
-
-Host PF translates HTTPS on bridge ingress only. The sources are the LAN
-prefixes and the tailnet prefixes. Clients keep the canonical origin on
-port `443` and never see `8443`. No WAN redirect, port 80, LDAP, or
-replication listener exists:
-
-```
-rdr on $lan_if inet  proto tcp from { $lan_net,  100.64.0.0/10       } to $kanidm_v4 port 443 -> $kanidm_v4 port 8443
-rdr on $lan_if inet6 proto tcp from { $lan_net6, fd7a:115c:a1e0::/48 } to $kanidm_v6 port 443 -> $kanidm_v6 port 8443
-```
-
-The target port renders from `router_jail_kanidm_https_port`. The WAN
-HTTPS policy and the Plex redirect stay unchanged.
-
-DNS uses exact overrides in `host_vars/router.yml`:
-`kanidm.jseba-auth.dev` resolves A to the jail IPv4 and AAAA to the jail
-IPv6. An exact entry beats the preserved `*.jseba-auth.dev` wildcard.
-The wildcard still returns `10.0.0.12` for every other name. Public DNS
-keeps no exact A or AAAA record for `kanidm`. Only ACME TXT records are public.
-The existing AdGuard forwarding for this zone is unchanged.
-
-### Jail restrictions and state
-
-The jail uses devfs ruleset `4` and securelevel `2`. It has no BPF,
-tun, PF, or disk access, and no ZFS delegation. The stock ruleset still
-exposes the `/dev/zfs` device node. The host keeps `jailed=off`, so
-`zfs list` inside the jail shows no datasets. Its `jail.conf` stanza
-disables raw sockets, chflags, mounts, `socket_af`, child jails, and
-SysV IPC, with `enforce_statfs=2`. In-jail IPv4 and IPv6 forwarding persist as `0` and
-apply live after the configuration restart. The dnsmasq and Tailscale
-forwarding policy stays unchanged. The jail keeps
-`sshd_enable="NO"` and `syslogd_flags="-ss"`. The play stops an
-already-running jailed sshd. The host SSH service is untouched. These
-values were observed on the historical isolated stage jail and persisted
-across a jail restart; they are not a fresh production observation.
-
-The daemon state and permissions inside the jail:
-
-| Path | Owner:group | Mode |
-|---|---|---|
-| `/usr/local/etc/kanidm` | `root:kanidmd` | `0750` |
-| `/usr/local/etc/kanidm/config.toml` | `root:kanidmd` | `0440` |
-| `/usr/local/etc/kanidm/tls` | `root:kanidmd` | `0750` |
-| `/usr/local/etc/kanidm/tls/releases` and its generation directories | `root:kanidmd` | `0750` |
-| `fullchain.pem` and `privkey.pem` | `root:kanidmd` | `0440` |
-| `/var/lib/kanidmd` and `/var/lib/kanidmd/backups` | `root:kanidmd` | `0770` |
-| `/var/run/kanidmd` | `kanidmd:kanidmd` | `0700` |
-
-The daemon reads configuration and TLS content and cannot write it. It
-writes only the database, the backups, and the runtime directory.
-Host-side file operations use the numeric `kanidmd` UID/GID, resolved
-through `jexec`. The play reuses the packaged account. It never creates
-a second `kanidm` account. Existing database files keep their
-ownership. The play strips only world permission bits from them. The rc
-start recreates `/var/run/kanidmd` as `kanidmd:kanidmd` mode `0700`
-with `umask 077` and `ulimit -c 0`. The play also enables the packaged
-log rotation: 7 files, 1000 KiB, `@T00`, flags `JC`, HUP to the
-supervisor PID, no daemon restart.
-
-### Certificate privilege separation
-
-Three principals separate the certificate work:
-
-- `root` runs `/usr/local/sbin/kanidm-acme` (mode `0700`). It validates certificates, installs generations, and reloads the daemon.
-- `_lego` runs the client `/usr/local/libexec/kanidm-acme-client` (installed `root:_lego`, mode `0550`). It issues certificates and holds no sudo, jail, or service-control rights.
-- The jailed `kanidmd` account reads its certificate files. It cannot read the host ACME credentials.
-
-Lego state lives in `/var/db/kanidm-acme/staging` and
-`/var/db/kanidm-acme/production`, owned `_lego:_lego`, mode `0700`.
-Certificate output is read as `_lego` and written by `root` into a
-root-owned `0700` capture directory. No `_lego` write window and no
-privileged read through a planted symlink exists.
-
-### ACME credentials
-
-Lego requires a Cloudflare API token with `Zone:Read` and `DNS:Edit`,
-scoped to `jseba-auth.dev` only. Never use the Global API Key. The play
-installs the token and the ACME account email as root-owned `0440`
-files: `/usr/local/etc/kanidm-acme/cloudflare-token` and
-`/usr/local/etc/kanidm-acme/email`. The secret tasks use `no_log`. The
-token never appears in argv, templates, output, or the jail. Lego
-receives only `CF_DNS_API_TOKEN_FILE`.
-
-Set `router_services_kanidm_cloudflare_api_token` and
-`router_services_kanidm_acme_email` in `host_vars/router.sops.yaml` with
-`just sops edit host_vars/router.sops.yaml`.
-
-Retention rule: a nonempty supplied value is installed. An absent or empty
-variable retains an existing nonempty stored file. Without a supplied value
-or stored file for each credential, the play fails before certificate
-issuance or service enablement. Reruns retain the token, the email, the
-database, and the active certificate.
-
-### Deployment
-
-Production convergence uses the direct inventory:
-
-```
-just ansible router -m ansible.builtin.ping
-just ansible-playbook router.yml
-```
-
-Only for an isolated target, use `router.yml -e @staging.yml` (and add
-`-e @staging.yml` to the ad hoc ping). The override selects
-`192.168.0.70` and `router_staging=true`; never use it on production.
-The play orders the work:
-
-1. `kanidm-server` install and binary checks in the jail.
-2. Numeric `kanidmd` UID/GID resolution and protected state directories.
-3. The identity-domain guard over any existing database.
-4. The jail service policy: sshd off and syslogd `-ss`.
-5. Host `lego` and `curl`, credential enforcement, one-time staging issuance, production issuance or reconcile.
-6. Configuration render, `configtest` as `kanidmd`, rc enablement, convergence, trusted HTTPS checks.
-
-A credential or certificate failure stops the play before step 6. The
-rc service is never enabled without a validated production certificate.
-Convergence follows the Omada pattern: restart for package or
-configuration changes, start a stopped daemon, and leave an unchanged
-running daemon untouched.
-
-### ACME lifecycle
-
-Staging runs once. The first play run performs one staging issuance. The
-wrapper validates its hostname and key match. Its output is never copied
-into the jail. The root-owned marker
-`/usr/local/etc/kanidm-acme/staging-verified` records completion, so
-`_lego` cannot pre-plant it. Later runs skip staging.
-
-Version support: the play detects the installed Lego version once and
-renders only its command form. Lego 5.x uses `run` with the default ARI
-renewal schedule. Lego 4.26 or later in major 4 puts connection options
-before the subcommand, uses `ec256`, and renews with `renew --dynamic`.
-Any other version fails the play with its observed version. Do not
-switch package repositories or build the client on the router.
-
-DNS-01 propagation checks use both authoritative servers and the public
-recursive resolvers `1.1.1.1` and `9.9.9.9`. The Cloudflare provider
-timeout is 2100 seconds. The zone's negative DNS cache lifetime is 1800
-seconds, so a cached NXDOMAIN can outlast Lego's 120-second default.
-The longer timeout permits that cache to expire without disabling checks.
-
-Renewal: cron runs `/usr/local/sbin/kanidm-acme renew` at 17 minutes
-past 03:00 and 15:00 (`/etc/cron.d/kanidm-acme`). It uses the persisted
-token and email on the router. No controller, Talos, or Tailscale path
-is involved. Lego's optional weekly periodic runner is not enabled. The
-cron entry does not redirect output, so mail reports failures.
-
-Transactional deployment: the wrapper validates each candidate with
-OpenSSL before any switch. The checks are key match, hostname, validity,
-full-chain trust against the system CA bundle, and a staging-issuer
-rejection. Valid output installs as a generation under
-`/usr/local/etc/kanidm/tls/releases/`, named by the SHA-256 leaf
-fingerprint. The wrapper installs the `releases` directory itself as
-`root:kanidmd` mode `0750` before it creates a generation. The
-`current` and `previous` links under `tls/` are
-relative symlinks. A changed target preserves the old target as
-`previous` before `current` switches with atomic `mv -fh`. A
-non-symlink `current` or `previous` aborts the run. When the daemon
-runs, the wrapper compares its served fingerprint with the new
-certificate and reloads only on drift. Matching files alone do not
-prove that a previous reload completed. `service kanidmd reload` sends
-SIGHUP. The database never restarts for a certificate change. The
-wrapper polls direct port `8443` until the daemon presents the new
-fingerprint over trusted TLS. A failed reload restores the previous
-link and certificate and reports the failure.
-
-Operator commands on the router:
-
-```
-/usr/local/sbin/kanidm-acme renew    # production issuance when due, then deploy
-/usr/local/sbin/kanidm-acme deploy   # redeploy existing validated output, no issuance
-```
-
-Use `deploy` to replay a stopped jail or a failed reload without
-issuing anything. A missing jail root fails without creating
-replacement structure. The wrapper never starts a stopped jail or
-service, and it never installs a fallback certificate.
+The router's Kanidm service was retired in LAB-15. The retirement record
+identifies the age-encrypted iCloud archive and the pre-retirement repository
+revision for the router role and OpenTofu catalog.
+[LAB-15 retirement record](../.scratch/authentik/issues/11-operator-transition-from-kanidm.md#answer)
 
 ### Break-glass account recovery
 
-CAUTION: Run recovery only in a private operator terminal. Store each
-generated password in your password manager. Recovery is never
-automated on playbook runs, never captured in Ansible logs, and never
-committed:
+Verify the ciphertext digest in the retirement record. In a private recovery
+directory, use `sops decrypt --input-type json --output-type binary` on the
+archive and extract the resulting gzip-compressed tar. Find
+`kanidm-final.json.gz` and the pinned server package under `router/` and
+verify the database digest.
 
-```
-jexec kanidm /usr/local/libexec/kanidmd recover-account --config-path /usr/local/etc/kanidm/config.toml admin
-jexec kanidm /usr/local/libexec/kanidmd recover-account --config-path /usr/local/etc/kanidm/config.toml idm_admin
-```
+Restore the final database in an isolated jail with the archived Kanidm 1.11.0
+package. Use the pre-retirement role as a reference for ownership, TLS paths,
+and private configuration. Run `/usr/local/libexec/kanidmd configtest` before
+starting a server. Use `/usr/local/libexec/kanidmd recover-account` in a
+private operator terminal if account recovery is needed. Rotate recovered
+automation and ACME credentials before returning the retired instance to
+service.
 
 ### Backups
 
-The daemon writes online backups daily at 22:00 jail-local time to
-`/var/lib/kanidmd/backups`. It keeps `7` versions and compresses with
-gzip. These local backups are not an off-host disaster-recovery system.
-
-Offline backup requires a stopped daemon. Run this command on the FreeBSD host:
-
-```
-(
-  set -eu
-  jexec kanidm service kanidmd stop
-  trap 'jexec kanidm service kanidmd start' EXIT
-  jexec -U kanidmd kanidm /bin/sh -c \
-    'umask 077; exec /usr/local/libexec/kanidmd database backup -c /usr/local/etc/kanidm/config.toml /var/lib/kanidmd/backups/manual-backup.json.gz'
-)
-```
-
-The command writes gzip-compressed JSON. Check its compression and JSON syntax without showing identity data:
-
-```
-jexec kanidm gzip -t /var/lib/kanidmd/backups/manual-backup.json.gz
-jexec kanidm gzip -cd /var/lib/kanidmd/backups/manual-backup.json.gz |
-  /usr/local/bin/python3.11 -c 'import json,sys; json.load(sys.stdin)'
-```
-
-The jailed `kanidmd` account uses a dedicated login class. It keeps umask
-`077` and core dumps disabled after `daemon -u` changes identity.
-
-CAUTION: Never run the offline `database backup` while Kanidm runs.
-A failed stop aborts the subshell before the backup runs. After a
-successful stop, the EXIT trap restarts the service even when the backup fails.
-
-### Verification and limits
-
-These are historical isolated staging verification recipes and results,
-not current production proof. Run staging recipes only against an
-isolated rebuild target. Backend checks use trusted TLS on the canonical
-origin (no `-k`, no staging CA). Host-local probes bypass PF:
-
-```
-curl --fail --silent --show-error \
-  --connect-to sso.jseba-auth.dev:443:192.168.0.70:8443 \
-  https://sso.jseba-auth.dev/status
-```
-
-Expect `true`. Check the IPv6 backend with the bracketed address
-`[fd26:a8:4000::70]:8443`.
-
-Prove real port `443` from a LAN-side source. From the Proxmox host on
-`vmbr2` (`192.168.0.254/24`):
-
-```
-curl --fail --silent --show-error \
-  --resolve sso.jseba-auth.dev:443:192.168.0.70 \
-  https://sso.jseba-auth.dev/status
-```
-
-Repeat from an IPv6-capable staging client against `fd26:a8:4000::70`.
-
-Query the stage resolver for the new records:
-
-```
-dig @192.168.0.1 sso.jseba-auth.dev A +short      # 192.168.0.70
-dig @192.168.0.1 sso.jseba-auth.dev AAAA +short   # fd26:a8:4000::70
-dig @192.168.0.1 idp.jseba-auth.dev A +short      # 10.0.0.12, wildcard preserved
-```
-
-On the historical isolated stage, the resolver answers matched these
-values, and loaded PF rules translated bridge-ingress `443` for LAN and
-tailnet sources only. HTTPS to WAN address `172.16.1.186` timed out.
-
-To prove the `443` translation before a certificate exists, run a
-temporary plain HTTP listener on jail port `8443` and fetch it through
-port `443` from a LAN client. Expect a fixed marker. Remove the
-listener afterwards. This method proves PF translation only. It never
-proves TLS or the Kanidm service.
-
-These limits stay separate:
-
-- A direct `8443` success does not prove the `443` translation.
-- A browser on the staging LAN must open `https://sso.jseba-auth.dev`
-  with the stage resolver. Expect the sign-in page and a trusted
-  certificate. If no staging browser exists, report visual verification
-  as unexercised. Do not substitute an HTTP fetch.
-- The stage advertises no Tailscale subnet routes. Do not enable routes
-  for a smoke check. That lab did not exercise authenticated Tailscale.
-- These staging results do not establish production acceptance.
-
-Domain guard: the play refuses an automatic domain or origin change
-while a database exists. It also refuses a first managed configuration
-over a database with no readable configuration. A domain rename breaks
-WebAuthn credentials, OAuth/OIDC clients, and SPNs. It requires an
-operator-driven `kanidmd domain rename` under separate authorization.
-
-Historical acceptance state, observed on the isolated stage on 2026-11-11:
-the staging DNS answers match the jail addresses and preserve the wildcard.
-The staging ACME issuance passed. Let's Encrypt issued the production
-certificate, which expires on 2027-02-09. The service runs with that
-trusted certificate. Direct IPv4 and IPv6 backend checks pass.
-LAN-side IPv4 and IPv6 requests through port `443` return `true`.
-The browser loads the canonical sign-in page over trusted TLS through
-a temporary SSH tunnel from the Proxmox staging interface. No certificate
-verification bypass was used. The renewal cron entry is installed.
-Public DNS has no SSO A, AAAA, or remaining challenge TXT record.
-
-A disposable jail ran the real Kanidm 1.11.0 binary with temporary CA
-certificates: 117 assertions passed. They covered certificate rotation,
-unchanged native PID, no-signal reconciliation, invalid-chain/key/staging/
-expired rejection, rollback, stopped-jail deployment, packaged rc startup,
-read-only configuration/TLS, private runtime state, and gzip JSON backups.
-The disposable jail, mounts, aliases, certificates, and database were removed.
-
-The Tailscale path and an actual production renewal were unexercised in
-these historical checks; they do not replace live acceptance evidence.
+The archive contains the final database, prior online backups and pre-rename
+rollback material. The snapshot at the former issuer origin is for isolated
+recovery. Production Authentik uses `sso.jseba-auth.dev`.
 
 ## PXE Network Boot
 

@@ -35,4 +35,12 @@ just tofu-authentik plan -input=false -out="$work/adoption.tfplan"
 just tofu-authentik show "$work/adoption.tfplan"
 ```
 
-Review `adopt.tf` and `rbac.tf` together for an adoption. The role and instance settings have import IDs. The operator account also has an import ID. For the existing dashboard grant, verify the role and permission in an initial add plan and use a credential with `assign_role_permissions` and `add_role` on that role object. The exact assignment returns grant ID `272`. After applying, run a fresh plan against the same state to verify convergence. Create the Grafana Application and OAuth2/OIDC Provider here when LAB-14 begins. Unset the token and close the port-forward at the end of the session.
+Review `adopt.tf` and `rbac.tf` together for an adoption. The role and instance settings have import IDs. The operator account also has an import ID. For the existing dashboard grant, verify the role and permission in an initial add plan and use a credential with `assign_role_permissions` and `add_role` on that role object. The exact assignment returns grant ID `272`. After applying, run a fresh plan against the same state to verify convergence. Unset the token and close the port-forward at the end of the session.
+
+## Grafana OIDC pilot
+
+LAB-14 first staged and tested a group-restricted Grafana application. The pilot now uses Authentik's default application access for signed-in users, as configured by `core_default_app_access` in [the adopted system settings](adopt.tf). Grafana assigns all OIDC sign-ins the Viewer role.
+
+The provider generates the client secret. Its sensitive output is stored in the existing encrypted state. Authentik reveals that value only to a credential with `change_oauth2provider` permission on this provider. Use an object-scoped credential for any refresh or apply that persists the Grafana provider to state, and confirm the output is nonempty before publishing it. Keep the pilot user's interactive password in operator custody and outside the OpenTofu configuration and plan.
+
+After changing the provider, verify the expected application access with an Authentik user who has no groups. Request `https://sso.jseba-auth.dev/application/o/grafana-pilot/.well-known/openid-configuration` over trusted HTTPS and verify the advertised issuer, authorization endpoint, token endpoint, userinfo endpoint, and JWKS URI against the Grafana overlay. [Grafana rollout and rollback](../../omni/monitoring/README.md#grafana-authentik-pilot)

@@ -1,0 +1,36 @@
+grafana:
+  service:
+    appProtocol: kubernetes.io/ws
+  envValueFrom:
+    GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET:
+      secretKeyRef:
+        name: grafana-authentik-pilot
+        key: client-secret
+  grafana.ini:
+    server:
+      domain: grafana.apps.jseba.dev
+      root_url: https://grafana.apps.jseba.dev/
+    security:
+      cookie_secure: true
+    auth:
+      disable_login_form: false
+      oauth_allow_insecure_email_lookup: false
+    auth.generic_oauth:
+      enabled: true
+      name: Authentik
+      auto_login: false
+      allow_sign_up: true
+      client_id: kosmos-grafana-pilot
+      scopes: openid profile email
+      auth_url: https://sso.jseba-auth.dev/application/o/authorize/
+      token_url: https://sso.jseba-auth.dev/application/o/token/
+      api_url: https://sso.jseba-auth.dev/application/o/userinfo/
+      jwk_set_url: https://sso.jseba-auth.dev/application/o/grafana-pilot/jwks/
+      validate_id_token: true
+      use_pkce: true
+      login_attribute_path: preferred_username
+      email_attribute_path: "email || join('@', [sub, 'authentik.invalid'])"
+      # Keep the JMESPath string literal inside the INI value.
+      role_attribute_path: "to_string('Viewer')"
+      role_attribute_strict: true
+      allow_assign_grafana_admin: false

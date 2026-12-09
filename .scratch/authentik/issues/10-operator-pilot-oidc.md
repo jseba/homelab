@@ -1,6 +1,6 @@
 # Onboard one noncritical application to Authentik OIDC
 
-Status: ready-for-human
+Status: resolved
 Type: task
 Linear: [LAB-14](https://linear.app/sebalabs/issue/LAB-14/onboard-one-noncritical-application-to-authentik-oidc)
 Blocked by: 09, 12
@@ -25,3 +25,37 @@ Use that built-in administrator as the independent recovery account. Verify a fr
 ## Recovered Authentik login
 
 The operator confirmed a successful credentialed login on the isolated LAB-13 clone. The clone restored backup `20261208T214504` through `lab13_20261208214613` and ran Authentik `2026.11.0` with the escrowed signing key. Its application, database and disposable volume have been removed. [Restore and cleanup evidence](09-validate-https-and-restore.md#answer)
+
+## Staging review
+
+- The built-in Grafana administrator signed in with the configured Kubernetes Secret through an Omni loopback forward, opened an authenticated session with server administrator rights, and signed out.
+- The Grafana pod resolved `sso.jseba-auth.dev` to the VIP and reached Authentik readiness with TLS 1.3 and normal hostname verification. The approved workstation also reached Authentik over trusted HTTPS.
+- The [OpenTofu pilot configuration](../../../tofu/authentik/grafana-pilot.tf) uses a confidential authorization-code client, explicit consent, and the existing Authentik signing certificate. Staging used `http://localhost:3000/login/generic_oauth` as its only callback. It requests `openid profile email`. The planned issuer is `https://sso.jseba-auth.dev/application/o/grafana-pilot/`.
+- The live encrypted staging plan reports **5 to add, 0 to change, 0 to destroy**. It creates the group, inactive internal test identity, hidden application, application group binding, and unattached provider. The temporary read-only plan identity and token were removed. The generated client secret is a sensitive output in the existing encrypted state workflow.
+- The server-side Helm preview preserved the local login form and ClusterIP Service. Its OIDC overlay requires PKCE, verifies ID token signatures, and grants only Viewer to the pilot group. Grafana uses `emptyDir` for its local data, so review unprovisioned data before rolling the Deployment. [Grafana pilot runbook](../../../omni/monitoring/README.md#grafana-authentik-pilot)
+
+## Answer
+
+The reviewed plan added five resources. A second plan attached the provider and activated `grafana_pilot` in two in-place updates. The published discovery document and JWKS matched the Grafana settings and were reachable with trusted TLS from the Grafana pod. The final Authentik plan reported no changes. [OpenTofu configuration](../../../tofu/authentik/grafana-pilot.tf)
+
+The OAuth client ID is `kosmos-grafana-pilot` and its issuer is `https://sso.jseba-auth.dev/application/o/grafana-pilot/`. The Authentik operator owns the client and the `Grafana Pilot` group. Grafana uses `preferred_username` as the login. The initial rollout used the `groups` claim to restrict Viewer access to `Grafana Pilot` members.
+
+The first API credential could create the provider, and Authentik hid the generated client secret from it. The initial empty Kubernetes Secret produced `invalid_client`. A credential scoped to changing that provider let a refresh-only plan recover the generated value into encrypted state. The nonempty Secret matched Authentik before the retry.
+
+Grafana's pre-rollout inventory showed one built-in user, 27 provisioned dashboards, two read-only data sources and no unprovisioned dashboards, local service accounts, or managed alert rules. Helm's full-stack wait timed out on the node-exporter DaemonSet because `talos-ng8-g89` was already unreachable. The Grafana-scoped retry deployed monitoring release revision `5`. Grafana, Prometheus, and Alertmanager were Ready. [Grafana rollout and rollback](../../../omni/monitoring/README.md#grafana-authentik-pilot)
+
+From the approved workstation, independent sessions through the Omni loopback forward verified the exact registered callback, PKCE S256, a fresh pilot login with Viewer access, rejection of a signed-in identity outside the group, and a successful built-in server administrator login through the local form. The disposable password, Authentik test sessions, outside-group account and temporary automation identities were removed. Set a new operator-managed password before reusing `grafana_pilot` interactively.
+
+### Private workload endpoint
+
+The operator requested a workload endpoint before committing the pilot. Monitoring release revision `6` serves Grafana at `https://grafana.apps.jseba.dev/` over the existing private Gateway. The certificate covers that hostname and the listener and route are Programmed, Accepted, and ResolvedRefs. The router publishes an exact A record for `172.16.80.17`. Public DNS has no Grafana A record. The approved source `172.16.8.29` passed trusted HTTPS and source `172.16.228.2` timed out. Authentik and the original pilot also passed trusted HTTPS after the new listener was attached.
+
+OpenTofu replaced the callback with the exact `https://grafana.apps.jseba.dev/login/generic_oauth` URI and reported no drift after apply. Direct HTTPS checks verified the built-in login with a Secure session cookie, the PKCE Viewer flow, out-of-group denial, and Grafana Live WebSocket negotiation. The local administrator also authenticated to the Grafana API through the independent Omni forward. [Deployment and rollback](../../../omni/monitoring/README.md#grafana-authentik-pilot)
+
+The temporary test password, sessions, and out-of-group identity were removed. The router saved its pre-change DNS configurations under `/var/backups/grafana-endpoint.QaCamU`.
+
+### Viewer access for Authentik users
+
+The operator opened the pilot to any user who signs in through Authentik. OpenTofu removed the application group binding and returned a clean plan. Grafana maps each OIDC sign-in to Viewer and derives a reserved-domain address from the signed token's subject when an account has no email. The live Authentik inventory contained three interactive users without an email when this change was prepared.
+
+Grafana release revision `8` passed direct HTTPS sign-ins for two ungrouped Authentik users, one with an email and one without. Each received Viewer and opened a Grafana Live WebSocket. An anonymous request to `/api/user` returned HTTP 401, and the built-in administrator signed in through the local form. The temporary accounts and sessions were removed from Authentik and Grafana.

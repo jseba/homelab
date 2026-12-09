@@ -77,17 +77,18 @@ ready on the reachable nodes. The Helm waiter allows the DaemonSet's rollout
 budget of one unavailable pod. Preserve the retained PV if the release is
 removed. Deleting the CRDs deletes monitoring objects across the cluster.
 
-Use Kubernetes RBAC and loopback port forwarding for operator access. Run
-each forward in a separate shell.
+Use [the Grafana workload endpoint](#grafana-authentik-pilot) from the
+approved workstation. Use Kubernetes RBAC and loopback forwarding for
+Prometheus and independent access to Grafana's API.
 
 ```sh
 kubectl --context sebalabs-kosmos-a -n monitoring port-forward svc/prometheus-stack-grafana 3000:80
 kubectl --context sebalabs-kosmos-a -n monitoring port-forward svc/prometheus-stack-prometheus 9090:9090
 ```
 
-Open Grafana at `http://localhost:3000` and Prometheus at
-`http://localhost:9090`. Authorized operators can retrieve the generated
-Grafana login from the `prometheus-stack-grafana` Secret in `monitoring`
+Open Prometheus at `http://localhost:9090`. The Grafana loopback forward can
+use HTTP Basic authentication for the local API. Authorized operators can
+retrieve the generated Grafana login from the `prometheus-stack-grafana` Secret in `monitoring`
 (`admin-user` and `admin-password`). Store any manually edited dashboards
 outside Grafana before a pod replacement. Bootstrap dashboards and the
 Prometheus data source are provisioned by the chart.
@@ -274,6 +275,7 @@ The bootstrap inventory includes these Certificates.
 | `openbao/openbao-cas` | `GoogleCASIssuer/openbao-cas`. Follow the [OpenBao CAS serving certificate procedure](../secrets/README.md#openbao-cas-serving-certificates). |
 | `workload-gateway/pilot` | `Issuer/pilot-lets-encrypt`. Check the [pilot HTTPS rollout](../workload-endpoints/README.md#https-rollout) and [ACME troubleshooting guide](https://cert-manager.io/docs/troubleshooting/acme/). |
 | `workload-gateway/pilot-staging` | `Issuer/pilot-lets-encrypt-staging`. Use the same pilot HTTPS procedure with the staging Issuer and Secret. |
+| `workload-gateway/grafana` and `workload-gateway/grafana-staging` | Use the [Grafana workload endpoint procedure](#grafana-authentik-pilot) and verify the certificate served by the Gateway. |
 
 Expiry is critical at seven days remaining. The rules warn if a scheduled
 renewal is overdue by 24 hours or a Certificate stays unready for 15 minutes.
@@ -302,6 +304,45 @@ plane diagnostics for their own certificates, and component-specific
 checks for Cilium Hubble TLS and webhook-generated certificates. The
 cert-manager scrape reports Certificate objects, so an independent TLS
 probe is needed to check what a network client receives.
+
+## Grafana Authentik pilot
+
+Grafana is available at `https://grafana.apps.jseba.dev/` through the private
+workload Gateway. The router resolves the hostname to `172.16.80.17` and the
+Gateway admits `172.16.8.29/32`. Authentik registers the exact callback
+`https://grafana.apps.jseba.dev/login/generic_oauth`. The Grafana overlay keeps
+the local form available over HTTPS and sets secure cookies. Any user
+who signs in through Authentik gets the Viewer role. Grafana uses the
+token's subject to supply an address under `authentik.invalid` when the
+account has no email. It enables PKCE and verifies ID token signatures.
+[Authentik integration](https://integrations.goauthentik.io/monitoring/grafana/) · [Grafana Generic OAuth](https://grafana.com/docs/grafana/latest/setup-grafana/configure-access/configure-authentication/generic-oauth/)
+
+1. Verify the built-in account through the local login form. The current Grafana data directory is an `emptyDir`. Check for local users, dashboards and other unprovisioned settings added since preflight, and export or preserve them before the rollout if present.
+2. Complete the [staged OpenTofu workflow](../../tofu/authentik/README.md#grafana-oidc-pilot) and verify the discovery document. Create the Kubernetes Secret from the encrypted state output in a private, tracing-disabled session.
+
+   ```bash
+   (
+     set +x
+     set -euo pipefail
+     client_secret=$(bash tofu/authentik/tofu.sh output -raw grafana_pilot_client_secret)
+     test -n "$client_secret"
+     printf '%s' "$client_secret" |
+       kubectl --context sebalabs-kosmos-a -n monitoring create secret generic grafana-authentik-pilot \
+         --from-file=client-secret=/dev/stdin
+   )
+   ```
+
+3. Verify the pinned chart checksum as in [Preview and deploy](#preview-and-deploy). Preview the upgrade with both `-f omni/monitoring/values.yaml` and `-f omni/monitoring/grafana-authentik-pilot-values.yaml`, using `--dry-run=server --hide-secret`. Apply with `--wait=hookOnly`, then verify the Grafana rollout and check Prometheus and Alertmanager.
+4. Apply the shared [Cloud DNS policies](../workload-endpoints/https/cloud-dns-policy.yaml) and the [Grafana issuers and certificates](grafana-edge/). Wait for the staging certificate before applying the production certificate. After `workload-gateway/grafana-tls` is ready, apply `grafana-edge/gateway-listener.yaml` with server-side apply and field manager `grafana-https`, then apply `grafana-edge/route.yaml`. Verify the Programmed listener and Accepted route with resolved references. Check TLS from the workstation with `--resolve grafana.apps.jseba.dev:443:172.16.80.17`, then publish the router DNS entries and repeat through normal DNS. The exact router zone forwards the ACME challenge to a public resolver for renewals. [Router DNS inventory](../../ansible/host_vars/router.yml)
+5. From the approved workstation, verify anonymous requests cannot access the authenticated API, an Authentik user without group membership signs in as Viewer, and the built-in administrator can use the local form. Check Grafana Live WebSocket negotiation and record the results in [LAB-14](../../.scratch/authentik/issues/10-operator-pilot-oidc.md).
+
+To withdraw the endpoint, delete the `monitoring/grafana` HTTPRoute, remove
+only the `grafana-https` listener from the shared Gateway, and remove the
+Grafana DNS entries from the router. For a return to the loopback pilot,
+restore the loopback callback in OpenTofu and the matching prior Grafana
+overlay. To retire OIDC, reapply the stack values without the overlay,
+verify local login, then detach the provider and remove
+`monitoring/grafana-authentik-pilot`.
 
 ## Notification routing
 

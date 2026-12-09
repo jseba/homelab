@@ -263,10 +263,16 @@ router_services_dns_static_hosts:
     rr: A
     server: 172.16.80.17
     production_only: true
+  - hostname: grafana
+    domain: apps.jseba.dev
+    rr: A
+    server: 172.16.80.17
+    production_only: true
 
-# Resolve the Authentik ACME delegation through public DNS even on the LAN.
+# Resolve public ACME challenges even for names answered privately on the LAN.
 router_services_dns_public_forward_names:
   - _acme-challenge.sso.jseba-auth.dev
+  - _acme-challenge.grafana.apps.jseba.dev
 
 # Local zones dnsmasq answers authoritatively (never forwarded upstream) and
 # unbound stub-forwards back to dnsmasq. Reverse zones are mode-specific.
@@ -274,6 +280,7 @@ router_services_local_zones:
   - int.jseba.dev
   - jseba-auth.dev
   - idp.jseba.dev
+  - grafana.apps.jseba.dev
 router_services_reverse_v4_zone: 16.172.in-addr.arpa            # 172.16.0.0/16
 router_services_staging_reverse_v4_zone: 0.168.192.in-addr.arpa # 192.168.0.0/24
 # fd26:a8:6010::/56 nibble-reverse (computed from ULA /56)

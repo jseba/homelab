@@ -24,6 +24,8 @@ spec:
            (!has(s.selector.dnsZones) || size(s.selector.dnsZones) == 0) &&
            ((object.metadata.name in ['pilot-lets-encrypt-staging', 'pilot-lets-encrypt'] &&
              s.selector.dnsNames == ['pilot.apps.jseba.dev']) ||
+            (object.metadata.name in ['grafana-lets-encrypt-staging', 'grafana-lets-encrypt'] &&
+             s.selector.dnsNames == ['grafana.apps.jseba.dev']) ||
             (object.metadata.name in ['authentik-lets-encrypt-staging', 'authentik-lets-encrypt'] &&
              s.selector.dnsNames == ['sso.jseba-auth.dev'] &&
              has(s.dns01.cnameStrategy) && s.dns01.cnameStrategy == 'Follow'))))
@@ -61,6 +63,8 @@ spec:
          object.spec.solver.dns01.cloudDNS.hostedZoneName == 'kosmos-workload-apps' &&
          ((object.spec.issuerRef.name in ['pilot-lets-encrypt-staging', 'pilot-lets-encrypt'] &&
            object.spec.dnsName == 'pilot.apps.jseba.dev') ||
+          (object.spec.issuerRef.name in ['grafana-lets-encrypt-staging', 'grafana-lets-encrypt'] &&
+           object.spec.dnsName == 'grafana.apps.jseba.dev') ||
           (object.spec.issuerRef.name in ['authentik-lets-encrypt-staging', 'authentik-lets-encrypt'] &&
            object.spec.dnsName == 'sso.jseba-auth.dev' &&
            has(object.spec.solver.dns01.cnameStrategy) && object.spec.solver.dns01.cnameStrategy == 'Follow')))

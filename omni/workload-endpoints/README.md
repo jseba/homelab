@@ -148,7 +148,7 @@ generate its default RSA 2048 account keys.
    ```
 
    The policies restrict Cloud DNS solvers to exact issuer and hostname pairs
-   for the original pilot and Authentik. Only cert-manager may create or
+   for the original pilot, Authentik, and Grafana. Only cert-manager may create or
    update the corresponding Cloud DNS Challenges.
 3. Restore or provision the [ACME account Secrets](#provision-and-recover-acme-account-keys),
    then apply `https/issuers.yaml` and `https/certificate-staging.yaml`.
@@ -271,6 +271,9 @@ its TXT ownership marker with owner `kosmos-a-pilot`. Apply
 `dns/deployment.yaml` to enable upsert-only writes, then check the
 authoritative and LAN recursive answers and make a trusted HTTPS request
 from the wired host using normal DNS.
+
+Grafana uses an exact router DNS override and the same private VIP.
+[Grafana endpoint deployment](../monitoring/README.md#grafana-authentik-pilot)
 
 ## Monitor the pilot
 

@@ -1,0 +1,16 @@
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: grafana
+  namespace: workload-gateway
+spec:
+  secretName: grafana-tls
+  dnsNames:
+    - grafana.apps.jseba.dev
+  issuerRef:
+    name: grafana-lets-encrypt
+    kind: Issuer
+  privateKey:
+    algorithm: RSA
+    size: 3072
+    rotationPolicy: Always

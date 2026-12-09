@@ -1,0 +1,16 @@
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: grafana-staging
+  namespace: workload-gateway
+spec:
+  secretName: grafana-staging-tls
+  dnsNames:
+    - grafana.apps.jseba.dev
+  issuerRef:
+    name: grafana-lets-encrypt-staging
+    kind: Issuer
+  privateKey:
+    algorithm: RSA
+    size: 3072
+    rotationPolicy: Always

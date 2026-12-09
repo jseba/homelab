@@ -149,7 +149,9 @@ generate its default RSA 2048 account keys.
 
    The policies restrict Cloud DNS solvers to exact issuer and hostname pairs
    for the original pilot, Authentik, and Grafana. Only cert-manager may create or
-   update the corresponding Cloud DNS Challenges.
+   change the spec of the corresponding Cloud DNS Challenges. Callers with
+   Kubernetes write access can update metadata, including finalizers, on
+   Challenges that still meet the policy and whose spec stays unchanged.
 3. Restore or provision the [ACME account Secrets](#provision-and-recover-acme-account-keys),
    then apply `https/issuers.yaml` and `https/certificate-staging.yaml`.
    Wait for `certificate/pilot-staging` to be Ready in `workload-gateway`

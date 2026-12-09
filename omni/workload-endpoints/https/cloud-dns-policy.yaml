@@ -10,26 +10,45 @@ spec:
         apiVersions: [v1]
         operations: [CREATE, UPDATE]
         resources: [issuers, clusterissuers]
+  variables:
+    - name: cloudDnsSolvers
+      expression: >-
+        has(object.spec.acme) && has(object.spec.acme.solvers)
+          ? object.spec.acme.solvers.filter(solver, has(solver.dns01) && has(solver.dns01.cloudDNS))
+          : []
+    - name: approvedHostname
+      expression: >-
+        {
+          'pilot-lets-encrypt-staging': 'pilot.apps.jseba.dev',
+          'pilot-lets-encrypt': 'pilot.apps.jseba.dev',
+          'grafana-lets-encrypt-staging': 'grafana.apps.jseba.dev',
+          'grafana-lets-encrypt': 'grafana.apps.jseba.dev',
+          'authentik-lets-encrypt-staging': 'sso.jseba-auth.dev',
+          'authentik-lets-encrypt': 'sso.jseba-auth.dev'
+        }[?object.metadata.name]
   validations:
     - expression: >-
-        !has(object.spec.acme) || !has(object.spec.acme.solvers) ||
-        object.spec.acme.solvers.all(s,
-          !has(s.dns01) || !has(s.dns01.cloudDNS) ||
-          (request.resource.resource == 'issuers' &&
-           request.namespace == 'workload-gateway' &&
-           s.dns01.cloudDNS.project == 'project-1ddac4e9-eb29-4bf1-b5b' &&
-           has(s.dns01.cloudDNS.hostedZoneName) &&
-           s.dns01.cloudDNS.hostedZoneName == 'kosmos-workload-apps' &&
-           has(s.selector) && has(s.selector.dnsNames) &&
-           (!has(s.selector.dnsZones) || size(s.selector.dnsZones) == 0) &&
-           ((object.metadata.name in ['pilot-lets-encrypt-staging', 'pilot-lets-encrypt'] &&
-             s.selector.dnsNames == ['pilot.apps.jseba.dev']) ||
-            (object.metadata.name in ['grafana-lets-encrypt-staging', 'grafana-lets-encrypt'] &&
-             s.selector.dnsNames == ['grafana.apps.jseba.dev']) ||
-            (object.metadata.name in ['authentik-lets-encrypt-staging', 'authentik-lets-encrypt'] &&
-             s.selector.dnsNames == ['sso.jseba-auth.dev'] &&
-             has(s.dns01.cnameStrategy) && s.dns01.cnameStrategy == 'Follow'))))
-      message: Ambient Cloud DNS authentication is limited to the approved issuer and hostname pairs in the workload zone.
+        variables.cloudDnsSolvers.size() == 0 ||
+        (request.resource.resource == 'issuers' && request.namespace == 'workload-gateway')
+      message: Cloud DNS solvers require a namespaced Issuer in workload-gateway.
+    - expression: >-
+        variables.cloudDnsSolvers.all(solver,
+          solver.dns01.cloudDNS.project == 'project-1ddac4e9-eb29-4bf1-b5b' &&
+          has(solver.dns01.cloudDNS.hostedZoneName) &&
+          solver.dns01.cloudDNS.hostedZoneName == 'kosmos-workload-apps')
+      message: Cloud DNS solvers must use the approved project and the kosmos-workload-apps hosted zone.
+    - expression: >-
+        variables.cloudDnsSolvers.all(solver,
+          variables.approvedHostname.hasValue() &&
+          has(solver.selector) && has(solver.selector.dnsNames) &&
+          solver.selector.dnsNames == [variables.approvedHostname.value()] &&
+          (!has(solver.selector.dnsZones) || solver.selector.dnsZones.size() == 0))
+      message: Each Cloud DNS solver must select exactly the approved hostname for its Issuer and leave dnsZones empty.
+    - expression: >-
+        variables.cloudDnsSolvers.all(solver,
+          variables.approvedHostname.orValue('') != 'sso.jseba-auth.dev' ||
+          (has(solver.dns01.cnameStrategy) && solver.dns01.cnameStrategy == 'Follow'))
+      message: Cloud DNS solvers for sso.jseba-auth.dev must set cnameStrategy to Follow.
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -51,24 +70,48 @@ spec:
         apiVersions: [v1]
         operations: [CREATE, UPDATE]
         resources: [challenges]
+  matchConditions:
+    - name: cloud-dns-solver
+      expression: has(object.spec.solver.dns01) && has(object.spec.solver.dns01.cloudDNS)
+  variables:
+    - name: dns01
+      expression: object.spec.solver.dns01
+    - name: issuerRef
+      expression: object.spec.issuerRef
+    - name: approvedHostname
+      expression: >-
+        {
+          'pilot-lets-encrypt-staging': 'pilot.apps.jseba.dev',
+          'pilot-lets-encrypt': 'pilot.apps.jseba.dev',
+          'grafana-lets-encrypt-staging': 'grafana.apps.jseba.dev',
+          'grafana-lets-encrypt': 'grafana.apps.jseba.dev',
+          'authentik-lets-encrypt-staging': 'sso.jseba-auth.dev',
+          'authentik-lets-encrypt': 'sso.jseba-auth.dev'
+        }[?variables.issuerRef.name]
   validations:
+    # Allow callers with Kubernetes write access to update metadata, including finalizers.
     - expression: >-
-        !has(object.spec.solver.dns01) || !has(object.spec.solver.dns01.cloudDNS) ||
-        (request.userInfo.username == 'system:serviceaccount:cert-manager:cert-manager' &&
-         request.namespace == 'workload-gateway' &&
-         has(object.spec.issuerRef.kind) && object.spec.issuerRef.kind == 'Issuer' &&
-         (!has(object.spec.wildcard) || !object.spec.wildcard) &&
-         object.spec.solver.dns01.cloudDNS.project == 'project-1ddac4e9-eb29-4bf1-b5b' &&
-         has(object.spec.solver.dns01.cloudDNS.hostedZoneName) &&
-         object.spec.solver.dns01.cloudDNS.hostedZoneName == 'kosmos-workload-apps' &&
-         ((object.spec.issuerRef.name in ['pilot-lets-encrypt-staging', 'pilot-lets-encrypt'] &&
-           object.spec.dnsName == 'pilot.apps.jseba.dev') ||
-          (object.spec.issuerRef.name in ['grafana-lets-encrypt-staging', 'grafana-lets-encrypt'] &&
-           object.spec.dnsName == 'grafana.apps.jseba.dev') ||
-          (object.spec.issuerRef.name in ['authentik-lets-encrypt-staging', 'authentik-lets-encrypt'] &&
-           object.spec.dnsName == 'sso.jseba-auth.dev' &&
-           has(object.spec.solver.dns01.cnameStrategy) && object.spec.solver.dns01.cnameStrategy == 'Follow')))
-      message: Only cert-manager may create or update an ambient Cloud DNS Challenge for an approved issuer and hostname pair.
+        request.namespace == 'workload-gateway' &&
+        (request.userInfo.username == 'system:serviceaccount:cert-manager:cert-manager' ||
+         (request.operation == 'UPDATE' && oldObject.spec == object.spec))
+      message: Cloud DNS Challenges require workload-gateway. Only the cert-manager service account may create them or change their spec.
+    - expression: >-
+        has(variables.issuerRef.kind) && variables.issuerRef.kind == 'Issuer' &&
+        (!has(object.spec.wildcard) || !object.spec.wildcard)
+      message: Cloud DNS Challenges must reference a namespaced Issuer and request a non-wildcard name.
+    - expression: >-
+        variables.dns01.cloudDNS.project == 'project-1ddac4e9-eb29-4bf1-b5b' &&
+        has(variables.dns01.cloudDNS.hostedZoneName) &&
+        variables.dns01.cloudDNS.hostedZoneName == 'kosmos-workload-apps'
+      message: Cloud DNS Challenges must use the approved project and the kosmos-workload-apps hosted zone.
+    - expression: >-
+        variables.approvedHostname.hasValue() &&
+        object.spec.dnsName == variables.approvedHostname.value()
+      message: A Cloud DNS Challenge must request the approved hostname for its Issuer.
+    - expression: >-
+        variables.approvedHostname.orValue('') != 'sso.jseba-auth.dev' ||
+        (has(variables.dns01.cnameStrategy) && variables.dns01.cnameStrategy == 'Follow')
+      message: Cloud DNS Challenges for sso.jseba-auth.dev must set cnameStrategy to Follow.
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

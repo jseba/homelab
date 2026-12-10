@@ -1,0 +1,52 @@
+serviceAccount:
+  create: true
+  automountToken: false
+
+server:
+  fullnameOverride: victoria-logs
+  mode: statefulSet
+  replicaCount: 1
+  retentionPeriod: 14d
+  # VictoriaLogs uses GiB for binary sizes. Kubernetes PVCs use Gi.
+  retentionDiskSpaceUsage: 100GiB
+  podSecurityContext:
+    seccompProfile:
+      type: RuntimeDefault
+  persistentVolume:
+    enabled: true
+    storageClassName: local-path-ssd
+    size: 100Gi
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: kubernetes.io/hostname
+                operator: In
+                values:
+                  - talos-87f-5l9
+                  - talos-ckb-axc
+                  - talos-h5q-d7w
+                  - talos-nr3-a2u
+                  - talos-x9q-80x
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - topologyKey: kubernetes.io/hostname
+          namespaces:
+            - monitoring
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+              app.kubernetes.io/instance: prometheus-stack-prometheus
+  service:
+    type: ClusterIP
+    clusterIP: ""
+  ingress:
+    enabled: false
+  route:
+    enabled: false
+  serviceMonitor:
+    enabled: false
+
+vector:
+  enabled: false

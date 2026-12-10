@@ -67,9 +67,10 @@ k apply --server-side --dry-run=server --field-manager=helm -f "$work_dir/render
 
 Apply both policies before installing the release. Kubernetes NetworkPolicy
 isolates ingress and Cilium enforces the per-client HTTP paths on port 9428.
-Vector in `logging` uses `POST /insert/jsonline` and must carry both Vector
-labels in the policy. Grafana in `monitoring` uses the listed LogsQL endpoints
-and `GET /select/buildinfo` for datasource compatibility checks. Prometheus
+Vector in `logging-agents` uses `POST /insert/jsonline` with the `vector`
+ServiceAccount and both Vector labels in the policy. Grafana in `monitoring`
+uses the listed LogsQL endpoints and `GET /select/buildinfo` for datasource
+compatibility checks. Prometheus
 in `monitoring` uses `GET /metrics`. Additional ingress allow
 rules for the same pods and port can weaken these restrictions.
 

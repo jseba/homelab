@@ -25,7 +25,8 @@ spec:
   ingress:
     - fromEndpoints:
         - matchLabels:
-            k8s:io.kubernetes.pod.namespace: logging
+            k8s:io.kubernetes.pod.namespace: logging-agents
+            k8s:io.cilium.k8s.policy.serviceaccount: vector
             k8s:app.kubernetes.io/name: vector
             k8s:app.kubernetes.io/instance: vector
       toPorts:

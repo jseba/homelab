@@ -1,6 +1,6 @@
 # Vector pod logs on kosmos-a
 
-LAB-50 uses Vector's Agent chart in the `logging` namespace. Each reachable
+LAB-50 uses Vector's Agent chart in the `logging-agents` namespace. Each reachable
 Linux node runs one collector, including the tainted control plane. The
 collector tails CRI files under the read-only `/var/log/pods` mount and uses
 its ServiceAccount to list and watch pod, namespace, and node metadata.
@@ -21,7 +21,7 @@ directory also holds checkpoints and survives pod replacement on the same node.
 ## Preview and roll out
 
 Run from the repository root in the devenv shell. Confirm VictoriaLogs is Ready
-and its Cilium policy allows `POST /insert/jsonline` for Vector pods in `logging`.
+in `logging`.
 
 ```sh
 context=sebalabs-kosmos-a
@@ -39,26 +39,41 @@ in the [Vector Helm index](https://helm.vector.dev/index.yaml).
 
 ```sh
 helm lint "$chart" -f omni/logging/vector-values.yaml
-helm template vector "$chart" --namespace logging \
+helm template vector "$chart" --namespace logging-agents \
   -f omni/logging/vector-values.yaml > "$work_dir/rendered.yaml"
 cat "$work_dir/rendered.yaml"
-k apply --server-side --dry-run=server --field-manager=helm -f "$work_dir/rendered.yaml"
 ```
 
-Review the rendered DaemonSet, ConfigMap, and RBAC. Pod Security admission
-must allow the two hostPath mounts in the collector namespace before rollout.
-On kosmos-a, Baseline enforcement blocked pod creation in `logging`, even
-though the DaemonSet passed server-side dry-run. Resolve that admission
-requirement before installing. The agent drops all capabilities, uses the
-runtime seccomp profile, and mounts only the pod logs and Vector state from
-the host.
+Apply the fail-closed admission policy and binding before creating
+`logging-agents`. This namespace uses Privileged enforcement for Vector's
+two required hostPath mounts, with Restricted audit and warnings. The
+admission policy limits pod creation to the Vector DaemonSet controller,
+allows administrators to dry-run previews, and checks the host mounts and
+container security settings. Only trusted operators should have write access
+to the collector workload and configuration.
+
+```sh
+k apply --server-side --dry-run=server -f omni/logging/vector-admission.yaml
+k apply --server-side -f omni/logging/vector-admission.yaml
+yq 'select(.kind == "Namespace")' omni/logging/vector-namespace.yaml | k apply --server-side -f -
+k apply --server-side --dry-run=server -f omni/logging/vector-namespace.yaml
+k apply --server-side -f omni/logging/vector-namespace.yaml
+sh omni/logging/test-vector-admission.sh "$context" "$work_dir/rendered.yaml"
+k apply --server-side --dry-run=server --field-manager=helm -f "$work_dir/rendered.yaml"
+k apply --server-side --dry-run=server -f omni/logging/network-policy.yaml
+k apply --server-side -f omni/logging/network-policy.yaml
+```
+
+The admission test must accept the rendered Pod and reject the unsafe
+variants before rollout. The Cilium policy allows `POST /insert/jsonline`
+from the `vector` ServiceAccount and Vector pods in `logging-agents`.
 
 ```sh
 helm upgrade --install vector "$chart" --kube-context "$context" \
-  --namespace logging -f omni/logging/vector-values.yaml --wait --timeout 5m
-k -n logging rollout status daemonset/vector --timeout=2m
-k -n logging get daemonset vector
-k -n logging get pods -l app.kubernetes.io/name=vector,app.kubernetes.io/instance=vector -o wide
+  --namespace logging-agents -f omni/logging/vector-values.yaml --wait --timeout 5m
+k -n logging-agents rollout status daemonset/vector --timeout=2m
+k -n logging-agents get daemonset vector
+k -n logging-agents get pods -l app.kubernetes.io/name=vector,app.kubernetes.io/instance=vector -o wide
 k get nodes
 ```
 
@@ -89,13 +104,13 @@ To inspect an agent's local metrics, forward port 9598 from its pod. Check
 `vector_component_errors_total` for errors during the check.
 
 ```sh
-k -n logging port-forward --address 127.0.0.1 pod/<vector-pod> 9598:9598
+k -n logging-agents port-forward --address 127.0.0.1 pod/<vector-pod> 9598:9598
 ```
 
 ## Roll back
 
 For an upgrade, use `helm history` and `helm rollback` for release `vector`
-with `--kube-context sebalabs-kosmos-a --namespace logging`. To remove a first
+with `--kube-context sebalabs-kosmos-a --namespace logging-agents`. To remove a first
 install, use `helm uninstall vector` with the same context and namespace.
 Keep the node-local state directory so a reinstall can resume from its
 checkpoints and drain any queued events.

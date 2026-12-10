@@ -5,6 +5,8 @@ LAB-49 deploys one VictoriaLogs StatefulSet replica with a retained
 `http://victoria-logs.logging.svc.cluster.local:9428`. Operators can use
 `kubectl port-forward` for the API and web UI.
 
+See [Vector pod logs on kosmos-a](vector.md) for the collector rollout.
+
 VictoriaLogs expires logs after 14 days and drops older daily partitions when
 usage reaches the configured 100 GiB retention threshold. Usage can exceed the
 threshold between cleanup cycles or within the current day. The 100 GiB PVC

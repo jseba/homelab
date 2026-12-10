@@ -1,0 +1,121 @@
+role: Agent
+
+rbac:
+  create: true
+
+service:
+  enabled: false
+serviceHeadless:
+  enabled: false
+
+nodeSelector:
+  kubernetes.io/os: linux
+tolerations:
+  - key: node-role.kubernetes.io/control-plane
+    operator: Exists
+    effect: NoSchedule
+
+podSecurityContext:
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  # Kubelet owns the CRI log files and the node-local checkpoint directory.
+  runAsUser: 0
+  runAsGroup: 0
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    memory: 512Mi
+
+defaultVolumes:
+  - name: pod-logs
+    hostPath:
+      path: /var/log/pods
+      type: Directory
+defaultVolumeMounts:
+  - name: pod-logs
+    mountPath: /var/log/pods
+    readOnly: true
+
+persistence:
+  hostPath:
+    enabled: true
+    path: /var/lib/vector-kubernetes-logs
+
+customConfig:
+  data_dir: /vector-data-dir
+
+  sources:
+    pod_logs:
+      type: kubernetes_logs
+    vector_metrics:
+      type: internal_metrics
+
+  transforms:
+    normalize:
+      type: remap
+      inputs:
+        - pod_logs
+      source: |
+        raw = string(.message) ?? ""
+        parsed, parse_error = parse_json(raw)
+        log = {"msg": raw}
+        if parse_error == null && is_object(parsed) {
+          log.msg = string(parsed.msg) ?? string(parsed.message) ?? "structured log"
+          level = string(parsed.level) ?? null
+          if level != null {
+            log.level = level
+          }
+          trace_id = string(parsed.trace_id) ?? null
+          if trace_id != null {
+            log.trace_id = trace_id
+          }
+        }
+        log = redact(log, filters: [
+          r'(?i)\b(?:authorization\s*[:=]\s*bearer|bearer)\s+[^\s,;"\x27]+',
+          r'(?i)["\x27]?\b(?:password|passwd|client_secret|api[_-]?key|(?:access|refresh|auth|vault)[_-]?token|token)\b["\x27]?\s*[:=]\s*(?:"(?:\\.|[^"\\])*"|\x27(?:\\.|[^\x27\\])*\x27|[^\s,;"\x27}]+)',
+          r'\b(?:hvs|hvb|hvr)\.[A-Za-z0-9_-]+',
+        ])
+        log.timestamp = .timestamp
+        log.cluster = "kosmos-a"
+        log.namespace = .kubernetes.pod_namespace
+        log.pod = .kubernetes.pod_name
+        log.container = .kubernetes.container_name
+        log.node = .kubernetes.pod_node_name
+        . = log
+
+  sinks:
+    victoria_logs:
+      type: http
+      inputs:
+        - normalize
+      uri: "http://victoria-logs.logging.svc.cluster.local:9428/insert/jsonline?_stream_fields=cluster,namespace,pod,container,node&_msg_field=msg&_time_field=timestamp"
+      method: post
+      healthcheck:
+        # The Cilium rule permits ingestion POSTs only for this identity.
+        enabled: false
+      compression: gzip
+      request:
+        headers:
+          Content-Type: application/stream+json
+      encoding:
+        codec: json
+      framing:
+        method: newline_delimited
+      buffer:
+        type: disk
+        max_size: 536870912
+        when_full: block
+    metrics:
+      type: prometheus_exporter
+      inputs:
+        - vector_metrics
+      address: 127.0.0.1:9598

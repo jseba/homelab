@@ -3,6 +3,10 @@ role: Agent
 rbac:
   create: true
 
+serviceAccount:
+  create: false
+  name: vector
+
 service:
   enabled: false
 serviceHeadless:
@@ -33,7 +37,11 @@ resources:
     cpu: 100m
     memory: 128Mi
   limits:
-    memory: 512Mi
+    memory: 1Gi
+
+env:
+  - name: VECTOR_THREADS
+    value: "2"
 
 defaultVolumes:
   - name: pod-logs
@@ -56,6 +64,7 @@ customConfig:
   sources:
     pod_logs:
       type: kubernetes_logs
+      glob_minimum_cooldown_ms: 10000
     vector_metrics:
       type: internal_metrics
 

@@ -1,0 +1,103 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: logging-agents-vector
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods, pods/ephemeralcontainers]
+  matchConditions:
+    - name: collector-namespace
+      expression: request.namespace == 'logging-agents'
+  variables:
+    - name: pod
+      expression: object.spec
+    - name: container
+      expression: variables.pod.containers[0]
+    - name: hostVolumes
+      expression: variables.pod.volumes.filter(volume, has(volume.hostPath))
+    - name: mounts
+      expression: variables.container.volumeMounts
+  validations:
+    # The Omni Kubernetes proxy strips impersonation headers. Let an
+    # administrator preview admission without granting Pod creation.
+    - expression: >-
+        request.operation != 'CREATE' ||
+        ((request.userInfo.username == 'system:serviceaccount:kube-system:daemon-set-controller' ||
+          (has(request.dryRun) && request.dryRun && 'system:masters' in request.userInfo.groups)) &&
+         has(object.metadata.ownerReferences) &&
+         object.metadata.ownerReferences.exists(owner,
+           owner.apiVersion == 'apps/v1' && owner.kind == 'DaemonSet' &&
+           owner.name == 'vector' && has(owner.controller) && owner.controller))
+      message: Pods must be created by the Vector DaemonSet controller or previewed by an administrator.
+    - expression: >-
+        (!has(request.subResource) || request.subResource == '') &&
+        variables.pod.serviceAccountName == 'vector' &&
+        variables.pod.containers.size() == 1 && variables.container.name == 'vector' &&
+        (!has(variables.pod.initContainers) || variables.pod.initContainers.size() == 0) &&
+        (!has(variables.pod.ephemeralContainers) || variables.pod.ephemeralContainers.size() == 0)
+      message: Only one Vector container with the vector ServiceAccount is allowed.
+    - expression: >-
+        (!has(variables.pod.hostNetwork) || !variables.pod.hostNetwork) &&
+        (!has(variables.pod.hostPID) || !variables.pod.hostPID) &&
+        (!has(variables.pod.hostIPC) || !variables.pod.hostIPC) &&
+        (!has(variables.container.ports) ||
+         variables.container.ports.all(port, !has(port.hostPort) || port.hostPort == 0))
+      message: Vector may not use host namespaces or host ports.
+    - expression: >-
+        has(variables.pod.securityContext) &&
+        has(variables.pod.securityContext.seccompProfile) &&
+        variables.pod.securityContext.seccompProfile.type == 'RuntimeDefault' &&
+        (!has(variables.pod.securityContext.sysctls) || variables.pod.securityContext.sysctls.size() == 0) &&
+        has(variables.container.securityContext) &&
+        (!has(variables.container.securityContext.seccompProfile) ||
+         variables.container.securityContext.seccompProfile.type == 'RuntimeDefault') &&
+        (!has(variables.container.securityContext.privileged) || !variables.container.securityContext.privileged) &&
+        (!has(variables.container.securityContext.procMount) || variables.container.securityContext.procMount == 'Default') &&
+        has(variables.container.securityContext.allowPrivilegeEscalation) &&
+        !variables.container.securityContext.allowPrivilegeEscalation &&
+        has(variables.container.securityContext.readOnlyRootFilesystem) &&
+        variables.container.securityContext.readOnlyRootFilesystem &&
+        has(variables.container.securityContext.capabilities) &&
+        has(variables.container.securityContext.capabilities.drop) &&
+        'ALL' in variables.container.securityContext.capabilities.drop &&
+        (!has(variables.container.securityContext.capabilities.add) ||
+         variables.container.securityContext.capabilities.add.size() == 0)
+      message: Vector requires RuntimeDefault seccomp, a read-only root filesystem and no added privileges or capabilities.
+    - expression: >-
+        variables.hostVolumes.size() == 2 &&
+        variables.hostVolumes.exists(volume,
+          volume.name == 'pod-logs' && volume.hostPath.path == '/var/log/pods' &&
+          has(volume.hostPath.type) && volume.hostPath.type == 'Directory') &&
+        variables.hostVolumes.exists(volume,
+          volume.name == 'data' && volume.hostPath.path == '/var/lib/vector-kubernetes-logs')
+      message: Only the kubelet pod log directory and Vector state directory may be mounted from the host.
+    - expression: >-
+        variables.mounts.exists(mount, mount.name == 'pod-logs') &&
+        variables.mounts.exists(mount, mount.name == 'data') &&
+        variables.mounts.all(mount,
+          (!(mount.name in ['pod-logs', 'data']) ||
+           ((!has(mount.subPath) || mount.subPath == '') &&
+            (!has(mount.subPathExpr) || mount.subPathExpr == '') &&
+            (!has(mount.mountPropagation) || mount.mountPropagation == 'None'))) &&
+          (mount.name != 'pod-logs' ||
+           (mount.mountPath == '/var/log/pods' && has(mount.readOnly) && mount.readOnly)) &&
+          (mount.name != 'data' ||
+           (mount.mountPath == '/vector-data-dir' && (!has(mount.readOnly) || !mount.readOnly))))
+      message: Mount the entire pod log directory read-only and the Vector state directory writable without propagation.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: logging-agents-vector
+spec:
+  policyName: logging-agents-vector
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: logging-agents
+  validationActions: [Deny]

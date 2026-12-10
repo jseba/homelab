@@ -43,8 +43,7 @@ The Grafana dashboard sidecar watches the labeled ConfigMap in this directory.
 **Kosmos Kubernetes logs** shows volume and log entries with namespace and
 ad-hoc filters. **Kosmos logging pipeline** shows Vector coverage, VictoriaLogs
 readiness, log volume by node, and container restarts. It uses existing
-kube-state-metrics and VictoriaLogs queries. Detailed collector and storage
-metrics are tracked in LAB-52.
+kube-state-metrics and VictoriaLogs queries.
 
 ## Verify privately
 
@@ -63,3 +62,36 @@ metrics are tracked in LAB-52.
 To withdraw the integration, upgrade with the original two values files
 and remove the `monitoring/kosmos-logging-dashboards` ConfigMap. Verify
 Grafana and Prometheus through the same private endpoint.
+
+## Scrapes and alerts
+
+LAB-52 applies a ServiceMonitor for VictoriaLogs and a PodMonitor for Vector.
+Apply the [logging manifests](kustomization.yaml) before upgrading Vector to
+the values that bind its metrics on port 9598. The ingress NetworkPolicy
+allows that port from the stack's Prometheus pods in `monitoring`. The
+VictoriaLogs Cilium policy already permits Prometheus to read `/metrics`.
+
+In Prometheus **Status → Targets**, check for one healthy `victoria-logs`
+target and a healthy `vector` target per Ready Linux node. Query
+`logging:vector_disk_buffer_utilization_ratio` and confirm that the
+two `logging:local_path_ssd_free_*_ratio` series carry the hostname of
+the worker running VictoriaLogs. These rules join the pod placement to the
+existing [storage monitoring](../README.md#storage-monitoring) series.
+
+### Alerts
+
+| Alert | First checks |
+| --- | --- |
+| VictoriaLogs unavailable | Inspect StatefulSet readiness and the bound PVC, then check ServiceMonitor discovery and Cilium access. |
+| Ingestion errors or read-only storage | Check VictoriaLogs server logs for the reported ingestion path or rejection reason. Check the backing XFS mount if storage is read-only. |
+| Vector scrape missing or events dropped | Check the agent on the reported node and its metrics access. Inspect the emitting component's errors and Vector pod logs. |
+| Vector buffer above 80% for five minutes | Check VictoriaLogs availability and the agent's connection to its ingestion endpoint. Confirm the buffer drains after recovery. |
+| Backing filesystem capacity or metrics | Check bytes and inodes on `/var/mnt/local-path` on the reported worker, including usage from other local-path-ssd volumes. Check node exporter if the metrics are missing. Both capacity alerts warn below 10% for 15 minutes. |
+
+Prometheus sends alerts to the existing Alertmanager. Its configured receiver
+currently discards notifications, as described in
+[notification routing](../README.md#notification-routing).
+
+The OpenBao encrypted configuration backup includes the logging chart pins,
+collector and monitoring manifests, Grafana values and dashboards, and the
+local-path-ssd provisioning files. This supports a cold configuration rebuild.

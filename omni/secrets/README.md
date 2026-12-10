@@ -629,8 +629,10 @@ backup from before the rename, restore the encrypted state into that root
 using the original `google-secrets` KMS key.
 The archive includes the workload Gateway, cert-manager, ExternalDNS,
 and health-check manifests, the Cilium values with the monitoring overlay,
-and the [Prometheus bootstrap configuration](../monitoring/README.md) from
-the worktree. Recover
+the [Prometheus bootstrap configuration](../monitoring/README.md), and the
+[logging stack configuration](../logging/README.md) from the worktree.
+The logging files include the Grafana datasource and dashboards, Prometheus
+scrapes and alerts, and Local Path SSD provisioning. Recover
 the pinned Omni and Cilium artifacts using `omni/bootstrap-secrets.json`. The
 archive's Git commit identifies the base revision. Recover `omni/patches/`
 from that revision and use the archived files for worktree changes present at

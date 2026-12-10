@@ -62,11 +62,17 @@ sh omni/logging/test-vector-admission.sh "$context" "$work_dir/rendered.yaml"
 k apply --server-side --dry-run=server --field-manager=helm -f "$work_dir/rendered.yaml"
 k apply --server-side --dry-run=server -f omni/logging/network-policy.yaml
 k apply --server-side -f omni/logging/network-policy.yaml
+yq 'select(.kind == "NetworkPolicy")' omni/monitoring/logging/scrapes.yaml |
+  k apply --server-side --dry-run=server -f -
+yq 'select(.kind == "NetworkPolicy")' omni/monitoring/logging/scrapes.yaml |
+  k apply --server-side -f -
 ```
 
 The admission test must accept the rendered Pod and reject the unsafe
 variants before rollout. The Cilium policy allows `POST /insert/jsonline`
 from the `vector` ServiceAccount and Vector pods in `logging-agents`.
+Apply the metrics NetworkPolicy before starting Vector so only Prometheus
+can reach the pod's metrics port.
 
 ```sh
 helm upgrade --install vector "$chart" --kube-context "$context" \
@@ -99,7 +105,7 @@ for a known log entry. Check a synthetic plain-text and a JSON log with a
 known message, level, and trace ID. For a redaction check, use a fabricated
 credential and confirm the credential is absent from the resulting record.
 
-To inspect an agent's local metrics, forward port 9598 from its pod. Check
+To inspect metrics directly, forward port 9598 from an agent pod. Check
 `vector_component_discarded_events_total` and
 `vector_component_errors_total` for errors during the check.
 

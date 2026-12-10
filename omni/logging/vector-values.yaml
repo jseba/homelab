@@ -127,4 +127,4 @@ customConfig:
       type: prometheus_exporter
       inputs:
         - vector_metrics
-      address: 127.0.0.1:9598
+      address: 0.0.0.0:9598

@@ -336,6 +336,9 @@ account has no email. It enables PKCE and verifies ID token signatures.
 4. Apply the shared [Cloud DNS policies](../workload-endpoints/https/cloud-dns-policy.yaml) and the [Grafana issuers and certificates](grafana-edge/). Wait for the staging certificate before applying the production certificate. After `workload-gateway/grafana-tls` is ready, apply `grafana-edge/gateway-listener.yaml` with server-side apply and field manager `grafana-https`, then apply `grafana-edge/route.yaml`. Verify the Programmed listener and Accepted route with resolved references. Check TLS from the workstation with `--resolve grafana.apps.jseba.dev:443:172.16.80.17`, then publish the router DNS entries and repeat through normal DNS. The exact router zone forwards the ACME challenge to a public resolver for renewals. [Router DNS inventory](../../ansible/host_vars/router.yml)
 5. From the approved workstation, verify anonymous requests cannot access the authenticated API, an Authentik user without group membership signs in as Viewer, and the built-in administrator can use the local form. Check Grafana Live WebSocket negotiation and record the results in [LAB-14](../../.scratch/authentik/issues/10-operator-pilot-oidc.md).
 
+Once the [VictoriaLogs rollout](../logging/README.md) is ready, add the
+[Grafana logging integration](logging/README.md) to this release.
+
 To withdraw the endpoint, delete the `monitoring/grafana` HTTPRoute, remove
 only the `grafana-https` listener from the shared Gateway, and remove the
 Grafana DNS entries from the router. For a return to the loopback pilot,

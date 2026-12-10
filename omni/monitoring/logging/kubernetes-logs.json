@@ -1,0 +1,64 @@
+{
+  "uid": "kosmos-kubernetes-logs",
+  "title": "Kosmos Kubernetes logs",
+  "tags": ["kosmos", "kubernetes", "logs"],
+  "schemaVersion": 42,
+  "timezone": "browser",
+  "time": {"from": "now-1h", "to": "now"},
+  "templating": {
+    "list": [
+      {
+        "name": "namespace",
+        "label": "Namespace",
+        "type": "query",
+        "datasource": {"type": "victoriametrics-logs-datasource", "uid": "victorialogs"},
+        "query": {"type": "fieldValue", "field": "namespace", "query": "{cluster=\"kosmos-a\"}"},
+        "refresh": 2,
+        "sort": 1,
+        "includeAll": true,
+        "current": {"text": "All", "value": "$__all"}
+      },
+      {
+        "name": "filters",
+        "label": "Filters",
+        "type": "adhoc",
+        "datasource": {"type": "victoriametrics-logs-datasource", "uid": "victorialogs"},
+        "filters": []
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Log volume",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 0, "w": 24, "h": 7},
+      "datasource": {"type": "victoriametrics-logs-datasource", "uid": "victorialogs"},
+      "targets": [
+        {
+          "refId": "A",
+          "editorMode": "code",
+          "expr": "{cluster=\"kosmos-a\"} namespace:~\"$namespace\"",
+          "queryType": "hits"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Pod log entries",
+      "type": "logs",
+      "gridPos": {"x": 0, "y": 7, "w": 24, "h": 17},
+      "datasource": {"type": "victoriametrics-logs-datasource", "uid": "victorialogs"},
+      "targets": [
+        {
+          "refId": "A",
+          "editorMode": "code",
+          "expr": "{cluster=\"kosmos-a\"} namespace:~\"$namespace\"",
+          "queryType": "instant",
+          "maxLines": 500
+        }
+      ],
+      "options": {"showTime": true, "showLabels": false, "enableLogDetails": true, "wrapLogMessage": true, "sortOrder": "Descending"}
+    }
+  ]
+}

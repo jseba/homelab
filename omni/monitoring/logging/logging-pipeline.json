@@ -1,0 +1,61 @@
+{
+  "uid": "kosmos-logging-pipeline",
+  "title": "Kosmos logging pipeline",
+  "tags": ["kosmos", "logging", "pipeline"],
+  "schemaVersion": 42,
+  "timezone": "browser",
+  "time": {"from": "now-1h", "to": "now"},
+  "panels": [
+    {
+      "id": 1,
+      "title": "Vector agent coverage",
+      "type": "stat",
+      "gridPos": {"x": 0, "y": 0, "w": 12, "h": 5},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {"refId": "A", "expr": "kube_daemonset_status_number_ready{namespace=\"logging-agents\",daemonset=\"vector\"}", "legendFormat": "Ready", "instant": true, "range": false},
+        {"refId": "B", "expr": "kube_daemonset_status_desired_number_scheduled{namespace=\"logging-agents\",daemonset=\"vector\"}", "legendFormat": "Desired", "instant": true, "range": false}
+      ],
+      "options": {"colorMode": "none", "graphMode": "none"}
+    },
+    {
+      "id": 2,
+      "title": "Ready VictoriaLogs replicas",
+      "type": "stat",
+      "gridPos": {"x": 12, "y": 0, "w": 12, "h": 5},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {"refId": "A", "expr": "kube_statefulset_status_replicas_ready{namespace=\"logging\",statefulset=\"victoria-logs\"}", "legendFormat": "Ready", "instant": true, "range": false}
+      ],
+      "fieldConfig": {
+        "defaults": {"thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "green", "value": 1}]}},
+        "overrides": []
+      },
+      "options": {"graphMode": "none"}
+    },
+    {
+      "id": 3,
+      "title": "Log entries received by node",
+      "description": "Counts log entries stored in VictoriaLogs in each time bucket.",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 5, "w": 24, "h": 9},
+      "datasource": {"type": "victoriametrics-logs-datasource", "uid": "victorialogs"},
+      "targets": [
+        {"refId": "A", "expr": "{cluster=\"kosmos-a\"} | stats by (node) count() as logs", "queryType": "statsRange", "legendFormat": "{{node}}", "editorMode": "code"}
+      ],
+      "fieldConfig": {"defaults": {"min": 0, "decimals": 0}, "overrides": []}
+    },
+    {
+      "id": 4,
+      "title": "Collector and backend restarts",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 14, "w": 24, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {"refId": "A", "expr": "increase(kube_pod_container_status_restarts_total{namespace=\"logging-agents\",container=\"vector\"}[15m])", "legendFormat": "{{pod}}"},
+        {"refId": "B", "expr": "increase(kube_pod_container_status_restarts_total{namespace=\"logging\",pod=\"victoria-logs-0\"}[15m])", "legendFormat": "{{pod}}"}
+      ],
+      "fieldConfig": {"defaults": {"min": 0, "decimals": 0}, "overrides": []}
+    }
+  ]
+}

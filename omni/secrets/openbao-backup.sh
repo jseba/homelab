@@ -89,7 +89,17 @@ paths=(
   omni/secrets/cert-manager-values.yaml omni/secrets/google-cas-issuer-values.yaml
   omni/cilium/values.yaml omni/cilium/workload-endpoints-values.yaml
   omni/cilium/monitoring-values.yaml
+  omni/local-path/storage.yaml omni/local-path/mark-ssd.sh
+  omni/logging/README.md omni/logging/chart.lock omni/logging/namespace.yaml
+  omni/logging/network-policy.yaml omni/logging/values.yaml
+  omni/logging/vector.md omni/logging/vector-chart.lock omni/logging/vector-values.yaml
+  omni/logging/vector-namespace.yaml omni/logging/vector-admission.yaml
+  omni/logging/test-vector-admission.sh
   omni/monitoring/README.md omni/monitoring/values.yaml omni/monitoring/namespaces.yaml
+  omni/monitoring/grafana-authentik-pilot-values.yaml omni/monitoring/grafana-victorialogs-values.yaml
+  omni/monitoring/logging/README.md omni/monitoring/logging/kustomization.yaml
+  omni/monitoring/logging/kubernetes-logs.json omni/monitoring/logging/logging-pipeline.json
+  omni/monitoring/logging/scrapes.yaml omni/monitoring/logging/rules.yaml
   omni/monitoring/certificates/kustomization.yaml omni/monitoring/certificates/rules.yaml
   omni/monitoring/certificates/service-monitor.yaml
   omni/monitoring/cilium/kustomization.yaml omni/monitoring/cilium/rules.yaml

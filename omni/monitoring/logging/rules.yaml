@@ -1,0 +1,131 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: kosmos-logging
+  namespace: monitoring
+  labels:
+    release: prometheus-stack
+spec:
+  groups:
+    - name: kosmos-logging
+      rules:
+        - record: logging:victorialogs_node
+          expr: |
+            max by (nodename) (
+              label_replace(kube_pod_info{namespace="logging",created_by_kind="StatefulSet",created_by_name="victoria-logs",node!=""}, "nodename", "$1", "node", "(.+)")
+            )
+        - record: logging:local_path_ssd_free_bytes_ratio
+          expr: |
+            (node:local_path_ssd_avail_bytes
+              / ignoring (nodename) group_left node_filesystem_size_bytes{job="node-exporter",mountpoint="/var/mnt/local-path",fstype="xfs"})
+              and on (nodename) logging:victorialogs_node
+        - record: logging:local_path_ssd_free_inodes_ratio
+          expr: |
+            (node:local_path_ssd_files_free
+              / ignoring (nodename) group_left node_filesystem_files{job="node-exporter",mountpoint="/var/mnt/local-path",fstype="xfs"})
+              and on (nodename) logging:victorialogs_node
+        - record: logging:vector_disk_buffer_utilization_ratio
+          expr: |
+            vector_buffer_size_bytes{job="vector",component_id="victoria_logs",buffer_type="disk"}
+              / (vector_buffer_max_size_bytes{job="vector",component_id="victoria_logs",buffer_type="disk"} > 0)
+        - alert: VictoriaLogsUnavailable
+          expr: absent(up{job="victoria-logs",namespace="logging"} == 1)
+          for: 5m
+          labels:
+            severity: critical
+            namespace: logging
+          annotations:
+            summary: VictoriaLogs has no healthy scrape target
+            description: Check the VictoriaLogs StatefulSet, PVC, ServiceMonitor, and Cilium access to /metrics.
+            runbook_url: https://github.com/jseba/homelab/blob/main/omni/monitoring/logging/README.md#alerts
+        - alert: VictoriaLogsIngestionErrors
+          expr: |
+            sum by (path) (increase(vl_http_errors_total{job="victoria-logs",path=~"/insert/.*"}[5m])) > 0
+              or sum by (reason) (increase(vl_rows_dropped_total{job="victoria-logs",reason!="debug"}[5m])) > 0
+          for: 1m
+          labels:
+            severity: warning
+            namespace: logging
+          annotations:
+            summary: VictoriaLogs reported ingestion errors or rejected rows
+            description: Check the VictoriaLogs error logs and the affected ingestion path or rejection reason.
+            runbook_url: https://github.com/jseba/homelab/blob/main/omni/monitoring/logging/README.md#alerts
+        - alert: VictoriaLogsStorageReadOnly
+          expr: vl_storage_is_read_only{job="victoria-logs",path="/storage"} == 1
+          for: 2m
+          labels:
+            severity: critical
+            namespace: logging
+          annotations:
+            summary: VictoriaLogs storage is read-only
+            description: Check free bytes and inodes on the backing XFS mount and the VictoriaLogs pod logs.
+            runbook_url: https://github.com/jseba/homelab/blob/main/omni/monitoring/logging/README.md#alerts
+        - alert: VectorScrapeMissingOnReadyNode
+          expr: |
+            max by (node) (kube_node_status_condition{condition="Ready",status="true"} == 1)
+              unless on (node) (up{job="vector",namespace="logging-agents"} == 1)
+          for: 10m
+          labels:
+            severity: warning
+            namespace: logging-agents
+          annotations:
+            summary: Vector metrics unavailable on {{ $labels.node }}
+            description: Check the Vector pod, PodMonitor, and metrics NetworkPolicy on this Ready node.
+            runbook_url: https://github.com/jseba/homelab/blob/main/omni/monitoring/logging/README.md#alerts
+        - alert: VectorDroppedEvents
+          expr: |
+            sum by (node, pod, component_id) (
+              increase(vector_component_discarded_events_total{job="vector",intentional!="true"}[5m])
+            ) > 0
+          for: 1m
+          labels:
+            severity: warning
+            namespace: logging-agents
+          annotations:
+            summary: Vector dropped events on {{ $labels.node }}
+            description: Check the pod logs and error counters for component {{ $labels.component_id }}.
+            runbook_url: https://github.com/jseba/homelab/blob/main/omni/monitoring/logging/README.md#alerts
+        - alert: VectorDiskBufferSaturation
+          expr: logging:vector_disk_buffer_utilization_ratio > 0.80
+          for: 5m
+          labels:
+            severity: warning
+            namespace: logging-agents
+          annotations:
+            summary: Vector disk buffer is filling on {{ $labels.node }}
+            description: "The VictoriaLogs sink buffer is {{ $value | humanizePercentage }} full. Check VictoriaLogs ingestion and this node's network path."
+            runbook_url: https://github.com/jseba/homelab/blob/main/omni/monitoring/logging/README.md#alerts
+        - alert: VictoriaLogsBackingFilesystemMetricsMissing
+          expr: |
+            logging:victorialogs_node
+              unless on (nodename) (
+                logging:local_path_ssd_free_bytes_ratio and on (nodename) logging:local_path_ssd_free_inodes_ratio
+              )
+          for: 5m
+          labels:
+            severity: warning
+            namespace: logging
+          annotations:
+            summary: VictoriaLogs backing filesystem metrics are missing on {{ $labels.nodename }}
+            description: Check node exporter and the dedicated XFS mount before relying on capacity alerts.
+            runbook_url: https://github.com/jseba/homelab/blob/main/omni/monitoring/logging/README.md#alerts
+        - alert: VictoriaLogsBackingFilesystemFreeBytesLow
+          expr: logging:local_path_ssd_free_bytes_ratio < 0.10
+          for: 15m
+          labels:
+            severity: warning
+            namespace: logging
+          annotations:
+            summary: VictoriaLogs backing filesystem is low on free bytes on {{ $labels.nodename }}
+            description: "{{ $labels.mountpoint }} has {{ $value | humanizePercentage }} of bytes available. Check VictoriaLogs and other local-path-ssd volumes on this shared mount."
+            runbook_url: https://github.com/jseba/homelab/blob/main/omni/monitoring/logging/README.md#alerts
+        - alert: VictoriaLogsBackingFilesystemFreeInodesLow
+          expr: logging:local_path_ssd_free_inodes_ratio < 0.10
+          for: 15m
+          labels:
+            severity: warning
+            namespace: logging
+          annotations:
+            summary: VictoriaLogs backing filesystem is low on free inodes on {{ $labels.nodename }}
+            description: "{{ $labels.mountpoint }} has {{ $value | humanizePercentage }} of inodes available. Check the local-path-ssd volumes on this shared mount."
+            runbook_url: https://github.com/jseba/homelab/blob/main/omni/monitoring/logging/README.md#alerts

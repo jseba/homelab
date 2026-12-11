@@ -1,0 +1,16 @@
+# Merge into the isolated restore Cluster spec in LAB-67. The renderer adds the token volume.
+metadata:
+  name: nautobot-db-restore
+  namespace: nautobot-restore
+spec:
+  bootstrap:
+    recovery:
+      source: nautobot-db
+  externalClusters:
+    - name: nautobot-db
+      plugin:
+        name: barman-cloud.cloudnative-pg.io
+        parameters:
+          barmanObjectName: nautobot-backups
+          serverName: nautobot-db
+          sidecarImage: ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar@sha256:c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0

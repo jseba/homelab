@@ -18,6 +18,9 @@ locals {
     authentik_eso      = "system:serviceaccount:authentik:eso-gcpsm"
     authentik_backup   = "system:serviceaccount:authentik:authentik-db"
     authentik_restore  = "system:serviceaccount:authentik-restore:authentik-db-restore"
+    nautobot_eso       = "system:serviceaccount:nautobot:eso-gcpsm"
+    nautobot_backup    = "system:serviceaccount:nautobot:nautobot-db"
+    nautobot_restore   = "system:serviceaccount:nautobot-restore:nautobot-db-restore"
   }
   principals = { for name, subject in local.subjects : name => "principal://iam.googleapis.com/${local.pool_name}/subject/${subject}" }
 }
@@ -43,6 +46,9 @@ resource "google_iam_workload_identity_pool_provider" "kubernetes" {
     local.subjects.authentik_eso,
     local.subjects.authentik_backup,
     local.subjects.authentik_restore,
+    local.subjects.nautobot_eso,
+    local.subjects.nautobot_backup,
+    local.subjects.nautobot_restore,
   ])}']"
 
   oidc {

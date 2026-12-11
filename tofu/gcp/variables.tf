@@ -53,3 +53,13 @@ variable "authentik_custodian_member" {
     error_message = "authentik_custodian_member must be a user: or group: email principal."
   }
 }
+
+variable "nautobot_custodian_member" {
+  description = "Google user or group principal responsible for publishing the Nautobot secret key and recovering backups independently of the cluster."
+  type        = string
+
+  validation {
+    condition     = can(regex("^(user|group):[^[:space:]@]+@[^[:space:]@]+$", var.nautobot_custodian_member))
+    error_message = "nautobot_custodian_member must be a user: or group: email principal."
+  }
+}

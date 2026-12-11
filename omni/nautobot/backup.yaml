@@ -1,0 +1,36 @@
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: nautobot-backups
+  namespace: nautobot
+spec:
+  configuration:
+    destinationPath: ""
+    googleCredentials:
+      applicationCredentials:
+        name: nautobot-backup-adc
+        key: credentials.json
+    wal:
+      compression: gzip
+    data:
+      compression: gzip
+  instanceSidecarConfiguration:
+    env:
+      - name: GOOGLE_CLOUD_PROJECT
+        value: ""
+  retentionPolicy: "30d"
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: nautobot-daily
+  namespace: nautobot
+spec:
+  schedule: "0 40 3 * * *"
+  immediate: true
+  backupOwnerReference: self
+  cluster:
+    name: nautobot-db
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io

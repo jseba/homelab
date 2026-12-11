@@ -199,6 +199,109 @@ Expect `backup_job` to print `smoke/<pod-uid>.txt`, `restore_job` to print `Rest
 - To unwind ESO delivery before workloads depend on it, delete `externalsecret/nautobot-secret-key` and `$work/rendered/secret-store.yaml` (the `Orphan`/`Retain` target Secret remains untouched unless explicitly deleted).
 - If a smoke check fails before CNPG is installed, inspect the failed Job's pod logs first (STS failures point to OIDC issuer, JWKS, subject, or audience; GCS `403` errors after STS exchange point to bucket IAM or custom-role propagation), then delete only the smoke Jobs and temporary `ServiceAccount`s. Preserve the bucket, Secret Manager versions, escrow copy, and existing WIF provider subjects.
 
+## Deploy PostgreSQL and enable archiving (`LAB-67`)
+
+Run from the repository root in `devenv shell` after `LAB-66` with `work` set to a private temporary directory (`umask 077`). Reuse the existing digest-pinned CloudNativePG **1.30.2** and Barman Cloud **0.16.0** operators in `cnpg-system` (only run [omni/authentik/install-operators.sh](../authentik/install-operators.sh) on a cold cluster rebuild when `cnpg-system` is absent). The database image is PostgreSQL **17.12** (`ghcr.io/cloudnative-pg/postgresql:17.12-standard-trixie@sha256:034bc0737e924b25221dacf499905f5775f4a5bcfc97e39558180bfad345b758`), scheduled across three distinct `local-path-ssd` workers via `required` pod anti-affinity.
+
+```bash
+k() { kubectl --context sebalabs-kosmos-a "$@"; }
+apply() { k apply --server-side --field-manager=kosmos-nautobot "$@"; }
+
+# Render with the GCP_PROJECT, WIF_AUDIENCE, and NAUTOBOT_BACKUP_BUCKET from LAB-66.
+bash omni/nautobot/render.sh "$work/database"
+yq eval-all 'select(fileIndex == 0) * select(fileIndex == 1)' \
+  omni/nautobot/postgres.yaml "$work/database/cnpg-backup-patch.yaml" > "$work/postgres.yaml"
+
+apply --dry-run=server -f omni/nautobot/postgres-network.yaml -f "$work/database/object-store.yaml"
+apply -f omni/nautobot/postgres-network.yaml -f "$work/database/object-store.yaml"
+apply --dry-run=server -f "$work/postgres.yaml"
+apply -f "$work/postgres.yaml"
+k -n nautobot wait --for=condition=Ready cluster/nautobot-db --timeout=360s
+k -n nautobot get pod,pvc -l cnpg.io/cluster=nautobot-db -o wide
+
+job=$(k -n nautobot create -f omni/nautobot/postgres-check.yaml -o name)
+k -n nautobot wait --for=condition=Complete "$job" --timeout=145s
+k -n nautobot logs "$job"
+k -n nautobot delete "$job"
+
+k -n nautobot wait --for=condition=ContinuousArchiving cluster/nautobot-db --timeout=180s
+apply --dry-run=server -f "$work/database/scheduled-backup.yaml"
+apply -f "$work/database/scheduled-backup.yaml"
+k -n nautobot get backup
+gcloud storage ls "gs://$NAUTOBOT_BACKUP_BUCKET/postgres/nautobot-db/**"
+```
+
+Expect three `Ready` instances, three `Bound` `local-path-ssd` claims on three distinct eligible SSD workers, and `nautobot|nautobot|UTF8|t|TLSv1.3|f|f` from `postgres-check.yaml` (`nautobot` database and role, `UTF8`, TLS `verify-full` with `ca.crt` from `nautobot/nautobot-db-ca`, non-superuser, primary). `ScheduledBackup/nautobot-daily` triggers an immediate initial base backup (`immediate: true`) and daily backups at `03:40` (staggered 20 minutes after `authentik-daily`), archiving base backups and WAL segments under `gs://$NAUTOBOT_BACKUP_BUCKET/postgres/nautobot-db/`.
+
+Use these connection references in `LAB-68` for Nautobot web, Celery worker, and Celery beat pods:
+
+| Setting | Value |
+| --- | --- |
+| Host and port | `nautobot-db-rw.nautobot.svc.cluster.local:5432` |
+| Database | `nautobot` |
+| Credentials | Keys `username` and `password` in Secret `nautobot/nautobot-db-app` |
+| TLS | Enforce `sslmode=verify-full` and mount **only** `ca.crt` from Secret `nautobot/nautobot-db-ca` |
+| Pod access | Label Nautobot web/worker/beat pods `app.kubernetes.io/name: nautobot` in `nautobot`. `postgres-network.yaml` restricts TCP `5432` strictly to `app.kubernetes.io/name: nautobot` and `cnpg.io/cluster: nautobot-db` replication, TCP `8000` to `cnpg-system`, and TCP `9187` on `cnpg.io/podRole: instance` pods to Prometheus (`monitoring` / `prometheus: prometheus-stack-prometheus`). |
+
+### Take an on-demand backup
+
+```bash
+backup=$(k create -f - -o name <<'YAML'
+apiVersion: postgresql.cnpg.io/v1
+kind: Backup
+metadata:
+  generateName: nautobot-db-manual-
+  namespace: nautobot
+spec:
+  cluster:
+    name: nautobot-db
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io
+YAML
+)
+k -n nautobot wait --for=jsonpath='{.status.phase}'=completed "$backup" --timeout=300s
+k -n nautobot get "$backup" -o jsonpath='{.status.backupId}{"\n"}'
+```
+
+### Restore to an isolated database (`nautobot-restore`)
+
+Select a completed Barman `backupId` and an archived named PostgreSQL restore point. For a PITR drill, commit a marker row on the primary after the base backup completes, create a named restore point via `SELECT pg_walfile_name(pg_create_restore_point('nautobot_pitr_drill'))`, switch WAL with `SELECT pg_switch_wal()`, and confirm the WAL segment is present in `gs://$NAUTOBOT_BACKUP_BUCKET/postgres/nautobot-db/wals/` before restoring:
+
+```bash
+export BACKUP_ID RESTORE_POINT
+yq eval-all '
+  (select(fileIndex == 0) * select(fileIndex == 1)) |
+  .spec.bootstrap.recovery.recoveryTarget = {
+    "backupID": strenv(BACKUP_ID), "targetName": strenv(RESTORE_POINT)
+  }
+' omni/nautobot/postgres-restore.yaml "$work/database/cnpg-restore-patch.yaml" > "$work/restore.yaml"
+
+apply --dry-run=server -f "$work/database/restore-object-store.yaml"
+apply -f "$work/database/restore-object-store.yaml"
+apply --dry-run=server -f "$work/restore.yaml"
+apply -f "$work/restore.yaml"
+k -n nautobot-restore wait --for=condition=Ready cluster/nautobot-db-restore --timeout=360s
+```
+
+Verify the recovered data against `nautobot-db-restore-rw.nautobot-restore.svc.cluster.local:5432` using `verify-full`, credentials from `nautobot-db-restore-app`, and `ca.crt` from `nautobot-db-restore-ca` (from a Job labeled `app.kubernetes.io/name: nautobot` in `nautobot-restore`). Keep production routes and `ScheduledBackup`s detached from `nautobot-restore`.
+
+### Failover and disposable restore volume cleanup
+
+Check primary lease, service endpoints, and node-affine PVC placement with:
+
+```bash
+k -n nautobot get cluster,lease nautobot-db
+k -n nautobot get endpointslice -l kubernetes.io/service-name=nautobot-db-rw
+k -n nautobot get pod,pvc -l cnpg.io/cluster=nautobot-db -o wide
+```
+
+Each `local-path-ssd` PV has `Retain` reclaim policy and node affinity to its SSD worker. Never alter production `nautobot/nautobot-db-*` PVs during a drill. To clean up a disposable `nautobot-restore` drill cluster after recording evidence:
+
+1. Verify the exact PVC and bound PV belong exclusively to `nautobot-restore/nautobot-db-restore-1` (`claimRef.namespace == "nautobot-restore"` and `claimRef.name == "nautobot-db-restore-1"`).
+2. Patch **only** that verified restore PV's `spec.persistentVolumeReclaimPolicy` to `Delete`, then delete `cluster/nautobot-db-restore` and `objectstore/nautobot-backups` in `nautobot-restore`.
+3. Confirm the restore PVC and PV are deleted while all three production `nautobot/nautobot-db-*` PVCs and PVs remain `Bound`/`Retain`, keeping the `nautobot-restore` namespace, `NetworkPolicy`, and `nautobot-backup-adc` Secret for future drills.
+
 ## Private HTTPS hostname and edge plan (`LAB-66` approval → `LAB-68` rollout)
 
 Nautobot is planned as an internal-only LAN HTTPS endpoint on the shared private Cilium Gateway (`workload-gateway/private-workloads`), following the `grafana.apps.jseba.dev` pattern rather than external exposure or Cloudflare tunnels. Do **not** apply the admission policy or router DNS edits below until the operator approves the hostname and client scope in `LAB-66` and the Nautobot service is ready for edge cutover in `LAB-68`.

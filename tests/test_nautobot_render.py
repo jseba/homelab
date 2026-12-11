@@ -193,6 +193,93 @@ class NautobotRenderTests(unittest.TestCase):
             result = self.run_render(tmp / f"bad-{idx}", **overrides)
             self.assertNotEqual(result.returncode, 0, f"Unexpected success for {overrides}")
 
+    def test_postgres_cluster_manifests_merge_cleanly_with_rendered_patches(self):
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        out = tmp / "rendered"
+        result = self.run_render(out)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        merged_prod_raw = subprocess.run(
+            [
+                "yq",
+                "eval-all",
+                "-o=json",
+                "select(fileIndex == 0) * select(fileIndex == 1)",
+                str(ROOT / "omni" / "nautobot" / "postgres.yaml"),
+                str(out / "cnpg-backup-patch.yaml"),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        ).stdout
+        prod = json.loads(merged_prod_raw)
+        self.assertEqual(prod["metadata"]["name"], "nautobot-db")
+        self.assertEqual(prod["metadata"]["namespace"], "nautobot")
+        self.assertEqual(prod["spec"]["instances"], 3)
+        self.assertFalse(prod["spec"]["enableSuperuserAccess"])
+        self.assertEqual(prod["spec"]["storage"]["storageClass"], "local-path-ssd")
+        self.assertEqual(prod["spec"]["postgresql"]["pg_hba"], ["hostnossl all all all reject"])
+        self.assertEqual(prod["spec"]["postgresql"]["parameters"]["archive_timeout"], "5min")
+        self.assertEqual(
+            prod["spec"]["projectedVolumeTemplate"]["sources"][0]["serviceAccountToken"]["audience"],
+            WIF_AUDIENCE,
+        )
+        self.assertEqual(
+            prod["spec"]["plugins"][0]["parameters"]["barmanObjectName"],
+            "nautobot-backups",
+        )
+
+        env = dict(os.environ, BACKUP_ID="20261211T040000", RESTORE_POINT="nautobot_pitr_drill")
+        merged_restore_raw = subprocess.run(
+            [
+                "yq",
+                "eval-all",
+                "-o=json",
+                '(select(fileIndex == 0) * select(fileIndex == 1)) | .spec.bootstrap.recovery.recoveryTarget = {"backupID": strenv(BACKUP_ID), "targetName": strenv(RESTORE_POINT)}',
+                str(ROOT / "omni" / "nautobot" / "postgres-restore.yaml"),
+                str(out / "cnpg-restore-patch.yaml"),
+            ],
+            check=True,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        ).stdout
+        restore = json.loads(merged_restore_raw)
+        self.assertEqual(restore["metadata"]["name"], "nautobot-db-restore")
+        self.assertEqual(restore["metadata"]["namespace"], "nautobot-restore")
+        self.assertEqual(restore["spec"]["instances"], 1)
+        self.assertEqual(restore["spec"]["postgresql"]["pg_hba"], ["hostnossl all all all reject"])
+        self.assertEqual(
+            restore["spec"]["bootstrap"]["recovery"],
+            {
+                "database": "nautobot",
+                "owner": "nautobot",
+                "source": "nautobot-db",
+                "recoveryTarget": {
+                    "backupID": "20261211T040000",
+                    "targetName": "nautobot_pitr_drill",
+                },
+            },
+        )
+        self.assertEqual(
+            restore["spec"]["externalClusters"][0]["plugin"]["parameters"]["serverName"],
+            "nautobot-db",
+        )
+
+        net_docs = load_yaml_docs(ROOT / "omni" / "nautobot" / "postgres-network.yaml")
+        self.assertEqual(len(net_docs), 3)
+        check_doc = load_yaml_docs(ROOT / "omni" / "nautobot" / "postgres-check.yaml")[0]
+        self.assertEqual(
+            check_doc["spec"]["template"]["metadata"]["labels"],
+            {"app.kubernetes.io/name": "nautobot"},
+        )
+        self.assertEqual(
+            check_doc["spec"]["template"]["spec"]["volumes"][0]["secret"]["items"],
+            [{"key": "ca.crt", "path": "ca.crt"}],
+        )
+
     def test_embedded_smoke_script_enforces_writer_and_readonly_restore_semantics(self):
         smoke_doc = load_yaml_docs(ROOT / "omni" / "nautobot" / "backup-smoke.yaml")[0]
         script = smoke_doc["spec"]["template"]["spec"]["containers"][0]["args"][0]

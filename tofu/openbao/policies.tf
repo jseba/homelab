@@ -8,9 +8,10 @@ locals {
 
   kubernetes_identities = merge(
     {
-      eso-openbao       = "cluster-secrets"
-      openbao-publisher = "openbao-admin"
-      openbao-tofu      = "openbao-admin"
+      eso-openbao        = "cluster-secrets"
+      openbao-publisher  = "openbao-admin"
+      openbao-tofu       = "openbao-admin"
+      openbao-tofu-apply = "openbao-admin"
     },
     {
       for role_name in keys(local.service_readers) : role_name => "openbao-admin"
@@ -46,12 +47,12 @@ locals {
 
   identity_policies = merge(
     {
-      eso-openbao       = <<-EOT
+      eso-openbao        = <<-EOT
         path "kv/data/kubernetes/cluster-secrets/*" {
           capabilities = ["read"]
         }
       EOT
-      openbao-publisher = <<-EOT
+      openbao-publisher  = <<-EOT
         path "kv/data/kubernetes/cluster-secrets/*" {
           capabilities = ["create", "update"]
         }
@@ -65,7 +66,7 @@ locals {
           capabilities = ["read"]
         }
       EOT
-      openbao-tofu      = <<-EOT
+      openbao-tofu       = <<-EOT
         path "sys/mounts/kv" { capabilities = ["read"] }
         path "sys/mounts/auth/kubernetes" { capabilities = ["read"] }
         path "sys/mounts/auth/recovery-userpass" { capabilities = ["read"] }
@@ -78,6 +79,27 @@ locals {
         ${local.openbao_tofu_policy_paths}
         path "sys/storage/raft/configuration" { capabilities = ["read"] }
         path "sys/storage/raft/snapshot" { capabilities = ["read"] }
+        path "kv/config" {
+          capabilities = ["create", "read", "update"]
+          allowed_parameters = {
+            cas_required         = []
+            delete_version_after = []
+            max_versions         = []
+          }
+        }
+      EOT
+      openbao-tofu-apply = <<-EOT
+        path "sys/mounts/kv" { capabilities = ["read"] }
+        path "sys/mounts/auth/kubernetes" { capabilities = ["read"] }
+        path "sys/mounts/auth/recovery-userpass" { capabilities = ["read"] }
+        path "sys/mounts/auth/kubernetes/tune" { capabilities = ["read"] }
+        path "sys/mounts/auth/recovery-userpass/tune" { capabilities = ["read"] }
+        path "sys/auth/kubernetes" { capabilities = ["read"] }
+        path "sys/auth/recovery-userpass" { capabilities = ["read"] }
+        path "auth/kubernetes/config" { capabilities = ["create", "read", "update"] }
+        path "auth/kubernetes/role/*" { capabilities = ["create", "read", "update", "delete"] }
+        path "sys/policies/acl/*" { capabilities = ["create", "read", "update", "delete"] }
+        path "sys/policies/acl/openbao-root-recovery" { capabilities = ["read"] }
         path "kv/config" {
           capabilities = ["create", "read", "update"]
           allowed_parameters = {

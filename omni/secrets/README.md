@@ -478,18 +478,23 @@ were proven.
 
 `tofu/openbao` manages the KV v2 `kv` mount (CAS required, ten versions),
 Kubernetes and `recovery-userpass` auth mounts, the core Kubernetes roles
-(`eso-openbao`, `openbao-publisher`, `openbao-tofu`), per-service credential
-reader roles under `kv/services/<service>/*` (starting with `authentik-tofu`),
-their policies, and the root-recovery policy. The identities live in
-`openbao-identities.yaml` and the namespaced ESO store lives in
-`openbao-store.yaml`. ESO reads only `kubernetes/cluster-secrets/*`;
+(`eso-openbao`, `openbao-publisher`, `openbao-tofu`, `openbao-tofu-apply`),
+per-service credential reader roles under `kv/services/<service>/*` (starting
+with `authentik-tofu`), their policies, and the root-recovery policy. The
+identities live in `openbao-identities.yaml` and the namespaced ESO store lives
+in `openbao-store.yaml`. ESO reads only `kubernetes/cluster-secrets/*`;
 `openbao-publisher` can write `kubernetes/cluster-secrets/*` and `services/*`
-and read their metadata, but cannot read secret values. The `openbao-tofu` role
-can refresh the managed foundation and change KV configuration, not change
-policies, roles, or read secret values. Foundation changes require a separately
-generated break-glass root token and review. The manually created
-`recovery-userpass` user `break-glass` is **not** managed by Tofu: retain its
-password in the password manager and protect the account.
+and read their metadata, but cannot read secret values. `openbao-tofu` is
+read-only for routine `plan` and `openbao-backup.sh` runs (plus KV config
+updates) and cannot change policies, roles, or read secret values.
+`openbao-tofu-apply` is the dedicated short-lived operator role for applying
+reviewed `tofu/openbao` plans (policies, Kubernetes auth roles/config, and KV
+config), without secret-value read access, `openbao-root-recovery` write access,
+or root-token generation. Keep `break-glass` (`recovery-userpass`) strictly for
+emergencies (such as an Omni/Kubernetes auth outage or disaster recovery), not
+routine OpenBao changes. The manually created `recovery-userpass` user
+`break-glass` is **not** managed by Tofu: retain its password in the password
+manager and protect the account.
 
 Use the verified v2.7.3 CLI and the CAS root above. In a separate terminal,
 forward the active service; restart the forward after a leader change:
@@ -525,7 +530,12 @@ to inspect environment variables; use a trusted workstation.
 )
 ```
 
-The roles issue service tokens with a 15-minute maximum lifetime. For publishing,
+The roles issue service tokens with a 15-minute maximum lifetime. To apply a
+reviewed `tofu/openbao` plan without using `break-glass`, use the same subshell
+and login pipeline with `openbao-tofu-apply` instead of `openbao-tofu`, apply
+the saved encrypted `.tfplan`, revoke the token with
+`BAO_TOKEN="$VAULT_TOKEN" bao token revoke -self`, and verify a clean
+`openbao-tofu` plan afterward. For publishing,
 use the same subshell and login pipeline, replacing both `openbao-tofu` names
 with `openbao-publisher` and exporting the result as `BAO_TOKEN` rather than
 `VAULT_TOKEN`. Place the JSON payload in a private file, not an argument value.
@@ -570,10 +580,10 @@ To onboard a new managed service:
    apply it with `k apply --server-side -f omni/secrets/openbao-identities.yaml`.
 2. Add `<service>-tofu = "<service>"` to `local.service_readers` in
    `tofu/openbao/policies.tf`.
-3. Generate and review an encrypted `tofu/openbao` plan, apply it using a
-   short-lived [break-glass root recovery](#break-glass-root-recovery) session,
-   immediately exit to revoke the root token, and confirm a clean
-   `tofu -chdir=tofu/openbao plan`.
+3. Generate and review an encrypted `tofu/openbao` plan using `openbao-tofu`,
+   apply the saved `.tfplan` using `openbao-tofu-apply` (revoking the token
+   immediately on exit), and confirm a clean `tofu -chdir=tofu/openbao plan`
+   with `openbao-tofu`. Never use `break-glass` for routine service onboarding.
 4. Take a fresh [encrypted OpenBao backup](#encrypted-openbao-backups).
 
 To publish or rotate a managed-service credential without a root token (with
@@ -590,13 +600,13 @@ the active-service port-forward running on `127.0.0.1:18200`):
   work=$(mktemp -d)
   bao_token_acquired=0
   cleanup() {
-    local status=$?
+    local rc=$?
     trap - EXIT
     if [[ $bao_token_acquired == 1 ]]; then
-      bao token revoke -self >/dev/null || status=1
+      bao token revoke -self >/dev/null || rc=1
     fi
     rm -rf "$work"
-    exit "$status"
+    exit "$rc"
   }
   trap cleanup EXIT
 

@@ -1,0 +1,16 @@
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: nautobot-staging
+  namespace: workload-gateway
+spec:
+  secretName: nautobot-staging-tls
+  dnsNames:
+    - nautobot.apps.jseba.dev
+  issuerRef:
+    name: nautobot-lets-encrypt-staging
+    kind: Issuer
+  privateKey:
+    algorithm: RSA
+    size: 3072
+    rotationPolicy: Always

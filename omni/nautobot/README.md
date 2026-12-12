@@ -2,15 +2,16 @@
 
 `LAB-65` prepares the Google Cloud resources, Kubernetes secret and backup manifests, and private HTTPS hostname plan for Nautobot on `kosmos-a`. The operator and Google Cloud custodian activate and approve them in [LAB-66](https://linear.app/sebalabs/issue/LAB-66/activate-nautobot-cloud-secrets-backup-access-and-private-hostname). Provision the dedicated CloudNativePG cluster and enable archiving in [LAB-67](https://linear.app/sebalabs/issue/LAB-67/deploy-dedicated-cnpg-postgresql-17-cluster-and-verify-off-cluster) only after the secret delivery and bucket access checks pass, and deploy Nautobot and the approved HTTPS edge in [LAB-68](https://linear.app/sebalabs/issue/LAB-68/deploy-pinned-nautobot-3x-stack-on-kosmos-a-with-private-https).
 
-| Resource | Name or permission |
+| Setting | Value |
 | --- | --- |
-| Secret Manager container | `kosmos-a-nautobot-secret-key` |
-| ESO identity | `nautobot/eso-gcpsm`, with `roles/secretmanager.secretAccessor` on that single secret |
-| Kubernetes destination | `nautobot/nautobot-secret-key`, key `NAUTOBOT_SECRET_KEY` |
+| Secret Manager containers | `kosmos-a-nautobot-secret-key` (`NAUTOBOT_SECRET_KEY`) and `kosmos-a-nautobot-oidc` (`NAUTOBOT_OIDC_CLIENT_SECRET`) |
+| ESO identity | `nautobot/eso-gcpsm`, with `roles/secretmanager.secretAccessor` on those two secrets and WIF `roles/iam.workloadIdentityUser` on `kosmos-nautobot-gar-reader` |
+| Private container registry | `us-central1-docker.pkg.dev/project-1ddac4e9-eb29-4bf1-b5b/kosmos-nautobot` (`DOCKER`, `immutable_tags = true`), pulled via ESO `GCRAccessToken` -> `nautobot/nautobot-gar-pull` (`refreshInterval: 30m`) |
+| Kubernetes destinations | `nautobot/nautobot-secret-key` (`NAUTOBOT_SECRET_KEY`), `nautobot/nautobot-oidc` (`NAUTOBOT_OIDC_CLIENT_SECRET`), and `nautobot/nautobot-gar-pull` (`.dockerconfigjson`) |
 | Backup destination | `gs://kosmos-a-nautobot-backups-<project-number>/postgres`, with Barman server name `nautobot-db` |
 | Backup writer | `nautobot/nautobot-db` (`kosmosNautobotBackupWriter`), with bucket metadata, object list, read, create and delete, and multipart upload create and abort |
 | Restore reader | `nautobot-restore/nautobot-db-restore` (`kosmosNautobotBackupReader`), with bucket metadata and object list and read |
-| Google Cloud custodian | Explicit user or group (`var.nautobot_custodian_member`) with backup reader permissions and secret-key version publish and read |
+| Google Cloud custodian | Explicit user or group (`var.nautobot_custodian_member`) with backup reader permissions, secret version publish/read, and Artifact Registry writer permissions |
 
 The backup bucket mirrors `tofu/gcp/authentik.tf`: uniform bucket-level access, enforced public access prevention, Google Cloud encryption at rest, an unlocked seven-day (`604800`s) minimum object age retention policy (below Barman's 30-day recovery window), object versioning so Barman can replace `backup.info` while keeping superseded generations under retention, and seven-day soft delete. Lifecycle rules expire `smoke/` probe objects at eight days and delete noncurrent/archived generations eight days after replacement or deletion.
 
@@ -375,4 +376,188 @@ After `LAB-68` verifies HTTPS and Gateway routing from the permitted workstation
      - nautobot.apps.jseba.dev
    ```
 
-Preview with `just ansible-playbook router.yml --check --diff` before applying in `LAB-68`, then verify both `dig +short A nautobot.apps.jseba.dev @172.16.0.1` (`172.16.80.17`) and `dig +short NS _acme-challenge.nautobot.apps.jseba.dev @172.16.0.1` / public TXT resolution.
+Preview with `just ansible-playbook -i inventory.yml -i idrac-inventory.yml router.yml --tags router_dnsmasq,router_unbound --check --diff` before applying in `LAB-68`, then verify both `dig +short A nautobot.apps.jseba.dev @172.16.0.1` (`172.16.80.17`) and public TXT resolution on `_acme-challenge.nautobot.apps.jseba.dev`.
+
+## Deploy Nautobot 3.x stack, private HTTPS edge, OIDC, and monitoring (`LAB-68`)
+
+### Turn-key reconciliation and cold-cluster rebuild (`just nautobot`)
+
+Non-secret WIF metadata and pinned Google Secret Manager version integers live in [secret-versions.json](secret-versions.json) (loaded automatically by [render.sh](render.sh)), and [deploy.sh](deploy.sh) (`just nautobot [validate|preview|apply]`) orchestrates the full Kubernetes + Helm + HTTPS edge + monitoring stack idempotently:
+
+- **Offline check**: `just nautobot validate`
+- **Live server-side dry-run preview**: `just nautobot` (or `just nautobot preview`)
+- **Steady-state convergence / upgrade on an existing cluster**: `just nautobot apply`
+  - Verifies the SHA-256 of `nautobot-3.2.0.tgz` against [chart.lock](chart.lock), runs `helm lint`, reconciles namespaces and WIF/ESO secrets (preserving live CNPG `spec.bootstrap`), creates `Secret/nautobot-redis` only if absent, upgrades the pinned Helm release, reconciles the Gateway HTTPS listener/certificates/route, and applies [monitoring/](monitoring/kustomization.yaml).
+- **Cold-cluster rebuild from off-cluster GCS backups** (after re-applying `tofu/gcp` with the new cluster's OIDC JWKS and ensuring `cnpg-system` is installed via [omni/authentik/install-operators.sh](../authentik/install-operators.sh)):
+  ```bash
+  NAUTOBOT_DB_BOOTSTRAP=recovery NAUTOBOT_ARCHIVE_SERVER_NAME=nautobot-db-r2 just nautobot apply
+  ```
+  Restoring `nautobot-db` from `gs://kosmos-a-nautobot-backups-194267936710/postgres/nautobot-db` alongside the escrowed `NAUTOBOT_SECRET_KEY` and `kosmos-a-nautobot-oidc` versions in [secret-versions.json](secret-versions.json) recovers the full database, local break-glass superuser, and OIDC associations while writing new WAL segments to a distinct Barman `serverName` (`nautobot-db-r2`) so the recovered timeline never overwrites the prior archive. (Use `NAUTOBOT_DB_BOOTSTRAP=initdb` only when intentionally initializing an empty database.)
+
+### 1. Build and push the digest-pinned Nautobot 3.3.0 container image
+
+[image/Dockerfile](image/Dockerfile) extends the official `ghcr.io/nautobot/nautobot:3.3.0-py3.12@sha256:8cc011caa55ed1cfdd679671564cd7b091fc21460d605f93b0ce49c92731124b` (`linux/amd64` manifest `sha256:43136c965d68fd7cdd8a29a80a9b7d13423423bc0d948f6f0ec8d061b8ac6a59`) with exact `==` pins in [image/requirements.txt](image/requirements.txt) (`--no-deps` + `pip check`): `nautobot-ssot==4.8.0`, `nautobot-golden-config==3.1.0`, `nautobot-plugin-nornir==3.4.0`, `nautobot-capacity-metrics==4.1.1`, `social-auth-app-django==8.2.0`, `social-auth-core==7.3.0`, and discovery clients (`pynautobot==3.3.0`, `httpx==0.28.1`, `pyeapi==1.0.4`, `netmiko==4.8.0`, `paramiko==5.1.0`, `kubernetes==37.0.3`), running as non-root UID/GID `999:999`.
+
+After applying the `tofu/gcp` Artifact Registry resources (`us-central1-docker.pkg.dev/project-1ddac4e9-eb29-4bf1-b5b/kosmos-nautobot` with `immutable_tags = true`), build and push from a private temporary Docker config directory so no credentials touch `~/.docker/config.json`:
+
+```bash
+set -euo pipefail
+set +x
+umask 077
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+
+IMG="us-central1-docker.pkg.dev/project-1ddac4e9-eb29-4bf1-b5b/kosmos-nautobot/nautobot:3.3.0-kosmos.1"
+docker build --platform linux/amd64 -t "$IMG" omni/nautobot/image
+mkdir -p "$work/docker"
+gcloud auth print-access-token | DOCKER_CONFIG="$work/docker" \
+  docker login -u oauth2accesstoken --password-stdin https://us-central1-docker.pkg.dev
+DOCKER_CONFIG="$work/docker" docker push "$IMG"
+```
+
+Record the pushed `@sha256:...` digest (`sha256:1143518cd95bc7c03be575f333b3c55cf737e397812222959b811b7f1592c830` for `3.3.0-kosmos.1`) under `nautobot.image.digest` in [values.yaml](values.yaml).
+
+### 2. Deploy keyless GAR pull secret, Redis, NetworkPolicy, and pinned Helm chart
+
+Verify the official `nautobot/nautobot` Helm chart against [chart.lock](chart.lock) (`version=3.2.0`, `sha256=075414bb2c80237d1126b07b3ddac60ac11963f4a133ccc3a2264c790f489407`). [gar-pull-secret.yaml](gar-pull-secret.yaml) pairs an ESO `GCRAccessToken` (`nautobot/eso-gcpsm` federating into `kosmos-nautobot-gar-reader`) with `ExternalSecret/nautobot-gar-pull` (`refreshInterval: 30m`). [redis.yaml](redis.yaml) runs single-replica official `redis:7.4-alpine@sha256:e4ee3e03ce8f75471f40937a7c6b2b0e500390b6812fcdf5cb32c01295ded446` (`runAsNonRoot: true`, `readOnlyRootFilesystem: true`, `drop: [ALL]`, configuration rendered to memory-backed `emptyDir` so the Redis password never appears in process `argv`). [network-policy.yaml](network-policy.yaml) restricts `nautobot-redis:6379` strictly to `app.kubernetes.io/name: nautobot` pods and restricts Nautobot pod ingress/egress to Prometheus metrics (`:8080`), cluster DNS (`:53`), `nautobot-db` (`:5432`), `nautobot-redis` (`:6379`), outbound HTTPS (`:443` + Cilium `ingress` entity for Authentik OIDC), and LAN SSH (`172.16.0.0/16:22` for future SSoT discovery Jobs).
+
+```bash
+k() { kubectl --context sebalabs-kosmos-a "$@"; }
+
+curl -fsSL -o "$work/nautobot-3.2.0.tgz" https://nautobot.github.io/helm-charts/nautobot-3.2.0.tgz
+test "$(shasum -a 256 "$work/nautobot-3.2.0.tgz" | awk '{print $1}')" = \
+  "$(awk -F= '$1=="sha256"{print $2}' omni/nautobot/chart.lock)"
+
+bash omni/nautobot/render.sh "$work/rendered"
+if ! k -n nautobot get secret nautobot-redis >/dev/null 2>&1; then
+  openssl rand -hex 32 | tr -d '\n' > "$work/redis-password"
+  k -n nautobot create secret generic nautobot-redis --from-file=redis-password="$work/redis-password"
+  rm -f "$work/redis-password"
+fi
+
+k apply --server-side --field-manager=kosmos-nautobot --dry-run=server \
+  -f "$work/rendered/gar-pull-secret.yaml" -f omni/nautobot/redis.yaml -f omni/nautobot/network-policy.yaml
+k apply --server-side --field-manager=kosmos-nautobot \
+  -f "$work/rendered/gar-pull-secret.yaml" -f omni/nautobot/redis.yaml -f omni/nautobot/network-policy.yaml
+k -n nautobot wait --for=condition=Ready externalsecret/nautobot-gar-pull --timeout=90s
+k -n nautobot rollout status deployment/nautobot-redis --timeout=120s
+
+helm lint --skip-schema-validation "$work/nautobot-3.2.0.tgz" -f omni/nautobot/values.yaml
+helm --kube-context sebalabs-kosmos-a upgrade --install nautobot "$work/nautobot-3.2.0.tgz" \
+  -n nautobot -f omni/nautobot/values.yaml --skip-schema-validation --dry-run=server --hide-secret
+helm --kube-context sebalabs-kosmos-a upgrade --install nautobot "$work/nautobot-3.2.0.tgz" \
+  -n nautobot -f omni/nautobot/values.yaml --skip-schema-validation
+k -n nautobot rollout status deployment/nautobot-default --timeout=300s
+k -n nautobot rollout status deployment/nautobot-celery-default --timeout=240s
+k -n nautobot rollout status deployment/nautobot-celery-beat --timeout=240s
+```
+
+Key design guards in [values.yaml](values.yaml):
+- Disables chart-bundled PostgreSQL and Redis (`postgresql.enabled: false`, `redis.enabled: false`), disables Helm auto-generated superuser secrets (`nautobot.superUser.enabled: false`), and sets `NAUTOBOT_LOGIN_REQUIRED=True` with `EXEMPT_VIEW_PERMISSIONS = []`.
+- Enforces PostgreSQL TLS `verify-full` (`DATABASES["default"]["OPTIONS"]` + `PGSSLMODE=verify-full`) mounting **only** `ca.crt` from `nautobot/nautobot-db-ca` across web, init, Celery worker, and Celery beat containers.
+- Injects `NAUTOBOT_SECRET_KEY` explicitly into `celery.extraEnvVars` from `nautobot/nautobot-secret-key` (working around an upstream `3.2.0` chart omission when `nautobot.django.existingSecret` is set) and caps uWSGI file descriptors (`uwsgi.maxFd: 1048576`, `uwsgi.disableHttps: true`) to prevent `containerd` startup OOMKills.
+
+### 3. Bootstrap the local break-glass superuser
+
+Create the local break-glass superuser interactively over your Omni-authenticated Kubernetes session and store the username and password in the operator password manager (never in Git, Helm values, or CLI arguments):
+
+```bash
+kubectl --context sebalabs-kosmos-a -n nautobot exec -it deployment/nautobot-default -- \
+  nautobot-server createsuperuser
+```
+
+To verify local break-glass login independently of the Cilium Gateway or DNS, start an Omni-authenticated loopback forward in a private terminal, sign in at `http://127.0.0.1:18080/login/`, and close the forward (`Ctrl-C`) when done:
+
+```bash
+kubectl --context sebalabs-kosmos-a -n nautobot port-forward \
+  --address 127.0.0.1 service/nautobot-default 18080:80
+```
+
+### 4. Activate the private HTTPS edge and router DNS
+
+1. Apply the updated [Cloud DNS admission policies](../workload-endpoints/https/cloud-dns-policy.yaml), [Nautobot ACME issuers](edge/issuers.yaml), and [staging Certificate](edge/certificate-staging.yaml). Confirm `certificate/nautobot-staging` reaches `Ready` before applying [the production Certificate](edge/certificate.yaml) (`Secret/workload-gateway/nautobot-tls`):
+
+   ```bash
+   k apply --server-side -f omni/workload-endpoints/https/cloud-dns-policy.yaml
+   k apply --server-side -f omni/nautobot/edge/issuers.yaml -f omni/nautobot/edge/certificate-staging.yaml
+   k -n workload-gateway wait --for=condition=Ready certificate/nautobot-staging --timeout=300s
+   k apply --server-side -f omni/nautobot/edge/certificate.yaml
+   k -n workload-gateway wait --for=condition=Ready certificate/nautobot --timeout=300s
+   ```
+
+2. Attach listener `nautobot-https` ([edge/gateway-listener.yaml](edge/gateway-listener.yaml)) to `workload-gateway/private-workloads` with dedicated field manager `nautobot-https`, then apply [edge/route.yaml](edge/route.yaml) (`CiliumNetworkPolicy/nautobot-gateway-ingress` + `HTTPRoute/nautobot`):
+
+   ```bash
+   k apply --server-side --field-manager=nautobot-https --dry-run=server -f omni/nautobot/edge/gateway-listener.yaml
+   k apply --server-side --field-manager=nautobot-https -f omni/nautobot/edge/gateway-listener.yaml
+   k apply --server-side --field-manager=kosmos-nautobot --dry-run=server -f omni/nautobot/edge/route.yaml
+   k apply --server-side --field-manager=kosmos-nautobot -f omni/nautobot/edge/route.yaml
+   ```
+
+3. From the permitted workstation (`172.16.8.29`), verify trusted HTTPS readiness and forced login redirect before publishing router DNS:
+
+   ```bash
+   curl -fsS --resolve nautobot.apps.jseba.dev:443:172.16.80.17 https://nautobot.apps.jseba.dev/health/
+   curl -sSI --resolve nautobot.apps.jseba.dev:443:172.16.80.17 https://nautobot.apps.jseba.dev/ | grep -E '^HTTP/|^location:'
+   ```
+
+4. Apply the reviewed [router DNS configuration](../../ansible/host_vars/router.yml) and verify normal LAN DNS + HTTPS:
+
+   ```bash
+   just ansible-playbook -i inventory.yml -i idrac-inventory.yml router.yml --tags router_dnsmasq,router_unbound --check --diff
+   just ansible-playbook -i inventory.yml -i idrac-inventory.yml router.yml --tags router_dnsmasq,router_unbound
+   dig +short A nautobot.apps.jseba.dev @172.16.0.1
+   curl -fsS https://nautobot.apps.jseba.dev/health/
+   ```
+
+### 5. Authentik OIDC integration and break-glass recovery
+
+`nautobot_config.py` mounts `NAUTOBOT_OIDC_CLIENT_SECRET` from `Secret/nautobot-oidc` (`optional: true`). When the secret is populated, Nautobot enables `social_core.backends.open_id_connect.OpenIdConnectAuth` (`https://sso.jseba-auth.dev/application/o/nautobot` with explicit canonical HTTPS authorization, token, userinfo, JWKS, and per-provider issuer URLs mirroring `grafana-authentik-pilot`, `client_id = "kosmos-nautobot"`, PKCE `S256`, callback `https://nautobot.apps.jseba.dev/complete/oidc/`) alongside `nautobot.core.authentication.ObjectPermissionBackend`, so local break-glass superuser login remains available at `/login/` and over loopback `port-forward`. The `SOCIAL_AUTH_PIPELINE` step `nautobot_config.assign_default_oidc_readonly` places OIDC sign-ins into `Group("OIDC Read-Only")` (`ObjectPermission("OIDC Default Read-Only")` with `actions = ["view"]` across inventory, IPAM, Jobs, SSoT, and Golden Config models while excluding `users`, `auth`, `admin`, `sessions`, `social_django`, and `extras.secret*`), mirroring Grafana's default `Viewer` role without clearing any additional groups granted in Admin.
+
+1. With `svc/openbao-active` forwarded on `127.0.0.1:18200` and `TF_VAR_authentik_token` **unset** (plus an optional `svc/authentik-server` loopback forward on `127.0.0.1:9000` with `TF_VAR_authentik_url=http://127.0.0.1:9000`), apply [tofu/authentik/nautobot.tf](../../tofu/authentik/nautobot.tf) via `just tofu-authentik` so `tofu/authentik/tofu.sh` automatically authenticates to OpenBao as `openbao-admin/authentik-tofu`, fetches the Blueprint-managed `authentik-tofu` service account token (`kv/services/authentik/tofu`), persists `nautobot_oidc_client_secret` to the encrypted Authentik state, and revokes the short-lived OpenBao token on exit — see [the Authentik OpenTofu guide](../../tofu/authentik/README.md#nautobot-oidc-provider-lab-68).
+2. In a private subshell (`set +x`, `umask 077`), read `nautobot_oidc_client_secret` from the encrypted Authentik state (`output` is offline and skips OpenBao login), publish it to Google Secret Manager container `kosmos-a-nautobot-oidc`, record the pinned numeric version in [secret-versions.json](secret-versions.json), converge with `just nautobot apply`, and restart the Nautobot deployments:
+
+   ```bash
+   (
+     set -euo pipefail
+     set +x
+     umask 077
+     unset TF_LOG TF_LOG_PATH TF_LOG_CORE TF_LOG_PROVIDER TF_ENCRYPTION TF_VAR_authentik_token
+     work=$(mktemp -d)
+     trap 'rm -rf -- "$work"' EXIT
+
+     just tofu-authentik output -raw nautobot_oidc_client_secret > "$work/oidc.secret"
+     test -s "$work/oidc.secret"
+     version_name=$(gcloud secrets versions add kosmos-a-nautobot-oidc \
+       --project=project-1ddac4e9-eb29-4bf1-b5b \
+       --data-file="$work/oidc.secret" --format='value(name)')
+     oidc_version=${version_name##*/}
+     [[ "$oidc_version" =~ ^[1-9][0-9]*$ ]]
+
+     jq --arg v "$oidc_version" '.oidc_client_secret_version = $v' \
+       omni/nautobot/secret-versions.json > "$work/secret-versions.json"
+     mv "$work/secret-versions.json" omni/nautobot/secret-versions.json
+
+     just nautobot preview
+     just nautobot apply
+     kubectl --context sebalabs-kosmos-a -n nautobot rollout restart \
+       deployment/nautobot-default deployment/nautobot-celery-default deployment/nautobot-celery-beat
+     kubectl --context sebalabs-kosmos-a -n nautobot rollout status deployment/nautobot-default --timeout=240s
+   )
+   ```
+
+3. Open `https://nautobot.apps.jseba.dev/login/`, verify the OIDC sign-in button redirects through `https://sso.jseba-auth.dev` and completes `/complete/oidc/`, and confirm the local break-glass login form still authenticates the escrowed superuser.
+
+### 6. Monitoring
+
+[monitoring/](monitoring/kustomization.yaml) deploys:
+- `PodMonitor/nautobot-postgres` (`nautobot/nautobot-postgres`) scraping CNPG WAL archiver and Barman Cloud backup metrics on port `9187` across all three database instances (complementing Helm-managed `ServiceMonitor/nautobot-default` for Django + `/api/plugins/capacity-metrics/app-metrics` and `ServiceMonitor/nautobot-celery-default` for Celery worker metrics).
+- `CronJob/nautobot-https-check` in `monitoring`, verifying every five minutes over `cilium-gateway-private-workloads.workload-gateway.svc.cluster.local` that `https://nautobot.apps.jseba.dev/health/` returns HTTP `200` and serves a trusted certificate with at least seven days remaining.
+- `PrometheusRule/kosmos-nautobot` in `monitoring` (`NautobotWebUnavailable`, `NautobotCeleryWorkerUnavailable`, `NautobotCeleryBeatUnavailable`, `NautobotHTTPSCheckFailed`, `NautobotBackupFailed`, `NautobotBackupMissingOrStale`, `NautobotWALArchivingStalled`, and `NautobotJobFailed`).
+
+```bash
+k apply --server-side --field-manager=kosmos-nautobot --dry-run=server -k omni/nautobot/monitoring
+k apply --server-side --field-manager=kosmos-nautobot -k omni/nautobot/monitoring
+```
+
+Vector collects container logs from `namespace="nautobot"` into VictoriaLogs (`http://victoria-logs.logging.svc.cluster.local:9428`). Verify that logs arrive with zero secret leakage (`NAUTOBOT_SECRET_KEY`, database/Redis passwords, or OIDC secrets must never appear in log streams). All `omni/nautobot/` manifests are also included in the explicit config archive allowlist in [omni/secrets/openbao-backup.sh](../secrets/openbao-backup.sh).

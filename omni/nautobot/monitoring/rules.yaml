@@ -1,0 +1,138 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: kosmos-nautobot
+  namespace: monitoring
+  labels:
+    release: prometheus-stack
+spec:
+  groups:
+    - name: kosmos-nautobot
+      rules:
+        - alert: NautobotWebUnavailable
+          expr: |
+            (kube_deployment_status_replicas_available{namespace="nautobot",deployment="nautobot-default"} < 1)
+            or absent(kube_deployment_status_replicas_available{namespace="nautobot",deployment="nautobot-default"})
+            or absent(up{namespace="nautobot",service="nautobot-default"} == 1)
+          for: 3m
+          labels:
+            severity: critical
+            namespace: nautobot
+            owner: josh
+          annotations:
+            summary: Nautobot web deployment or Prometheus scrape target is unavailable
+            description: Check deployment/nautobot-default, uWSGI readiness (/health/), and ServiceMonitor/nautobot-default in namespace nautobot.
+            runbook_url: https://github.com/jseba/homelab/blob/main/omni/nautobot/README.md#monitoring
+        - alert: NautobotCeleryWorkerUnavailable
+          expr: |
+            (kube_deployment_status_replicas_available{namespace="nautobot",deployment="nautobot-celery-default"} < 1)
+            or absent(kube_deployment_status_replicas_available{namespace="nautobot",deployment="nautobot-celery-default"})
+            or absent(up{namespace="nautobot",service="nautobot-celery-default-headless"} == 1)
+          for: 3m
+          labels:
+            severity: critical
+            namespace: nautobot
+            owner: josh
+          annotations:
+            summary: Nautobot Celery worker deployment or metrics target is unavailable
+            description: Check deployment/nautobot-celery-default, Redis broker connectivity, and ServiceMonitor/nautobot-celery-default.
+            runbook_url: https://github.com/jseba/homelab/blob/main/omni/nautobot/README.md#monitoring
+        - alert: NautobotCeleryBeatUnavailable
+          expr: |
+            (kube_deployment_status_replicas_available{namespace="nautobot",deployment="nautobot-celery-beat"} < 1)
+            or absent(kube_deployment_status_replicas_available{namespace="nautobot",deployment="nautobot-celery-beat"})
+          for: 3m
+          labels:
+            severity: critical
+            namespace: nautobot
+            owner: josh
+          annotations:
+            summary: Nautobot Celery beat scheduler deployment is unavailable
+            description: Check deployment/nautobot-celery-beat in namespace nautobot; scheduled Jobs and approval timers will not fire while unavailable.
+            runbook_url: https://github.com/jseba/homelab/blob/main/omni/nautobot/README.md#monitoring
+        - alert: NautobotHTTPSCheckFailed
+          expr: |
+            (time() - max(kube_cronjob_status_last_successful_time{namespace="monitoring",cronjob="nautobot-https-check"}) > 12 * 60)
+            or absent(kube_cronjob_status_last_successful_time{namespace="monitoring",cronjob="nautobot-https-check"})
+            or (
+              (time() - max(kube_cronjob_status_last_schedule_time{namespace="monitoring",cronjob="nautobot-https-check"}) > 2 * 60)
+              and (
+                max(kube_cronjob_status_last_schedule_time{namespace="monitoring",cronjob="nautobot-https-check"})
+                > max(kube_cronjob_status_last_successful_time{namespace="monitoring",cronjob="nautobot-https-check"})
+              )
+            )
+          for: 1m
+          labels:
+            severity: critical
+            namespace: nautobot
+            owner: josh
+          annotations:
+            summary: Nautobot HTTPS readiness or served certificate check failed
+            description: Check the latest nautobot-https-check Job in monitoring for the HTTP, TLS, or scheduling error.
+            runbook_url: https://github.com/jseba/homelab/blob/main/omni/nautobot/README.md#monitoring
+        - alert: NautobotBackupFailed
+          expr: |
+            max(barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp{namespace="nautobot",job="nautobot/nautobot-postgres"}) > 0
+            and (
+              max(barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp{namespace="nautobot",job="nautobot/nautobot-postgres"})
+              > max(barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="nautobot",job="nautobot/nautobot-postgres"})
+            )
+          for: 2m
+          labels:
+            severity: critical
+            namespace: nautobot
+            owner: josh
+          annotations:
+            summary: Nautobot's latest base backup attempt failed
+            description: Check the latest CloudNativePG Backup and current primary's Barman sidecar logs in namespace nautobot.
+            runbook_url: https://github.com/jseba/homelab/blob/main/omni/nautobot/README.md#monitoring
+        - alert: NautobotBackupMissingOrStale
+          expr: |
+            (time() - max(barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="nautobot",job="nautobot/nautobot-postgres"}) > 26 * 60 * 60)
+            or absent(barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="nautobot",job="nautobot/nautobot-postgres"})
+          for: 5m
+          labels:
+            severity: critical
+            namespace: nautobot
+            owner: josh
+          annotations:
+            summary: Nautobot has no recent off-cluster base backup or backup metrics
+            description: Check the nautobot-daily schedule, Barman access to GCS, and Prometheus targets for nautobot/nautobot-postgres.
+            runbook_url: https://github.com/jseba/homelab/blob/main/omni/nautobot/README.md#monitoring
+        - alert: NautobotWALArchivingStalled
+          expr: |
+            (
+              max(cnpg_pg_stat_archiver_last_failed_time{namespace="nautobot",job="nautobot/nautobot-postgres"}) > 0
+              and (
+                max(cnpg_pg_stat_archiver_last_failed_time{namespace="nautobot",job="nautobot/nautobot-postgres"})
+                > max(cnpg_pg_stat_archiver_last_archived_time{namespace="nautobot",job="nautobot/nautobot-postgres"})
+              )
+            )
+            or (
+              max(cnpg_collector_pg_wal_archive_status{namespace="nautobot",job="nautobot/nautobot-postgres",value="ready"}) > 0
+              and (
+                time() - max(cnpg_pg_stat_archiver_last_archived_time{namespace="nautobot",job="nautobot/nautobot-postgres"}) > 15 * 60
+              )
+            )
+          for: 5m
+          labels:
+            severity: critical
+            namespace: nautobot
+            owner: josh
+          annotations:
+            summary: Nautobot PostgreSQL WAL archiving has stalled
+            description: Check the primary archiver and Barman sidecar before relying on recent point-in-time recovery.
+            runbook_url: https://github.com/jseba/homelab/blob/main/omni/nautobot/README.md#monitoring
+        - alert: NautobotJobFailed
+          expr: |
+            (nautobot_job_execution_status{namespace="nautobot",status=~"FAILURE|REVOKED"} == 1)
+            or (nautobot_git_repository_execution_status{namespace="nautobot",status=~"FAILURE|REVOKED"} == 1)
+          for: 2m
+          labels:
+            severity: warning
+            namespace: nautobot
+            owner: josh
+          annotations:
+            summary: "Nautobot Job or Git sync failed ({{ $labels.module }})"
+            description: "The latest execution of Nautobot Job {{ $labels.module }} finished in state {{ $labels.status }}. Inspect Jobs -> Job Results in Nautobot."
+            runbook_url: https://github.com/jseba/homelab/blob/main/omni/nautobot/README.md#monitoring

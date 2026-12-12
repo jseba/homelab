@@ -24,7 +24,9 @@ spec:
           'grafana-lets-encrypt-staging': 'grafana.apps.jseba.dev',
           'grafana-lets-encrypt': 'grafana.apps.jseba.dev',
           'authentik-lets-encrypt-staging': 'sso.jseba-auth.dev',
-          'authentik-lets-encrypt': 'sso.jseba-auth.dev'
+          'authentik-lets-encrypt': 'sso.jseba-auth.dev',
+          'nautobot-lets-encrypt-staging': 'nautobot.apps.jseba.dev',
+          'nautobot-lets-encrypt': 'nautobot.apps.jseba.dev'
         }[?object.metadata.name]
   validations:
     - expression: >-
@@ -86,7 +88,9 @@ spec:
           'grafana-lets-encrypt-staging': 'grafana.apps.jseba.dev',
           'grafana-lets-encrypt': 'grafana.apps.jseba.dev',
           'authentik-lets-encrypt-staging': 'sso.jseba-auth.dev',
-          'authentik-lets-encrypt': 'sso.jseba-auth.dev'
+          'authentik-lets-encrypt': 'sso.jseba-auth.dev',
+          'nautobot-lets-encrypt-staging': 'nautobot.apps.jseba.dev',
+          'nautobot-lets-encrypt': 'nautobot.apps.jseba.dev'
         }[?variables.issuerRef.name]
   validations:
     # Allow callers with Kubernetes write access to update metadata, including finalizers.

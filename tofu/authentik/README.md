@@ -95,3 +95,25 @@ LAB-14 first staged and tested a group-restricted Grafana application. The pilot
 The provider generates the client secret. Its sensitive output is stored in the existing encrypted state. Authentik reveals that value only to a credential with `change_oauth2provider` permission on this provider (`OpenTofu Automation` includes this permission). Confirm the output is nonempty before publishing it. Keep the pilot user's interactive password in operator custody and outside the OpenTofu configuration and plan.
 
 After changing the provider, verify the expected application access with an Authentik user who has no groups. Request `https://sso.jseba-auth.dev/application/o/grafana-pilot/.well-known/openid-configuration` over trusted HTTPS and verify the advertised issuer, authorization endpoint, token endpoint, userinfo endpoint, and JWKS URI against the Grafana overlay. [Grafana rollout and rollback](../../omni/monitoring/README.md#grafana-authentik-pilot)
+
+## Nautobot OIDC provider (`LAB-68`)
+
+[nautobot.tf](nautobot.tf) provisions the confidential OIDC provider (`client_id = "kosmos-nautobot"`, `issuer_mode = "per_provider"`) and application (`slug = "nautobot"`, `meta_launch_url = "https://nautobot.apps.jseba.dev/"`) with strict authorization callback `https://nautobot.apps.jseba.dev/complete/oidc/` and scopes `openid`, `profile`, and `email`. The Blueprint-managed `OpenTofu Automation` role assigned to `authentik-tofu` already includes global CRUD permissions on OAuth2 providers (including `change_oauth2provider` for `client_secret` readback) and applications, so no Blueprint or RBAC changes are required.
+
+1. Start the OpenBao active-service loopback forward on `127.0.0.1:18200` (and, if targeting the private Authentik Service instead of `https://sso.jseba-auth.dev`, forward `svc/authentik-server` on `127.0.0.1:9000` with `TF_VAR_authentik_url=http://127.0.0.1:9000`), keep `TF_VAR_authentik_token` **unset** so `tofu/authentik/tofu.sh` fetches and revokes the `authentik-tofu` credential via OpenBao automatically, and plan/apply against the single encrypted Authentik state (pass `-backend-config="path=/path/to/authoritative/terraform.tfstate"` on `init -reconfigure` when running from another worktree):
+
+   ```bash
+   set +x
+   umask 077
+   unset TF_LOG TF_LOG_PATH TF_LOG_CORE TF_LOG_PROVIDER TF_ENCRYPTION TF_VAR_authentik_token
+   work=$(mktemp -d)
+   trap 'rm -rf -- "$work"' EXIT
+   just tofu-authentik init -lockfile=readonly
+   just tofu-authentik validate
+   just tofu-authentik plan -input=false -out="$work/nautobot-oidc.tfplan"
+   just tofu-authentik show "$work/nautobot-oidc.tfplan"
+   # After reviewing the plan:
+   just tofu-authentik apply "$work/nautobot-oidc.tfplan"
+   ```
+
+2. Verify the OIDC discovery document over trusted HTTPS (`https://sso.jseba-auth.dev/application/o/nautobot/.well-known/openid-configuration`), read `just tofu-authentik output -raw nautobot_oidc_client_secret` (an offline encrypted-state read that skips OpenBao login) into a `umask 077` temporary file, publish it to Google Secret Manager container `kosmos-a-nautobot-oidc`, record the numeric version under `oidc_client_secret_version` in [omni/nautobot/secret-versions.json](../../omni/nautobot/secret-versions.json), and converge with `just nautobot apply`. [Nautobot OIDC activation and break-glass recovery](../../omni/nautobot/README.md#5-authentik-oidc-integration-and-break-glass-recovery)

@@ -44,6 +44,8 @@ class NautobotRenderTests(unittest.TestCase):
             NAUTOBOT_BACKUP_BUCKET=BACKUP_BUCKET,
         )
         env.pop("NAUTOBOT_SECRET_VERSION", None)
+        env.pop("NAUTOBOT_OIDC_SECRET_VERSION", None)
+        env.pop("NAUTOBOT_GAR_READER_EMAIL", None)
         for key, value in overrides.items():
             if value is None:
                 env.pop(key, None)
@@ -61,12 +63,18 @@ class NautobotRenderTests(unittest.TestCase):
     def test_renders_all_manifests_with_pinned_numeric_secret_version(self):
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         out = tmp / "rendered"
-        result = self.run_render(out, NAUTOBOT_SECRET_VERSION="3")
+        result = self.run_render(
+            out,
+            NAUTOBOT_SECRET_VERSION="3",
+            NAUTOBOT_OIDC_SECRET_VERSION="2",
+        )
         self.assertEqual(result.returncode, 0, result.stderr)
 
         expected_files = {
             "secret-store.yaml",
+            "gar-pull-secret.yaml",
             "secret-key.yaml",
+            "oidc-secret.yaml",
             "backup-adc.yaml",
             "restore-adc.yaml",
             "object-store.yaml",
@@ -78,6 +86,40 @@ class NautobotRenderTests(unittest.TestCase):
             "restore-smoke.yaml",
         }
         self.assertEqual({p.name for p in out.iterdir()}, expected_files)
+
+        gar_docs = load_yaml_docs(out / "gar-pull-secret.yaml")
+        self.assertEqual(len(gar_docs), 2)
+        gar_token, gar_pull = gar_docs
+        self.assertEqual(gar_token["kind"], "GCRAccessToken")
+        self.assertEqual(gar_token["metadata"]["namespace"], "nautobot")
+        self.assertEqual(gar_token["spec"]["projectID"], PROJECT_ID)
+        gar_wif = gar_token["spec"]["auth"]["workloadIdentityFederation"]
+        self.assertEqual(gar_wif["audience"], WIF_AUDIENCE)
+        self.assertEqual(
+            gar_wif["gcpServiceAccountEmail"],
+            f"kosmos-nautobot-gar-reader@{PROJECT_ID}.iam.gserviceaccount.com",
+        )
+        self.assertEqual(gar_wif["serviceAccountRef"]["name"], "eso-gcpsm")
+        self.assertEqual(gar_pull["kind"], "ExternalSecret")
+        self.assertEqual(
+            gar_pull["spec"]["target"]["template"]["type"],
+            "kubernetes.io/dockerconfigjson",
+        )
+
+        oidc_secret = load_yaml_docs(out / "oidc-secret.yaml")[0]
+        self.assertEqual(oidc_secret["metadata"]["name"], "nautobot-oidc")
+        self.assertEqual(oidc_secret["metadata"]["namespace"], "nautobot")
+        self.assertEqual(
+            oidc_secret["spec"]["data"][0],
+            {
+                "secretKey": "NAUTOBOT_OIDC_CLIENT_SECRET",
+                "remoteRef": {
+                    "key": "kosmos-a-nautobot-oidc",
+                    "version": "2",
+                    "decodingStrategy": "None",
+                },
+            },
+        )
 
         store_docs = load_yaml_docs(out / "secret-store.yaml")
         self.assertEqual(len(store_docs), 4)
@@ -174,9 +216,15 @@ class NautobotRenderTests(unittest.TestCase):
     def test_omits_external_secret_when_version_is_unset(self):
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         out = tmp / "rendered"
-        result = self.run_render(out, NAUTOBOT_SECRET_VERSION="")
+        result = self.run_render(
+            out,
+            NAUTOBOT_SECRET_VERSION="",
+            NAUTOBOT_OIDC_SECRET_VERSION="",
+        )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse((out / "secret-key.yaml").exists())
+        self.assertFalse((out / "oidc-secret.yaml").exists())
+        self.assertTrue((out / "gar-pull-secret.yaml").exists())
         self.assertTrue((out / "backup-smoke.yaml").exists())
 
     def test_rejects_non_numeric_versions_and_project_number_mismatch(self):
@@ -185,6 +233,9 @@ class NautobotRenderTests(unittest.TestCase):
             [
                 {"NAUTOBOT_SECRET_VERSION": "latest"},
                 {"NAUTOBOT_SECRET_VERSION": "0"},
+                {"NAUTOBOT_OIDC_SECRET_VERSION": "latest"},
+                {"NAUTOBOT_OIDC_SECRET_VERSION": "0"},
+                {"NAUTOBOT_GAR_READER_EMAIL": "kosmos-nautobot-gar-reader@other-proj.iam.gserviceaccount.com"},
                 {"GCP_PROJECT": "INVALID_UPPERCASE"},
                 {"NAUTOBOT_BACKUP_BUCKET": "kosmos-a-nautobot-backups-999999999999"},
                 {"NAUTOBOT_BACKUP_BUCKET": f"kosmos-a-authentik-backups-{PROJECT_NUMBER}"},
@@ -192,6 +243,167 @@ class NautobotRenderTests(unittest.TestCase):
         ):
             result = self.run_render(tmp / f"bad-{idx}", **overrides)
             self.assertNotEqual(result.returncode, 0, f"Unexpected success for {overrides}")
+
+    def test_nautobot_stack_values_edge_and_monitoring_contracts(self):
+        values = load_yaml_docs(ROOT / "omni" / "nautobot" / "values.yaml")[0]
+        self.assertFalse(values["postgresql"]["enabled"])
+        self.assertFalse(values["redis"]["enabled"])
+        self.assertFalse(values["serviceAccount"]["automountServiceAccountToken"])
+        nautobot = values["nautobot"]
+        self.assertTrue(nautobot["image"]["digest"].startswith("sha256:"))
+        self.assertEqual(nautobot["replicaCount"], 1)
+        self.assertFalse(nautobot["superUser"]["enabled"])
+        self.assertEqual(nautobot["django"]["existingSecret"], "nautobot-secret-key")
+        self.assertEqual(nautobot["db"]["host"], "nautobot-db-rw.nautobot.svc.cluster.local")
+        self.assertEqual(nautobot["db"]["existingSecret"], "nautobot-db-app")
+        self.assertEqual(
+            nautobot["extraVolumes"][0]["secret"]["items"],
+            [{"key": "ca.crt", "path": "ca.crt"}],
+        )
+        extra_vars = {item["name"]: item["value"] for item in nautobot["extraVars"]}
+        self.assertEqual(extra_vars["NAUTOBOT_LOGIN_REQUIRED"], "True")
+        self.assertEqual(extra_vars["PGSSLMODE"], "verify-full")
+        parsed_cfg = ast.parse(nautobot["config"])
+        top_names = {
+            node.name
+            for node in parsed_cfg.body
+            if isinstance(node, (ast.FunctionDef, ast.ClassDef))
+        }
+        self.assertIn("PrometheusMetricsAcceptMiddleware", top_names)
+        self.assertIn("assign_default_oidc_readonly", top_names)
+        self.assertIn("nautobot_config.assign_default_oidc_readonly", nautobot["config"])
+
+        celery = values["celery"]
+        self.assertEqual(celery["replicaCount"], 1)
+        celery_secret_refs = {
+            item["name"]: item["valueFrom"]["secretKeyRef"]["name"]
+            for item in celery["extraEnvVars"]
+        }
+        self.assertEqual(celery_secret_refs["NAUTOBOT_SECRET_KEY"], "nautobot-secret-key")
+        self.assertEqual(celery_secret_refs["NAUTOBOT_OIDC_CLIENT_SECRET"], "nautobot-oidc")
+        self.assertEqual(values["workers"]["beat"]["replicaCount"], 1)
+
+        redis_docs = load_yaml_docs(ROOT / "omni" / "nautobot" / "redis.yaml")
+        self.assertEqual(len(redis_docs), 2)
+        netpol_docs = load_yaml_docs(ROOT / "omni" / "nautobot" / "network-policy.yaml")
+        self.assertEqual(len(netpol_docs), 3)
+
+        ast.parse((ROOT / "omni" / "nautobot" / "monitoring" / "check.py").read_text())
+        rules_doc = load_yaml_docs(ROOT / "omni" / "nautobot" / "monitoring" / "rules.yaml")[0]
+        alert_names = {rule["alert"] for rule in rules_doc["spec"]["groups"][0]["rules"]}
+        self.assertEqual(
+            alert_names,
+            {
+                "NautobotWebUnavailable",
+                "NautobotCeleryWorkerUnavailable",
+                "NautobotCeleryBeatUnavailable",
+                "NautobotHTTPSCheckFailed",
+                "NautobotBackupFailed",
+                "NautobotBackupMissingOrStale",
+                "NautobotWALArchivingStalled",
+                "NautobotJobFailed",
+            },
+        )
+
+        backup_paths_raw = subprocess.run(
+            [
+                "bash",
+                "-ceu",
+                r"""
+                eval "$(sed -n '/^paths=(/,/^)/p' omni/secrets/openbao-backup.sh)"
+                printf '%s\n' "${paths[@]}"
+                """,
+            ],
+            cwd=ROOT,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        ).stdout.splitlines()
+        self.assertTrue(backup_paths_raw)
+        for rel in backup_paths_raw:
+            target = ROOT / rel
+            self.assertTrue(target.is_file() and not target.is_symlink(), f"Invalid backup path: {rel}")
+        expected_nautobot = {
+            str(p.relative_to(ROOT))
+            for p in (ROOT / "omni" / "nautobot").rglob("*")
+            if p.is_file()
+        }
+        self.assertTrue(expected_nautobot.issubset(set(backup_paths_raw)))
+
+    def test_defaults_from_secret_versions_json_and_deploy_validate_modes(self):
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        clean_env = {
+            k: v
+            for k, v in os.environ.items()
+            if k
+            not in {
+                "GCP_PROJECT",
+                "WIF_AUDIENCE",
+                "NAUTOBOT_BACKUP_BUCKET",
+                "NAUTOBOT_SECRET_VERSION",
+                "NAUTOBOT_OIDC_SECRET_VERSION",
+                "NAUTOBOT_GAR_READER_EMAIL",
+                "NAUTOBOT_CHART_TGZ",
+                "NAUTOBOT_DB_BOOTSTRAP",
+                "NAUTOBOT_ARCHIVE_SERVER_NAME",
+            }
+        }
+        default_out = tmp / "defaults"
+        res = subprocess.run(
+            ["bash", str(RENDER_SCRIPT), str(default_out)],
+            cwd=ROOT,
+            env=clean_env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertTrue((default_out / "secret-key.yaml").exists())
+        self.assertTrue((default_out / "gar-pull-secret.yaml").exists())
+
+        deploy_script = ROOT / "omni" / "nautobot" / "deploy.sh"
+        ok_validate = subprocess.run(
+            ["bash", str(deploy_script), "validate"],
+            cwd=ROOT,
+            env=clean_env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(ok_validate.returncode, 0, ok_validate.stderr)
+
+        # Recovery mode without a distinct NAUTOBOT_ARCHIVE_SERVER_NAME must fail closed.
+        for bad_server in ("", "nautobot-db"):
+            bad_env = dict(
+                clean_env,
+                NAUTOBOT_DB_BOOTSTRAP="recovery",
+                NAUTOBOT_ARCHIVE_SERVER_NAME=bad_server,
+            )
+            bad_res = subprocess.run(
+                ["bash", str(deploy_script), "validate"],
+                cwd=ROOT,
+                env=bad_env,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertNotEqual(bad_res.returncode, 0)
+
+        rec_env = dict(
+            clean_env,
+            NAUTOBOT_DB_BOOTSTRAP="recovery",
+            NAUTOBOT_ARCHIVE_SERVER_NAME="nautobot-db-r2",
+        )
+        ok_rec = subprocess.run(
+            ["bash", str(deploy_script), "validate"],
+            cwd=ROOT,
+            env=rec_env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(ok_rec.returncode, 0, ok_rec.stderr)
 
     def test_postgres_cluster_manifests_merge_cleanly_with_rendered_patches(self):
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))

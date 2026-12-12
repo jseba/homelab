@@ -38,6 +38,10 @@ cli-versions-check omni-context talos-context +nodes:
 tofu-authentik *args:
     @bash tofu/authentik/tofu.sh "$@"
 
+# Validate, preview (default), or apply the Nautobot stack on kosmos-a.
+nautobot action="preview":
+    @bash omni/nautobot/deploy.sh "$@"
+
 # Create or edit encrypted files with the same age identity command.
 sops *args:
     @sops "$@"

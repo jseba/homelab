@@ -121,6 +121,22 @@ paths=(
   omni/workload-endpoints/monitoring/check.py omni/workload-endpoints/monitoring/cronjob.yaml
   omni/workload-endpoints/monitoring/kustomization.yaml
   omni/workload-endpoints/monitoring/external-dns-metrics.yaml
+  omni/nautobot/README.md omni/nautobot/chart.lock omni/nautobot/namespaces.yaml
+  omni/nautobot/secret-versions.json omni/nautobot/render.sh omni/nautobot/deploy.sh
+  omni/nautobot/secret-store.yaml omni/nautobot/secret-key.yaml
+  omni/nautobot/gar-pull-secret.yaml omni/nautobot/oidc-secret.yaml
+  omni/nautobot/backup-credentials.yaml omni/nautobot/backup.yaml omni/nautobot/backup-smoke.yaml
+  omni/nautobot/cnpg-backup-patch.yaml omni/nautobot/cnpg-restore-patch.yaml
+  omni/nautobot/postgres.yaml omni/nautobot/postgres-network.yaml
+  omni/nautobot/postgres-restore.yaml omni/nautobot/postgres-check.yaml
+  omni/nautobot/redis.yaml omni/nautobot/network-policy.yaml omni/nautobot/values.yaml
+  omni/nautobot/image/Dockerfile omni/nautobot/image/requirements.txt
+  omni/nautobot/edge/issuers.yaml omni/nautobot/edge/certificate-staging.yaml
+  omni/nautobot/edge/certificate.yaml omni/nautobot/edge/gateway-listener.yaml
+  omni/nautobot/edge/route.yaml
+  omni/nautobot/monitoring/kustomization.yaml omni/nautobot/monitoring/cnpg-metrics.yaml
+  omni/nautobot/monitoring/https-check.yaml omni/nautobot/monitoring/check.py
+  omni/nautobot/monitoring/rules.yaml
   omni/secrets/google-cas-issuer-post-render/plugin.yaml
   omni/secrets/google-cas-issuer-post-render/post-render.sh
   tofu/gcp/*.tf tofu/gcp/.terraform.lock.hcl

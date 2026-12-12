@@ -1,20 +1,45 @@
 locals {
-  # Per-service credential readers bound to ServiceAccounts in openbao-admin.
-  # Map key is the KSA, Kubernetes auth role, and ACL policy name (convention:
-  # <service>-tofu); map value is the service prefix under kv/data/services/<service>/*.
+  # Per-service credential readers.
+  # Map key is the OpenBao Kubernetes auth role and ACL policy name.
+  # Operator automation readers use <service>-tofu in openbao-admin; workload
+  # ESO readers bind a namespace-scoped ServiceAccount to the exact secret path.
   service_readers = {
-    authentik-tofu = "authentik"
+    authentik-tofu = {
+      namespace       = "openbao-admin"
+      service_account = "authentik-tofu"
+      kv_path         = "authentik/*"
+    }
+    eso-openbao-authentik = {
+      namespace       = "authentik"
+      service_account = "eso-openbao"
+      kv_path         = "authentik/tofu"
+    }
   }
 
   kubernetes_identities = merge(
     {
-      eso-openbao        = "cluster-secrets"
-      openbao-publisher  = "openbao-admin"
-      openbao-tofu       = "openbao-admin"
-      openbao-tofu-apply = "openbao-admin"
+      eso-openbao = {
+        namespace       = "cluster-secrets"
+        service_account = "eso-openbao"
+      }
+      openbao-publisher = {
+        namespace       = "openbao-admin"
+        service_account = "openbao-publisher"
+      }
+      openbao-tofu = {
+        namespace       = "openbao-admin"
+        service_account = "openbao-tofu"
+      }
+      openbao-tofu-apply = {
+        namespace       = "openbao-admin"
+        service_account = "openbao-tofu-apply"
+      }
     },
     {
-      for role_name in keys(local.service_readers) : role_name => "openbao-admin"
+      for role_name, cfg in local.service_readers : role_name => {
+        namespace       = cfg.namespace
+        service_account = cfg.service_account
+      }
     },
   )
 
@@ -28,8 +53,8 @@ locals {
   EOT
 
   service_reader_policies = {
-    for role_name, service in local.service_readers : role_name => <<-EOT
-      path "kv/data/services/${service}/*" {
+    for role_name, cfg in local.service_readers : role_name => <<-EOT
+      path "kv/data/services/${cfg.kv_path}" {
         capabilities = ["read"]
       }
     EOT

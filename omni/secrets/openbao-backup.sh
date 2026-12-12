@@ -83,7 +83,8 @@ paths=(
   omni/secrets/google-stores.yaml omni/secrets/bootstrap-external-secrets.yaml
   omni/secrets/tls-versions.json omni/secrets/openbao-values.yaml
   omni/secrets/openbao-network.yaml omni/secrets/openbao-identities.yaml
-  omni/secrets/openbao-store.yaml omni/secrets/openbao-ca.pem
+  omni/secrets/openbao-store.yaml omni/secrets/authentik-openbao-store.yaml
+  omni/secrets/openbao-ca.pem
   omni/secrets/openbao-trust.yaml omni/secrets/openbao-cas.yaml
   omni/secrets/openbao-recover.py omni/secrets/openbao-backup.sh
   omni/secrets/cert-manager-values.yaml omni/secrets/google-cas-issuer-values.yaml

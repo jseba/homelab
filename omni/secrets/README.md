@@ -566,8 +566,11 @@ files. Every managed service follows the same least-privilege pattern:
   `local.service_readers` in `tofu/openbao/policies.tf`. Each entry creates a
   Kubernetes auth role (`audience = "openbao"`, `token_no_default_policy = true`,
   `token_ttl = 900`, `token_explicit_max_ttl = 900`), a read-only ACL policy
-  scoped strictly to `kv/data/services/<service>/*` plus `self_service_policy`,
-  and read-only refresh paths in `openbao-tofu`.
+  scoped strictly to `kv/data/services/<kv_path>` plus `self_service_policy`,
+  and read-only refresh paths in `openbao-tofu`. Workload ESO consumers (such as
+  `eso-openbao-authentik` syncing `kv/services/authentik/tofu` into namespace
+  `authentik` via `omni/secrets/authentik-openbao-store.yaml`) register in the
+  same `local.service_readers` map bound to their namespace-scoped ServiceAccount.
 - **Write-only publishing and rotation:** `openbao-publisher` can `create` and
   `update` `kv/data/services/*` and `read` `kv/metadata/services/*`, without
   read access to secret values, so routine bootstrap and rotation never require
@@ -578,8 +581,8 @@ To onboard a new managed service:
 1. Add its `<service>-tofu` ServiceAccount (`automountServiceAccountToken: false`)
    in namespace `openbao-admin` to `omni/secrets/openbao-identities.yaml` and
    apply it with `k apply --server-side -f omni/secrets/openbao-identities.yaml`.
-2. Add `<service>-tofu = "<service>"` to `local.service_readers` in
-   `tofu/openbao/policies.tf`.
+2. Add an entry for `<service>-tofu` (and any namespace-scoped ESO reader) to
+   `local.service_readers` in `tofu/openbao/policies.tf`.
 3. Generate and review an encrypted `tofu/openbao` plan using `openbao-tofu`,
    apply the saved `.tfplan` using `openbao-tofu-apply` (revoking the token
    immediately on exit), and confirm a clean `tofu -chdir=tofu/openbao plan`

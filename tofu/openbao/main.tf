@@ -45,8 +45,8 @@ resource "vault_kubernetes_auth_backend_role" "identity" {
 
   backend                          = vault_auth_backend.kubernetes.path
   role_name                        = each.key
-  bound_service_account_names      = [each.key]
-  bound_service_account_namespaces = [each.value]
+  bound_service_account_names      = [each.value.service_account]
+  bound_service_account_namespaces = [each.value.namespace]
   audience                         = "openbao"
   token_policies                   = [vault_policy.identity[each.key].name]
   token_type                       = "service"

@@ -476,17 +476,20 @@ were proven.
 
 ## OpenBao configuration and routine operation
 
-`tofu/openbao` has been applied: it manages the KV v2 `kv` mount (CAS
-required, ten versions), Kubernetes and `recovery-userpass` auth mounts, the
-three Kubernetes roles and their policies, and the root-recovery policy. The
-identities in `openbao-identities.yaml` and the namespaced ESO store in
-`openbao-store.yaml` have been applied. ESO reads only
-`kubernetes/cluster-secrets/*`; the publisher can write that prefix and read
-its metadata, but cannot read values. The Tofu role can refresh the managed
-foundation and change KV configuration, not change policies or read values.
-Foundation changes require a separately generated root and review. The
-manually created `recovery-userpass` user `break-glass` is **not** managed by
-Tofu: retain its password in the password manager and protect the account.
+`tofu/openbao` manages the KV v2 `kv` mount (CAS required, ten versions),
+Kubernetes and `recovery-userpass` auth mounts, the core Kubernetes roles
+(`eso-openbao`, `openbao-publisher`, `openbao-tofu`), per-service credential
+reader roles under `kv/services/<service>/*` (starting with `authentik-tofu`),
+their policies, and the root-recovery policy. The identities live in
+`openbao-identities.yaml` and the namespaced ESO store lives in
+`openbao-store.yaml`. ESO reads only `kubernetes/cluster-secrets/*`;
+`openbao-publisher` can write `kubernetes/cluster-secrets/*` and `services/*`
+and read their metadata, but cannot read secret values. The `openbao-tofu` role
+can refresh the managed foundation and change KV configuration, not change
+policies, roles, or read secret values. Foundation changes require a separately
+generated break-glass root token and review. The manually created
+`recovery-userpass` user `break-glass` is **not** managed by Tofu: retain its
+password in the password manager and protect the account.
 
 Use the verified v2.7.3 CLI and the CAS root above. In a separate terminal,
 forward the active service; restart the forward after a leader change:
@@ -527,14 +530,97 @@ use the same subshell and login pipeline, replacing both `openbao-tofu` names
 with `openbao-publisher` and exporting the result as `BAO_TOKEN` rather than
 `VAULT_TOKEN`. Place the JSON payload in a private file, not an argument value.
 For a new name run `bao kv put -mount=kv -cas=0
-kubernetes/cluster-secrets/NAME @/private/path/payload.json`. For an update,
-first read the current version with `bao kv metadata get -mount=kv
-kubernetes/cluster-secrets/NAME`, then use that version for `-cas`. On a CAS
-conflict stop and inspect metadata; never blindly overwrite. Revoke the
-publisher token with `bao token revoke -self` before leaving the subshell.
+kubernetes/cluster-secrets/NAME @/private/path/payload.json` (or
+`services/<service>/<consumer>` for managed-service credentials below). For an
+update, first read the current version with `bao kv metadata get -mount=kv
+<path>`, then use that version for `-cas`. On a CAS conflict stop and inspect
+metadata; never blindly overwrite. Revoke the publisher token with
+`bao token revoke -self` before leaving the subshell.
 Only trusted operators should be able to request these admin KSA tokens; ESO
 may request only its own reader token. To check Kubernetes authorization use
 an explicit SubjectAccessReview: this access proxy ignores `kubectl --as`.
+
+### Managed-service credentials (`kv/services/<service>/*`)
+
+OpenBao is the default credential store for managed-service automation (such as
+OpenTofu providers and administrative scripts) instead of off-repo SOPS token
+files. Every managed service follows the same least-privilege pattern:
+
+- **KV v2 path:** `kv/services/<service>/<consumer>` on the CAS-enforced `kv`
+  mount (for example, `kv/services/authentik/tofu` with a `token` field).
+- **Per-service reader KSA:** A dedicated ServiceAccount in `openbao-admin`
+  with `automountServiceAccountToken: false`, declared in
+  `omni/secrets/openbao-identities.yaml` (named `<service>-tofu` for OpenTofu
+  roots).
+- **Per-service Kubernetes auth role and ACL policy:** Registered in
+  `local.service_readers` in `tofu/openbao/policies.tf`. Each entry creates a
+  Kubernetes auth role (`audience = "openbao"`, `token_no_default_policy = true`,
+  `token_ttl = 900`, `token_explicit_max_ttl = 900`), a read-only ACL policy
+  scoped strictly to `kv/data/services/<service>/*` plus `self_service_policy`,
+  and read-only refresh paths in `openbao-tofu`.
+- **Write-only publishing and rotation:** `openbao-publisher` can `create` and
+  `update` `kv/data/services/*` and `read` `kv/metadata/services/*`, without
+  read access to secret values, so routine bootstrap and rotation never require
+  an OpenBao root token.
+
+To onboard a new managed service:
+
+1. Add its `<service>-tofu` ServiceAccount (`automountServiceAccountToken: false`)
+   in namespace `openbao-admin` to `omni/secrets/openbao-identities.yaml` and
+   apply it with `k apply --server-side -f omni/secrets/openbao-identities.yaml`.
+2. Add `<service>-tofu = "<service>"` to `local.service_readers` in
+   `tofu/openbao/policies.tf`.
+3. Generate and review an encrypted `tofu/openbao` plan, apply it using a
+   short-lived [break-glass root recovery](#break-glass-root-recovery) session,
+   immediately exit to revoke the root token, and confirm a clean
+   `tofu -chdir=tofu/openbao plan`.
+4. Take a fresh [encrypted OpenBao backup](#encrypted-openbao-backups).
+
+To publish or rotate a managed-service credential without a root token (with
+the active-service port-forward running on `127.0.0.1:18200`):
+
+```bash
+(
+  set -euo pipefail
+  set +x
+  umask 077
+  unset BAO_TOKEN VAULT_TOKEN HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
+  export BAO_ADDR=https://127.0.0.1:18200
+  export BAO_CACERT="$PWD/omni/secrets/openbao-ca.pem"
+  work=$(mktemp -d)
+  bao_token_acquired=0
+  cleanup() {
+    local status=$?
+    trap - EXIT
+    if [[ $bao_token_acquired == 1 ]]; then
+      bao token revoke -self >/dev/null || status=1
+    fi
+    rm -rf "$work"
+    exit "$status"
+  }
+  trap cleanup EXIT
+
+  export BAO_TOKEN
+  BAO_TOKEN=$(kubectl --context sebalabs-kosmos-a -n openbao-admin \
+    create token openbao-publisher --audience=openbao --duration=10m |
+    bao write -format=json auth/kubernetes/login role=openbao-publisher jwt=- |
+    jq -er '.auth.client_token | select(type == "string" and length > 0)')
+  bao_token_acquired=1
+
+  # Write the JSON payload privately (for example {"token":"..."} in "$work/payload.json").
+  # Initial publish (secret does not exist yet):
+  bao kv put -mount=kv -cas=0 services/<service>/<consumer> @"$work/payload.json"
+
+  # Routine rotation (read current_version first, never blindly overwrite):
+  current_version=$(bao kv metadata get -mount=kv -format=json services/<service>/<consumer> |
+    jq -er '.data.current_version')
+  bao kv put -mount=kv -cas="$current_version" services/<service>/<consumer> @"$work/payload.json"
+)
+```
+
+Verify the consumer with the replacement credential before revoking the prior
+credential in the target service, then run `bash omni/secrets/openbao-backup.sh`
+so the encrypted Raft snapshot includes the rotated version.
 
 The local backend and any `.tfplan` are encrypted with the specified Google
 KMS state key, but still require private handling. Keep encrypted state and

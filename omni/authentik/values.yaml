@@ -55,6 +55,10 @@ authentik:
   # All runtime configuration comes from the shared environment above.
   enabled: false
 
+blueprints:
+  configMaps:
+    - authentik-opentofu-blueprint
+
 postgresql:
   enabled: false
 
@@ -89,6 +93,17 @@ worker:
   replicas: 1
   serviceAccountName: authentik-runtime
   automountServiceAccountToken: false
+  volumes:
+    - name: tofu-token
+      secret:
+        secretName: authentik-tofu-token
+        items:
+          - key: token
+            path: token
+  volumeMounts:
+    - name: tofu-token
+      mountPath: /etc/authentik/tofu-token
+      readOnly: true
   containerSecurityContext: *containerSecurityContext
   resources:
     requests:

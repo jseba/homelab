@@ -1,0 +1,106 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: authentik-opentofu-blueprint
+  namespace: authentik
+data:
+  opentofu-service-account.yaml: |
+    version: 1
+    metadata:
+      name: OpenTofu automation service account
+      labels:
+        blueprints.goauthentik.io/instantiate: "true"
+    entries:
+      - id: opentofu-role
+        model: authentik_rbac.role
+        identifiers:
+          name: OpenTofu Automation
+        attrs:
+          permissions:
+            # Read-only lookups for OpenTofu data sources (no cert/key readback).
+            - authentik_flows.view_flow
+            - authentik_providers_oauth2.view_scopemapping
+            - authentik_crypto.view_certificatekeypair
+            # Adopted system settings.
+            - authentik_rbac.view_system_settings
+            - authentik_rbac.edit_system_settings
+            # Managed OAuth2/OIDC providers (`change_oauth2provider` enables client_secret readback).
+            - authentik_providers_oauth2.view_oauth2provider
+            - authentik_providers_oauth2.add_oauth2provider
+            - authentik_providers_oauth2.change_oauth2provider
+            - authentik_providers_oauth2.delete_oauth2provider
+            # Managed applications.
+            - authentik_core.view_application
+            - authentik_core.add_application
+            - authentik_core.change_application
+            - authentik_core.delete_application
+            # Managed RBAC roles (`assign_role_permissions` is NOT granted globally).
+            - authentik_rbac.view_role
+            - authentik_rbac.add_role
+            - authentik_rbac.change_role
+
+      - id: opentofu-user
+        model: authentik_core.user
+        identifiers:
+          username: authentik-tofu
+        attrs:
+          name: OpenTofu Automation
+          path: service-accounts
+          type: service_account
+          is_active: true
+          groups: []
+          roles:
+            - !KeyOf opentofu-role
+
+      - id: opentofu-token
+        model: authentik_core.token
+        identifiers:
+          identifier: authentik-tofu-api
+        attrs:
+          user: !KeyOf opentofu-user
+          intent: api
+          expiring: false
+          description: OpenTofu automation API token (synced from OpenBao)
+          key: !File /etc/authentik/tofu-token/token
+
+      # Object-scoped permissions restricted strictly to OpenTofu-managed objects.
+      # Keeps `akadmin`, `authentik Admins`, and `OpenTofu Automation` outside reach.
+      - model: authentik_rbac.role
+        identifiers:
+          name: OIDC Operator Pilot
+        permissions:
+          - permission: authentik_rbac.assign_role_permissions
+            role: !KeyOf opentofu-role
+          - permission: authentik_rbac.unassign_role_permissions
+            role: !KeyOf opentofu-role
+
+      - model: authentik_core.group
+        identifiers:
+          name: Grafana Pilot
+        permissions:
+          - permission: authentik_core.view_group
+            role: !KeyOf opentofu-role
+          - permission: authentik_core.change_group
+            role: !KeyOf opentofu-role
+          - permission: authentik_core.delete_group
+            role: !KeyOf opentofu-role
+
+      - model: authentik_core.user
+        identifiers:
+          username: josh_admin
+        permissions:
+          - permission: authentik_core.view_user
+            role: !KeyOf opentofu-role
+          - permission: authentik_core.change_user
+            role: !KeyOf opentofu-role
+
+      - model: authentik_core.user
+        identifiers:
+          username: grafana_pilot
+        permissions:
+          - permission: authentik_core.view_user
+            role: !KeyOf opentofu-role
+          - permission: authentik_core.change_user
+            role: !KeyOf opentofu-role
+          - permission: authentik_core.delete_user
+            role: !KeyOf opentofu-role

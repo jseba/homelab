@@ -1,0 +1,405 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ssd-storage-ops
+  labels:
+    # Reconciler jobs manage host ZFS pools via /dev and read-only host ZFS binaries.
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/audit: restricted
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ssd-pool-spec
+  namespace: ssd-storage-ops
+data:
+  POOL_NAME: r04-hgst
+  VDEV_TYPE: mirror
+  ASHIFT: "12"
+  AUTOTRIM: "off"
+  COMPRESSION: lz4
+  ATIME: "on"
+  XATTR: sa
+  RECORDSIZE: 128K
+  MOUNTPOINT: "none"
+  # Pinned 1.6 TB SAS SSD mirror pairs on talos-yl7-iyo (RAID 10).
+  # Each non-empty line is one mirror vdev (space-separated whole-disk WWN paths).
+  MIRRORS: |
+    /dev/disk/by-id/wwn-0x5000cca050b8a934 /dev/disk/by-id/wwn-0x5000cca050bd4ffc
+    /dev/disk/by-id/wwn-0x5000cca050b8dd98 /dev/disk/by-id/wwn-0x5000cca050163140
+    /dev/disk/by-id/wwn-0x5000cca050bd3cf4 /dev/disk/by-id/wwn-0x5000cca050ad7224
+    /dev/disk/by-id/wwn-0x5000cca050bd2f7c /dev/disk/by-id/wwn-0x5000cca050bd38b0
+  # Pinned hot spares (one whole-disk WWN path per line).
+  SPARES: |
+    /dev/disk/by-id/wwn-0x5000cca050b8dd44
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ssd-pool-reconciler
+  namespace: ssd-storage-ops
+data:
+  reconcile.sh: |
+    #!/bin/sh
+    set -eu
+
+    HOST_LD="/host/lib/ld-musl-x86_64.so.1"
+    HOST_LIBPATH="/host/usr/local/lib:/host/lib"
+    HOST_SBIN="/host/usr/local/sbin"
+
+    zpool() { "$HOST_LD" --library-path "$HOST_LIBPATH" "$HOST_SBIN/zpool" "$@"; }
+    zfs() { "$HOST_LD" --library-path "$HOST_LIBPATH" "$HOST_SBIN/zfs" "$@"; }
+    zdb() { "$HOST_LD" --library-path "$HOST_LIBPATH" "$HOST_SBIN/zdb" "$@"; }
+
+    MODE="${MODE:-plan}"
+    case "$MODE" in
+      plan|apply) ;;
+      *) echo "ERROR: MODE must be 'plan' or 'apply', got '$MODE'" >&2; exit 2 ;;
+    esac
+
+    POOL_NAME=$(tr -d '\r\n' < /spec/POOL_NAME)
+    VDEV_TYPE=$(tr -d '\r\n' < /spec/VDEV_TYPE)
+    ASHIFT=$(tr -d '\r\n' < /spec/ASHIFT)
+    AUTOTRIM=$(tr -d '\r\n' < /spec/AUTOTRIM)
+    COMPRESSION=$(tr -d '\r\n' < /spec/COMPRESSION)
+    ATIME=$(tr -d '\r\n' < /spec/ATIME)
+    XATTR=$(tr -d '\r\n' < /spec/XATTR)
+    RECORDSIZE=$(tr -d '\r\n' < /spec/RECORDSIZE)
+    MOUNTPOINT=$(tr -d '\r\n' < /spec/MOUNTPOINT)
+
+    fail() {
+      echo "ERROR: $*" >&2
+      exit 1
+    }
+
+    log() {
+      echo "[ssd-pool-reconciler] $*"
+    }
+
+    [ -x "$HOST_LD" ] || fail "host dynamic linker not found at $HOST_LD"
+    [ -x "$HOST_SBIN/zpool" ] || fail "zpool binary not found at $HOST_SBIN/zpool"
+    [ -x "$HOST_SBIN/zfs" ] || fail "zfs binary not found at $HOST_SBIN/zfs"
+    [ -x "$HOST_SBIN/zdb" ] || fail "zdb binary not found at $HOST_SBIN/zdb"
+
+    log "mode=$MODE node=${NODE_NAME:-unknown} pool=$POOL_NAME vdev=$VDEV_TYPE"
+    log "userspace: $(zpool --version | tr '\n' ' ')"
+
+    [ "$VDEV_TYPE" = "mirror" ] || fail "unsupported VDEV_TYPE=$VDEV_TYPE (expected mirror)"
+
+    # Collect protected MD RAID slaves (e.g. talos:boot SSDs).
+    md_slaves=""
+    for slave in /sys/block/md*/slaves/*; do
+      [ -e "$slave" ] || continue
+      md_slaves="$md_slaves $(basename "$slave")"
+    done
+    log "protected mdadm slaves:${md_slaves:- none}"
+
+    # Collect devices belonging to any OTHER imported ZFS pool so they can never be touched.
+    other_pool_devs=""
+    for p in $(zpool list -H -o name 2>/dev/null || true); do
+      [ "$p" != "$POOL_NAME" ] || continue
+      for entry in $(zpool status -P "$p" | awk '/\/dev\// {print $1}'); do
+        r=$(readlink -f "$entry" 2>/dev/null || echo "$entry")
+        b=$(basename "$r")
+        base=$(printf '%s' "$b" | sed -E 's/([a-z])[0-9]+$/\1/')
+        other_pool_devs="$other_pool_devs $base"
+      done
+    done
+    log "protected other-pool disks:${other_pool_devs:- none}"
+
+    seen_devs=""
+
+    validate_ssd_disk() {
+      d="$1"
+      role="$2"
+      case "$d" in
+        /dev/disk/by-id/wwn-0x[0-9a-f]*)
+          case "$d" in
+            *-part*) fail "partition path not allowed: $d" ;;
+          esac
+          ;;
+        *)
+          fail "disk must be a whole-disk /dev/disk/by-id/wwn-0x... path: $d"
+          ;;
+      esac
+      [ -L "$d" ] || fail "disk symlink missing: $d"
+      real_dev=$(readlink -f "$d") || fail "cannot resolve $d"
+      [ -b "$real_dev" ] || fail "resolved target is not a block device: $d -> $real_dev"
+      dev_name=$(basename "$real_dev")
+      [ ! -e "/sys/class/block/$dev_name/partition" ] || fail "target is a partition, not a whole disk: $d -> $real_dev"
+
+      rotational=$(cat "/sys/class/block/$dev_name/queue/rotational" 2>/dev/null || echo "unknown")
+      [ "$rotational" = "0" ] || fail "disk is not non-rotational SSD (rotational=$rotational): $d -> $real_dev"
+
+      for s in $md_slaves; do
+        [ "$dev_name" != "$s" ] || fail "refusing to touch mdadm member disk: $d -> $real_dev"
+      done
+      for o in $other_pool_devs; do
+        [ "$dev_name" != "$o" ] || fail "refusing to touch disk belonging to another ZFS pool: $d -> $real_dev"
+      done
+
+      case " $seen_devs " in
+        *" $dev_name "*) fail "duplicate disk in spec: $d ($real_dev)" ;;
+      esac
+      seen_devs="$seen_devs $dev_name"
+      log "validated $role disk: $d -> $real_dev (rotational=$rotational)"
+    }
+
+    assert_disk_clean() {
+      d="$1"
+      r=$(readlink -f "$d")
+      n=$(basename "$r")
+      for part in "/sys/class/block/$n/${n}"*; do
+        if [ -e "$part" ]; then
+          fail "disk $d ($r) already has partition $(basename "$part")"
+        fi
+      done
+      if grep -qE "^${r}[[:space:]]|^${r}[0-9p]" /proc/mounts; then
+        fail "disk $d ($r) appears in /proc/mounts"
+      fi
+      if command -v blkid >/dev/null 2>&1; then
+        sig=$(blkid "$r" 2>/dev/null || true)
+        [ -z "$sig" ] || fail "disk $d ($r) has existing blkid signature: $sig"
+      fi
+      if zdb -l "$d" 2>/dev/null | grep -q "name:"; then
+        fail "disk $d ($r) already has a ZFS label"
+      fi
+    }
+
+    reconcile_prop() {
+      kind="$1"
+      target="$2"
+      prop="$3"
+      want="$4"
+      if [ "$kind" = "zpool" ]; then
+        cur=$(zpool get -H -o value "$prop" "$target")
+        if [ "$cur" != "$want" ]; then
+          if [ "$MODE" = "plan" ]; then
+            log "PLAN: zpool set ${prop}=${want} ${target} (current=${cur})"
+          else
+            log "APPLY: zpool set ${prop}=${want} ${target} (was ${cur})"
+            zpool set "${prop}=${want}" "$target"
+          fi
+        fi
+      else
+        cur=$(zfs get -H -o value "$prop" "$target")
+        if [ "$cur" != "$want" ]; then
+          if [ "$MODE" = "plan" ]; then
+            log "PLAN: zfs set ${prop}=${want} ${target} (current=${cur})"
+          else
+            log "APPLY: zfs set ${prop}=${want} ${target} (was ${cur})"
+            zfs set "${prop}=${want}" "$target"
+          fi
+        fi
+      fi
+    }
+
+    # Parse and validate declared mirror pairs and spares into clean temp files.
+    mirrors_file=$(mktemp)
+    spares_file=$(mktemp)
+    trap 'rm -f "$mirrors_file" "$spares_file"' EXIT
+
+    mirror_count=0
+    while IFS= read -r raw_line; do
+      line=$(printf '%s' "$raw_line" | sed 's/#.*//; s/^[[:space:]]*//; s/[[:space:]]*$//')
+      [ -n "$line" ] || continue
+      pair_disks=""
+      pair_n=0
+      for d in $line; do
+        validate_ssd_disk "$d" "mirror-$mirror_count"
+        pair_disks="$pair_disks $d"
+        pair_n=$((pair_n + 1))
+      done
+      [ "$pair_n" -ge 2 ] || fail "mirror-$mirror_count must have at least 2 disks, got $pair_n"
+      printf '%s\n' "${pair_disks# }" >> "$mirrors_file"
+      mirror_count=$((mirror_count + 1))
+    done < /spec/MIRRORS
+
+    [ "$mirror_count" -ge 1 ] || fail "at least one mirror pair must be declared"
+
+    spare_count=0
+    if [ -f /spec/SPARES ]; then
+      while IFS= read -r raw_line; do
+        line=$(printf '%s' "$raw_line" | sed 's/#.*//; s/^[[:space:]]*//; s/[[:space:]]*$//')
+        [ -n "$line" ] || continue
+        for d in $line; do
+          validate_ssd_disk "$d" "spare"
+          printf '%s\n' "$d" >> "$spares_file"
+          spare_count=$((spare_count + 1))
+        done
+      done < /spec/SPARES
+    fi
+
+    log "declared topology: $mirror_count mirror vdev(s), $spare_count hot spare(s)"
+
+    pool_imported=0
+    if zpool list -H -o name "$POOL_NAME" >/dev/null 2>&1; then
+      pool_imported=1
+    fi
+
+    pool_importable=0
+    if [ "$pool_imported" -eq 0 ]; then
+      if zpool import -d /dev/disk/by-id 2>/dev/null | grep -Eq "^[[:space:]]*pool:[[:space:]]*${POOL_NAME}$"; then
+        pool_importable=1
+      fi
+    fi
+
+    if [ "$pool_imported" -eq 0 ] && [ "$pool_importable" -eq 0 ]; then
+      log "pool '$POOL_NAME' does not exist; verifying all declared disks are clean"
+      vdev_args=""
+      while IFS= read -r pair; do
+        vdev_args="$vdev_args mirror"
+        for d in $pair; do
+          assert_disk_clean "$d"
+          vdev_args="$vdev_args $d"
+        done
+      done < "$mirrors_file"
+      if [ "$spare_count" -gt 0 ]; then
+        vdev_args="$vdev_args spare"
+        while IFS= read -r s; do
+          assert_disk_clean "$s"
+          vdev_args="$vdev_args $s"
+        done < "$spares_file"
+      fi
+
+      if [ "$MODE" = "plan" ]; then
+        log "PLAN: zpool create -o ashift=$ASHIFT -o autotrim=$AUTOTRIM -O compression=$COMPRESSION -O atime=$ATIME -O xattr=$XATTR -O recordsize=$RECORDSIZE -O mountpoint=$MOUNTPOINT $POOL_NAME$vdev_args"
+        exit 0
+      fi
+
+      log "APPLY: creating mirror pool '$POOL_NAME'"
+      # shellcheck disable=SC2086
+      zpool create \
+        -o "ashift=$ASHIFT" \
+        -o "autotrim=$AUTOTRIM" \
+        -O "compression=$COMPRESSION" \
+        -O "atime=$ATIME" \
+        -O "xattr=$XATTR" \
+        -O "recordsize=$RECORDSIZE" \
+        -O "mountpoint=$MOUNTPOINT" \
+        "$POOL_NAME" $vdev_args
+
+      zpool list -v "$POOL_NAME"
+      zpool status -P "$POOL_NAME"
+      exit 0
+    fi
+
+    if [ "$pool_imported" -eq 0 ] && [ "$pool_importable" -eq 1 ]; then
+      if [ "$MODE" = "plan" ]; then
+        log "PLAN: zpool import -d /dev/disk/by-id -N $POOL_NAME"
+        exit 0
+      fi
+      log "APPLY: importing existing pool '$POOL_NAME'"
+      zpool import -d /dev/disk/by-id -N "$POOL_NAME"
+    fi
+
+    health=$(zpool list -H -o health "$POOL_NAME")
+    [ "$health" = "ONLINE" ] || fail "pool '$POOL_NAME' is not ONLINE (health=$health); refusing to modify"
+
+    if zpool status "$POOL_NAME" | grep -qiE "resilver in progress|scrub in progress|expand:"; then
+      fail "a scrub, resilver, or expansion is in progress on '$POOL_NAME'; refusing to modify"
+    fi
+
+    reconcile_prop zpool "$POOL_NAME" autotrim "$AUTOTRIM"
+    reconcile_prop zfs "$POOL_NAME" compression "$COMPRESSION"
+    reconcile_prop zfs "$POOL_NAME" atime "$ATIME"
+    reconcile_prop zfs "$POOL_NAME" xattr "$XATTR"
+    reconcile_prop zfs "$POOL_NAME" recordsize "$RECORDSIZE"
+    reconcile_prop zfs "$POOL_NAME" mountpoint "$MOUNTPOINT"
+
+    # Parse existing data vdev members and spare members separately from zpool status -P.
+    data_devs=""
+    spare_devs=""
+    section="data"
+    for tok in $(zpool status -P "$POOL_NAME" | awk '
+      /^[[:space:]]+spares[[:space:]]*$/ { print "SECTION_SPARES"; next }
+      /^[[:space:]]+(logs|cache|special|dedup)[[:space:]]*$/ { print "SECTION_OTHER"; next }
+      /\/dev\// { print $1 }
+    '); do
+      if [ "$tok" = "SECTION_SPARES" ]; then
+        section="spares"
+        continue
+      elif [ "$tok" = "SECTION_OTHER" ]; then
+        section="other"
+        continue
+      fi
+      r=$(readlink -f "$tok" 2>/dev/null || echo "$tok")
+      b=$(basename "$r")
+      base=$(printf '%s' "$b" | sed -E 's/([a-z])[0-9]+$/\1/')
+      if [ "$section" = "spares" ]; then
+        spare_devs="$spare_devs $base"
+      else
+        data_devs="$data_devs $base"
+      fi
+    done
+
+    changes=0
+
+    # Reconcile mirror pairs.
+    idx=0
+    while IFS= read -r pair; do
+      present=0
+      missing=0
+      for d in $pair; do
+        r=$(readlink -f "$d")
+        b=$(basename "$r")
+        case " $spare_devs " in
+          *" $b "*) fail "mirror-$idx disk $d ($r) is currently a spare in '$POOL_NAME'; refusing to mutate" ;;
+        esac
+        case " $data_devs " in
+          *" $b "*) present=$((present + 1)) ;;
+          *) missing=$((missing + 1)) ;;
+        esac
+      done
+
+      if [ "$missing" -eq 0 ]; then
+        log "mirror-$idx already present in '$POOL_NAME'"
+      elif [ "$present" -eq 0 ]; then
+        for d in $pair; do
+          assert_disk_clean "$d"
+        done
+        changes=$((changes + 1))
+        if [ "$MODE" = "plan" ]; then
+          log "PLAN: zpool add -o ashift=$ASHIFT $POOL_NAME mirror $pair"
+        else
+          log "APPLY: adding mirror-$idx ($pair) to '$POOL_NAME'"
+          # shellcheck disable=SC2086
+          zpool add -o "ashift=$ASHIFT" "$POOL_NAME" mirror $pair
+        fi
+      else
+        fail "mirror-$idx is partially present in '$POOL_NAME' (present=$present missing=$missing); refusing to guess"
+      fi
+      idx=$((idx + 1))
+    done < "$mirrors_file"
+
+    # Reconcile hot spares.
+    while IFS= read -r s; do
+      [ -n "$s" ] || continue
+      r=$(readlink -f "$s")
+      b=$(basename "$r")
+      case " $data_devs " in
+        *" $b "*) fail "spare disk $s ($r) is already a data member of '$POOL_NAME'" ;;
+      esac
+      case " $spare_devs " in
+        *" $b "*)
+          log "spare $s already present in '$POOL_NAME'"
+          ;;
+        *)
+          assert_disk_clean "$s"
+          changes=$((changes + 1))
+          if [ "$MODE" = "plan" ]; then
+            log "PLAN: zpool add $POOL_NAME spare $s"
+          else
+            log "APPLY: adding hot spare $s to '$POOL_NAME'"
+            zpool add "$POOL_NAME" spare "$s"
+          fi
+          ;;
+      esac
+    done < "$spares_file"
+
+    if [ "$changes" -eq 0 ]; then
+      log "all $mirror_count mirror vdev(s) and $spare_count hot spare(s) are present in '$POOL_NAME'"
+    fi
+
+    zpool list -v "$POOL_NAME"
+    zpool status -P "$POOL_NAME"

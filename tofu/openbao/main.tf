@@ -41,11 +41,7 @@ resource "vault_auth_backend" "recovery" {
 }
 
 resource "vault_kubernetes_auth_backend_role" "identity" {
-  for_each = {
-    eso-openbao       = "cluster-secrets"
-    openbao-publisher = "openbao-admin"
-    openbao-tofu      = "openbao-admin"
-  }
+  for_each = local.kubernetes_identities
 
   backend                          = vault_auth_backend.kubernetes.path
   role_name                        = each.key

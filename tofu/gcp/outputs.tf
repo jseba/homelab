@@ -27,3 +27,18 @@ output "nautobot_backups_bucket" {
   description = "Private Google Cloud Storage bucket for Nautobot PostgreSQL backups."
   value       = google_storage_bucket.nautobot_backups.name
 }
+
+output "nautobot_oidc_secret" {
+  description = "Secret Manager container for the Authentik OIDC client secret used by Nautobot."
+  value       = google_secret_manager_secret.nautobot_oidc.secret_id
+}
+
+output "nautobot_image_repository" {
+  description = "Private Google Artifact Registry Docker repository for Kosmos Nautobot images."
+  value       = "${google_artifact_registry_repository.nautobot.location}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.nautobot.repository_id}"
+}
+
+output "nautobot_registry_reader_email" {
+  description = "Federated Google service account impersonated by ESO to mint short-lived GAR pull tokens."
+  value       = google_service_account.nautobot_registry_reader.email
+}

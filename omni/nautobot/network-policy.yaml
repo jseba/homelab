@@ -1,0 +1,107 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: nautobot-redis
+  namespace: nautobot
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: nautobot-redis
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: nautobot
+      ports:
+        - protocol: TCP
+          port: 6379
+  egress: []
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: nautobot-app
+  namespace: nautobot
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: nautobot
+      app.kubernetes.io/instance: nautobot
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              prometheus: prometheus-stack-prometheus
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: nautobot-db
+      ports:
+        - protocol: TCP
+          port: 5432
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: nautobot-redis
+      ports:
+        - protocol: TCP
+          port: 6379
+    # Cilium Gateway Envoy evaluates originating-pod egress policy against the resolved backend pod/port
+    # after terminating TLS for https://sso.jseba-auth.dev (authentik-server:9000).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: authentik
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: authentik
+              app.kubernetes.io/component: server
+      ports:
+        - protocol: TCP
+          port: 9000
+    # Outbound HTTPS (443) for Authentik OIDC discovery/token exchange, GitHub repo sync, and Redfish/eAPI HTTPS discovery;
+    # SSH (22) limited to private LAN infrastructure ranges for future Arista/router read-only SSoT discovery Jobs.
+    - ports:
+        - protocol: TCP
+          port: 443
+    - to:
+        - ipBlock:
+            cidr: 172.16.0.0/16
+      ports:
+        - protocol: TCP
+          port: 22
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: nautobot-gateway-egress
+  namespace: nautobot
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: nautobot
+      app.kubernetes.io/instance: nautobot
+  egress:
+    # Permit Cilium node-local Envoy proxy interception when Nautobot dials Authentik OIDC on the shared Gateway VIP.
+    - toEntities: [ingress]

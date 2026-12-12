@@ -1,0 +1,45 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: nautobot-gateway-ingress
+  namespace: nautobot
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: nautobot
+      app.kubernetes.io/instance: nautobot
+      app.kubernetes.io/component: nautobot-default
+  ingress:
+    - fromEntities: [ingress]
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: nautobot
+  namespace: nautobot
+spec:
+  parentRefs:
+    - name: private-workloads
+      namespace: workload-gateway
+      sectionName: nautobot-https
+  hostnames:
+    - nautobot.apps.jseba.dev
+  rules:
+    - filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            set:
+              - name: X-Forwarded-For
+                value: "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"
+              - name: X-Forwarded-Host
+                value: nautobot.apps.jseba.dev
+              - name: X-Forwarded-Proto
+                value: https
+            remove: [Forwarded, X-Real-IP]
+      backendRefs:
+        - name: nautobot-default
+          port: 80

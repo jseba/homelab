@@ -1,0 +1,39 @@
+# Exact dependency pins layered onto ghcr.io/nautobot/nautobot:3.3.0-py3.12
+# Base image packages pinned explicitly to prevent transitive drift during pip install:
+nautobot==3.3.0
+kubernetes==37.0.3
+netmiko==4.8.0
+paramiko==5.1.0
+pyeapi==1.0.4
+social-auth-app-django==8.2.0
+social-auth-core==7.3.0
+
+# Nautobot apps (SSoT + DiffSync, Golden Config + Nornir + Capacity Metrics):
+nautobot-capacity-metrics==4.1.1
+nautobot-golden-config==3.1.0
+nautobot-plugin-nornir==3.4.0
+nautobot-ssot==4.8.0
+
+# Discovery & automation client libraries and exact transitive closure:
+anyio==4.16.0
+colorama==0.4.6
+deepdiff==8.6.2
+diffsync==2.2.3
+django-pivot==1.9.0
+h11==0.16.0
+hier-config==3.7.1
+httpcore==1.0.9
+httpx==0.28.1
+jdiff==1.0.2
+jmespath==1.1.0
+nornir==3.6.1
+nornir-nautobot==5.0.1
+nornir-netmiko==1.1.0
+nornir-utils==0.3.0
+nornir_napalm==0.6.0
+orderly-set==5.5.0
+pynautobot==3.3.0
+ruamel.yaml==0.19.1
+setuptools==84.2.1
+toml==0.10.2
+xmldiff==2.7.0

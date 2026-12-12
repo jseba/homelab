@@ -1,0 +1,16 @@
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: nautobot
+  namespace: workload-gateway
+spec:
+  secretName: nautobot-tls
+  dnsNames:
+    - nautobot.apps.jseba.dev
+  issuerRef:
+    name: nautobot-lets-encrypt
+    kind: Issuer
+  privateKey:
+    algorithm: RSA
+    size: 3072
+    rotationPolicy: Always

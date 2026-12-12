@@ -1,0 +1,24 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: private-workloads
+  namespace: workload-gateway
+spec:
+  listeners:
+    - name: nautobot-https
+      protocol: HTTPS
+      port: 443
+      hostname: nautobot.apps.jseba.dev
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: nautobot-tls
+      allowedRoutes:
+        kinds:
+          - kind: HTTPRoute
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: nautobot

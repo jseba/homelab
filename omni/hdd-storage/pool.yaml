@@ -1,0 +1,303 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: hdd-storage-ops
+  labels:
+    # Reconciler jobs manage host ZFS pools via /dev and read-only host ZFS binaries.
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/audit: restricted
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hdd-pool-spec
+  namespace: hdd-storage-ops
+data:
+  POOL_NAME: kosmos-hdd
+  VDEV_TYPE: raidz2
+  ASHIFT: "12"
+  AUTOTRIM: "off"
+  CACHEFILE: "none"
+  COMPRESSION: zstd
+  ATIME: "off"
+  XATTR: sa
+  RECORDSIZE: 1M
+  MOUNTPOINT: "none"
+  # Pinned 20 TB HDD WWIDs on talos-ng8-g89 (bays 0-5).
+  # To expand from 6 -> 9 drives later, append the 3 new /dev/disk/by-id/wwn-...
+  # paths here and run plan/apply once per drive (OpenZFS expands one disk at a time).
+  DISKS: |
+    /dev/disk/by-id/wwn-0x5000c500e5dee451
+    /dev/disk/by-id/wwn-0x5000c500e5611a35
+    /dev/disk/by-id/wwn-0x5000c500e561087a
+    /dev/disk/by-id/wwn-0x5000c500e6f03647
+    /dev/disk/by-id/wwn-0x5000c500e56082b9
+    /dev/disk/by-id/wwn-0x5000c500e5e2a1ec
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hdd-pool-reconciler
+  namespace: hdd-storage-ops
+data:
+  reconcile.sh: |
+    #!/bin/sh
+    set -eu
+
+    HOST_LD="/host/lib/ld-musl-x86_64.so.1"
+    HOST_LIBPATH="/host/usr/local/lib:/host/lib"
+    HOST_SBIN="/host/usr/local/sbin"
+
+    zpool() { "$HOST_LD" --library-path "$HOST_LIBPATH" "$HOST_SBIN/zpool" "$@"; }
+    zfs() { "$HOST_LD" --library-path "$HOST_LIBPATH" "$HOST_SBIN/zfs" "$@"; }
+    zdb() { "$HOST_LD" --library-path "$HOST_LIBPATH" "$HOST_SBIN/zdb" "$@"; }
+
+    MODE="${MODE:-plan}"
+    case "$MODE" in
+      plan|apply) ;;
+      *) echo "ERROR: MODE must be 'plan' or 'apply', got '$MODE'" >&2; exit 2 ;;
+    esac
+
+    POOL_NAME=$(tr -d '\r\n' < /spec/POOL_NAME)
+    VDEV_TYPE=$(tr -d '\r\n' < /spec/VDEV_TYPE)
+    ASHIFT=$(tr -d '\r\n' < /spec/ASHIFT)
+    AUTOTRIM=$(tr -d '\r\n' < /spec/AUTOTRIM)
+    CACHEFILE=$(tr -d '\r\n' < /spec/CACHEFILE)
+    COMPRESSION=$(tr -d '\r\n' < /spec/COMPRESSION)
+    ATIME=$(tr -d '\r\n' < /spec/ATIME)
+    XATTR=$(tr -d '\r\n' < /spec/XATTR)
+    RECORDSIZE=$(tr -d '\r\n' < /spec/RECORDSIZE)
+    MOUNTPOINT=$(tr -d '\r\n' < /spec/MOUNTPOINT)
+
+    fail() {
+      echo "ERROR: $*" >&2
+      exit 1
+    }
+
+    log() {
+      echo "[hdd-pool-reconciler] $*"
+    }
+
+    [ -x "$HOST_LD" ] || fail "host dynamic linker not found at $HOST_LD"
+    [ -x "$HOST_SBIN/zpool" ] || fail "zpool binary not found at $HOST_SBIN/zpool"
+    [ -x "$HOST_SBIN/zfs" ] || fail "zfs binary not found at $HOST_SBIN/zfs"
+    [ -x "$HOST_SBIN/zdb" ] || fail "zdb binary not found at $HOST_SBIN/zdb"
+
+    log "mode=$MODE node=${NODE_NAME:-unknown} pool=$POOL_NAME vdev=$VDEV_TYPE"
+    log "userspace: $(zpool --version | tr '\n' ' ')"
+
+    [ "$VDEV_TYPE" = "raidz2" ] || fail "unsupported VDEV_TYPE=$VDEV_TYPE (expected raidz2)"
+
+    # Collect any MD RAID member devices (e.g. talos:boot SSDs) so they can never be touched.
+    md_slaves=""
+    for slave in /sys/block/md*/slaves/*; do
+      [ -e "$slave" ] || continue
+      md_slaves="$md_slaves $(basename "$slave")"
+    done
+    log "protected mdadm slaves:${md_slaves:- none}"
+
+    # Parse and validate declared disks.
+    disks=""
+    disk_count=0
+    seen_devs=""
+    while IFS= read -r raw_line; do
+      line=$(printf '%s' "$raw_line" | sed 's/#.*//; s/^[[:space:]]*//; s/[[:space:]]*$//')
+      [ -n "$line" ] || continue
+      case "$line" in
+        /dev/disk/by-id/wwn-0x[0-9a-f]*)
+          case "$line" in
+            *-part*) fail "partition path not allowed: $line" ;;
+          esac
+          ;;
+        *)
+          fail "disk must be a whole-disk /dev/disk/by-id/wwn-0x... path: $line"
+          ;;
+      esac
+      [ -L "$line" ] || fail "disk symlink missing: $line"
+      real_dev=$(readlink -f "$line") || fail "cannot resolve $line"
+      [ -b "$real_dev" ] || fail "resolved target is not a block device: $line -> $real_dev"
+      dev_name=$(basename "$real_dev")
+      [ ! -e "/sys/class/block/$dev_name/partition" ] || fail "target is a partition, not a whole disk: $line -> $real_dev"
+
+      rotational=$(cat "/sys/class/block/$dev_name/queue/rotational" 2>/dev/null || echo "unknown")
+      [ "$rotational" = "1" ] || fail "disk is not rotational HDD (rotational=$rotational): $line -> $real_dev"
+
+      for s in $md_slaves; do
+        [ "$dev_name" != "$s" ] || fail "refusing to touch mdadm member disk: $line -> $real_dev"
+      done
+
+      case " $seen_devs " in
+        *" $dev_name "*) fail "duplicate disk in spec: $line ($real_dev)" ;;
+      esac
+      seen_devs="$seen_devs $dev_name"
+      disks="$disks $line"
+      disk_count=$((disk_count + 1))
+      log "validated disk #$disk_count: $line -> $real_dev (rotational=$rotational)"
+    done < /spec/DISKS
+
+    [ "$disk_count" -ge 4 ] || fail "raidz2 requires at least 4 disks, got $disk_count"
+
+    assert_disk_clean() {
+      d="$1"
+      r=$(readlink -f "$d")
+      n=$(basename "$r")
+      for part in "/sys/class/block/$n/${n}"*; do
+        if [ -e "$part" ]; then
+          fail "disk $d ($r) already has partition $(basename "$part")"
+        fi
+      done
+      if grep -qE "^${r}[[:space:]]|^${r}[0-9p]" /proc/mounts; then
+        fail "disk $d ($r) appears in /proc/mounts"
+      fi
+      if command -v blkid >/dev/null 2>&1; then
+        sig=$(blkid "$r" 2>/dev/null || true)
+        [ -z "$sig" ] || fail "disk $d ($r) has existing blkid signature: $sig"
+      fi
+      if zdb -l "$d" 2>/dev/null | grep -q "name:"; then
+        fail "disk $d ($r) already has a ZFS label"
+      fi
+    }
+
+    reconcile_prop() {
+      kind="$1"
+      target="$2"
+      prop="$3"
+      want="$4"
+      if [ "$kind" = "zpool" ]; then
+        cur=$(zpool get -H -o value "$prop" "$target")
+        if [ "$cur" != "$want" ]; then
+          if [ "$MODE" = "plan" ]; then
+            log "PLAN: zpool set ${prop}=${want} ${target} (current=${cur})"
+          else
+            log "APPLY: zpool set ${prop}=${want} ${target} (was ${cur})"
+            zpool set "${prop}=${want}" "$target"
+          fi
+        fi
+      else
+        cur=$(zfs get -H -o value "$prop" "$target")
+        if [ "$cur" != "$want" ]; then
+          if [ "$MODE" = "plan" ]; then
+            log "PLAN: zfs set ${prop}=${want} ${target} (current=${cur})"
+          else
+            log "APPLY: zfs set ${prop}=${want} ${target} (was ${cur})"
+            zfs set "${prop}=${want}" "$target"
+          fi
+        fi
+      fi
+    }
+
+    pool_imported=0
+    if zpool list -H -o name "$POOL_NAME" >/dev/null 2>&1; then
+      pool_imported=1
+    fi
+
+    pool_importable=0
+    if [ "$pool_imported" -eq 0 ]; then
+      if zpool import -d /dev/disk/by-id 2>/dev/null | grep -Eq "^[[:space:]]*pool:[[:space:]]*${POOL_NAME}$"; then
+        pool_importable=1
+      fi
+    fi
+
+    if [ "$pool_imported" -eq 0 ] && [ "$pool_importable" -eq 0 ]; then
+      log "pool '$POOL_NAME' does not exist; verifying all $disk_count disks are clean"
+      for d in $disks; do
+        assert_disk_clean "$d"
+      done
+      log "all $disk_count disks are clean and verified"
+
+      if [ "$MODE" = "plan" ]; then
+        log "PLAN: zpool create -o ashift=$ASHIFT -o autotrim=$AUTOTRIM -o cachefile=$CACHEFILE -O compression=$COMPRESSION -O atime=$ATIME -O xattr=$XATTR -O recordsize=$RECORDSIZE -O mountpoint=$MOUNTPOINT $POOL_NAME $VDEV_TYPE$disks"
+        exit 0
+      fi
+
+      log "APPLY: creating $VDEV_TYPE pool '$POOL_NAME' across $disk_count disks"
+      # shellcheck disable=SC2086
+      zpool create \
+        -o "ashift=$ASHIFT" \
+        -o "autotrim=$AUTOTRIM" \
+        -o "cachefile=$CACHEFILE" \
+        -O "compression=$COMPRESSION" \
+        -O "atime=$ATIME" \
+        -O "xattr=$XATTR" \
+        -O "recordsize=$RECORDSIZE" \
+        -O "mountpoint=$MOUNTPOINT" \
+        "$POOL_NAME" "$VDEV_TYPE" $disks
+
+      log "pool '$POOL_NAME' created successfully"
+      zpool list -v "$POOL_NAME"
+      zpool status -P "$POOL_NAME"
+      zfs get -o name,property,value,source compression,atime,xattr,recordsize,mountpoint "$POOL_NAME"
+      exit 0
+    fi
+
+    if [ "$pool_imported" -eq 0 ] && [ "$pool_importable" -eq 1 ]; then
+      if [ "$MODE" = "plan" ]; then
+        log "PLAN: zpool import -d /dev/disk/by-id -N $POOL_NAME"
+        exit 0
+      fi
+      log "APPLY: importing existing pool '$POOL_NAME'"
+      zpool import -d /dev/disk/by-id -N "$POOL_NAME"
+    fi
+
+    health=$(zpool list -H -o health "$POOL_NAME")
+    [ "$health" = "ONLINE" ] || fail "pool '$POOL_NAME' is not ONLINE (health=$health); refusing to modify"
+
+    reconcile_prop zpool "$POOL_NAME" autotrim "$AUTOTRIM"
+    reconcile_prop zpool "$POOL_NAME" cachefile "$CACHEFILE"
+    reconcile_prop zfs "$POOL_NAME" compression "$COMPRESSION"
+    reconcile_prop zfs "$POOL_NAME" atime "$ATIME"
+    reconcile_prop zfs "$POOL_NAME" xattr "$XATTR"
+    reconcile_prop zfs "$POOL_NAME" recordsize "$RECORDSIZE"
+    reconcile_prop zfs "$POOL_NAME" mountpoint "$MOUNTPOINT"
+
+    # Determine which declared disks are not yet members of the pool (for RAIDZ2 expansion).
+    member_devs=""
+    for entry in $(zpool status -P "$POOL_NAME" | awk '/\/dev\// {print $1}'); do
+      r=$(readlink -f "$entry" 2>/dev/null || echo "$entry")
+      b=$(basename "$r")
+      # Strip trailing partition number (e.g. sda1 -> sda) created by ZFS whole-disk GPT labeling.
+      base=$(printf '%s' "$b" | sed -E 's/([a-z])[0-9]+$/\1/')
+      member_devs="$member_devs $base"
+    done
+
+    new_disks=""
+    new_count=0
+    for d in $disks; do
+      r=$(readlink -f "$d")
+      b=$(basename "$r")
+      case " $member_devs " in
+        *" $b "*) ;;
+        *)
+          new_disks="$new_disks $d"
+          new_count=$((new_count + 1))
+          ;;
+      esac
+    done
+
+    if [ "$new_count" -gt 0 ]; then
+      log "detected $new_count new disk(s) to expand '$POOL_NAME':$new_disks"
+      if zpool status "$POOL_NAME" | grep -qiE "expand:|resilver in progress|expansion in progress"; then
+        fail "an expansion or resilver is already in progress on '$POOL_NAME'; wait for it to finish before attaching the next disk"
+      fi
+      vdev_name=$(zpool status "$POOL_NAME" | awk '/^[[:space:]]+raidz2-[0-9]+/ {print $1; exit}')
+      [ -n "$vdev_name" ] || fail "could not find raidz2 vdev name in zpool status"
+
+      next_disk=""
+      for d in $new_disks; do
+        assert_disk_clean "$d"
+        [ -n "$next_disk" ] || next_disk="$d"
+      done
+
+      if [ "$MODE" = "plan" ]; then
+        log "PLAN: zpool attach $POOL_NAME $vdev_name $next_disk (1 of $new_count pending expansion disk(s))"
+      else
+        log "APPLY: attaching $next_disk to $POOL_NAME/$vdev_name (1 of $new_count pending expansion disk(s))"
+        zpool attach "$POOL_NAME" "$vdev_name" "$next_disk"
+        log "expansion started; wait for completion before re-running for any remaining disks"
+      fi
+    else
+      log "all $disk_count declared disks are present in '$POOL_NAME'"
+    fi
+
+    zpool list -v "$POOL_NAME"
+    zpool status -P "$POOL_NAME"

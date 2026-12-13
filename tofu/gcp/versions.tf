@@ -8,7 +8,8 @@ terraform {
     }
   }
 
-  backend "local" {
-    path = "terraform.tfstate"
+  backend "gcs" {
+    bucket = "kosmos-a-tofu-state-194267936710"
+    prefix = "gcp"
   }
 }

@@ -59,7 +59,7 @@ just tofu-authentik apply "$work/change.tfplan"
 rm -rf "$work"
 ```
 
-`just tofu-authentik` enforces AES-GCM encryption for local state and saved plans. Use one authoritative `tofu/authentik/terraform.tfstate` across worktrees and retain its encrypted backup alongside the recoverable state-key material. [OpenTofu state and plan encryption](https://opentofu.org/docs/v1.13/language/state/encryption/)
+`just tofu-authentik` enforces AES-GCM encryption for remote GCS state (`gs://kosmos-a-tofu-state-194267936710/authentik`) and saved plans. Retain the recoverable state-key material across worktrees. [OpenTofu state and plan encryption](https://opentofu.org/docs/v1.13/language/state/encryption/)
 
 ## Declarative activation and verification
 

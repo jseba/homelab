@@ -34,6 +34,10 @@ omni-cluster context=OMNICONTEXT action="preview":
 cli-versions-check omni-context talos-context +nodes:
     @bash omni/scripts/cli-versions-check.sh "$@"
 
+# Idempotently create and harden the out-of-band GCS bucket for OpenTofu state.
+tofu-bootstrap-state-bucket:
+    @bash tofu/bootstrap-state-bucket.sh
+
 # Manage Authentik configuration with OpenTofu.
 tofu-authentik *args:
     @bash tofu/authentik/tofu.sh "$@"

@@ -16,7 +16,7 @@ The bucket uses uniform bucket-level access, public access prevention, Google Cl
 
 ## Review and activate Google Cloud
 
-Run from the repository root in `devenv shell` on an encrypted operator workstation. Use the existing encrypted local state and foundation inputs for `tofu/gcp`. Confirm the Kubernetes issuer and JWKS still match the live provider. Keep shell tracing disabled and work in a private directory.
+Run from the repository root in `devenv shell` on an encrypted operator workstation. Use the shared GCS state (`gs://kosmos-a-tofu-state-194267936710/gcp`) and foundation inputs for `tofu/gcp`. Confirm the Kubernetes issuer and JWKS still match the live provider. Keep shell tracing disabled and work in a private directory.
 
 ```bash
 set -euo pipefail
@@ -30,7 +30,6 @@ GCP_PROJECT=$(jq -er '.project_id' omni/bootstrap-secrets.json)
 export GCP_PROJECT
 # Set this to the approved custodian. Supply the existing foundation inputs as usual.
 export TF_VAR_authentik_custodian_member='user:operator@example.com'
-test -s tofu/gcp/terraform.tfstate
 tofu -chdir=tofu/gcp init -lockfile=readonly
 tofu -chdir=tofu/gcp plan -out="$work/authentik.tfplan"
 tofu -chdir=tofu/gcp show -no-color "$work/authentik.tfplan"

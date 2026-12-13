@@ -635,13 +635,14 @@ Verify the consumer with the replacement credential before revoking the prior
 credential in the target service, then run `bash omni/secrets/openbao-backup.sh`
 so the encrypted Raft snapshot includes the rotated version.
 
-The local backend and any `.tfplan` are encrypted with the specified Google
-KMS state key, but still require private handling. Keep encrypted state and
-plans out of Git, use only `.tfplan` for saved plans, and maintain protected
-off-workstation state copies with independently recoverable access to the
-original KMS key and its versions. Never disable or destroy those versions
-while state, plans or copies depend on them. State encryption does not make
-secret-bearing Tofu variables or secret-value resources acceptable.
+The GCS backend (`gs://kosmos-a-tofu-state-194267936710/openbao`) and any
+`.tfplan` are encrypted client-side with the specified Google KMS state key,
+and still require private handling. Keep saved `.tfplan` files out of Git, use
+only `.tfplan` for saved plans, and maintain protected off-workstation state
+copies (`omni/secrets/openbao-backup.sh`) with independently recoverable access
+to the original KMS key and its versions. Never disable or destroy those
+versions while state, plans or copies depend on them. State encryption does not
+make secret-bearing Tofu variables or secret-value resources acceptable.
 
 ## Break-glass root recovery
 

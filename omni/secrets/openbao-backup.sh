@@ -6,6 +6,7 @@ umask 077
 
 project=project-1ddac4e9-eb29-4bf1-b5b
 bucket=gs://kosmos-a-openbao-backups-194267936710
+state_bucket=gs://kosmos-a-tofu-state-194267936710
 icloud="$HOME/Library/Mobile Documents/com~apple~CloudDocs/Backups/OpenBao-Snapshots"
 root=$(git rev-parse --show-toplevel)
 cd "$root"
@@ -21,11 +22,9 @@ done
 [[ -d "$icloud" ]] || { echo "iCloud backup folder missing: $icloud" >&2; exit 1; }
 [[ -f omni/secrets/openbao-ca.pem ]] || { echo 'OpenBao public CA missing' >&2; exit 1; }
 for rootdir in tofu/gcp tofu/openbao; do
-  [[ -f "$rootdir/.terraform.lock.hcl" && -f "$rootdir/terraform.tfstate" ]] || {
-    echo "Missing lockfile or current state in $rootdir" >&2; exit 1;
+  [[ -f "$rootdir/.terraform.lock.hcl" ]] || {
+    echo "Missing lockfile in $rootdir" >&2; exit 1;
   }
-  jq -e 'has("encrypted_data") and has("encryption_version") and (has("resources") | not)' \
-    "$rootdir/terraform.tfstate" >/dev/null || { echo "State is not encrypted: $rootdir" >&2; exit 1; }
 done
 
 # Never inherit an ambient token, TLS override or proxy for the local forward.
@@ -62,6 +61,16 @@ trap 'exit 1' HUP INT TERM
 # Refuse even a partial local name collision; GCS writes are conditional too.
 for kind in snap config; do
   [[ ! -e "$icloud/$base.$kind.sops.json" ]] || { echo 'Backup timestamp already exists locally' >&2; exit 1; }
+done
+for rootdir in tofu/gcp tofu/openbao; do
+  prefix="${rootdir#tofu/}"
+  mkdir -p "$work/state/$rootdir"
+  gcloud storage cat --project="$project" "$state_bucket/$prefix/default.tfstate" \
+    > "$work/state/$rootdir/default.tfstate"
+  jq -e 'has("encrypted_data") and has("encryption_version") and (has("resources") | not)' \
+    "$work/state/$rootdir/default.tfstate" >/dev/null || {
+      echo "Remote state is not encrypted: $state_bucket/$prefix/default.tfstate" >&2; exit 1;
+    }
 done
 export BAO_TOKEN
 BAO_TOKEN=$(kubectl --context sebalabs-kosmos-a -n openbao-admin create token openbao-tofu --audience=openbao --duration=10m |
@@ -149,10 +158,11 @@ for path in "${paths[@]}"; do
 done
 for rootdir in tofu/gcp tofu/openbao; do
   mkdir -p "$work/config/$rootdir"
-  cp "$rootdir/terraform.tfstate" "$work/config/$rootdir/terraform.tfstate"
+  cp "$work/state/$rootdir/default.tfstate" "$work/config/$rootdir/default.tfstate"
 done
 jq -n --arg timestamp "$stamp" --arg project "$project" --arg commit "$(git rev-parse HEAD)" \
-  '{timestamp_utc:$timestamp, project:$project, git_commit:$commit,
+  --arg state_bucket "$state_bucket" \
+  '{timestamp_utc:$timestamp, project:$project, git_commit:$commit, state_bucket:$state_bucket,
     openbao_cli:"2.7.3", openbao_chart:"0.30.8", openbao_app:"2.7.3",
     seal_key:("projects/"+$project+"/locations/global/keyRings/kosmos-a-secrets/cryptoKeys/openbao-seal"),
     state_keys:[("projects/"+$project+"/locations/global/keyRings/kosmos-a-tofu-state/cryptoKeys/google-secrets"),

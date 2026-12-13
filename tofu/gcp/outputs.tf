@@ -42,3 +42,8 @@ output "nautobot_registry_reader_email" {
   description = "Federated Google service account impersonated by ESO to mint short-lived GAR pull tokens."
   value       = google_service_account.nautobot_registry_reader.email
 }
+
+output "argocd_repo_github_app_secret" {
+  description = "Secret Manager container for the read-only Argo CD GitHub App repository credentials."
+  value       = google_secret_manager_secret.argocd_repo_github_app.secret_id
+}

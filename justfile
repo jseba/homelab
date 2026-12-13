@@ -46,6 +46,14 @@ tofu-authentik *args:
 nautobot action="preview":
     @bash omni/nautobot/deploy.sh "$@"
 
+# Manage Google Cloud foundation and write-only secrets with OpenTofu.
+tofu-gcp *args:
+    @bash tofu/gcp/tofu.sh "$@"
+
+# Encrypt or rotate the Argo CD GitHub App secret payload into tofu/gcp/argocd-repo-github-app.sops.json.
+argocd-encrypt-repo-secret app-id installation-id pem-path:
+    @bash omni/argocd/encrypt-repo-secret.sh "$@"
+
 # Create or edit encrypted files with the same age identity command.
 sops *args:
     @sops "$@"

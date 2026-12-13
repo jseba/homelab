@@ -63,3 +63,11 @@ variable "nautobot_custodian_member" {
     error_message = "nautobot_custodian_member must be a user: or group: email principal."
   }
 }
+
+variable "argocd_repo_github_app_json" {
+  description = "Ephemeral JSON payload for kosmos-a-argocd-repo-github-app, decrypted in memory by tofu/gcp/tofu.sh from argocd-repo-github-app.sops.json."
+  type        = string
+  sensitive   = true
+  ephemeral   = true
+  default     = null
+}

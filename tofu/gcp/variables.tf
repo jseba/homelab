@@ -71,3 +71,14 @@ variable "argocd_repo_github_app_json" {
   ephemeral   = true
   default     = null
 }
+
+variable "seaweedfs_custodian_member" {
+  description = "Optional Google user or group principal for read-only SeaweedFS backup recovery; defaults to omni_operator_member."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.seaweedfs_custodian_member == null || can(regex("^(user|group):[^[:space:]@]+@[^[:space:]@]+$", var.seaweedfs_custodian_member))
+    error_message = "seaweedfs_custodian_member must be null or a user:/group: email principal."
+  }
+}

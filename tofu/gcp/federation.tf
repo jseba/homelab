@@ -22,6 +22,8 @@ locals {
     nautobot_backup    = "system:serviceaccount:nautobot:nautobot-db"
     nautobot_restore   = "system:serviceaccount:nautobot-restore:nautobot-db-restore"
     argocd_eso         = "system:serviceaccount:argocd:eso-gcpsm"
+    seaweedfs_backup   = "system:serviceaccount:seaweedfs:seaweedfs-db"
+    seaweedfs_restore  = "system:serviceaccount:seaweedfs-restore:seaweedfs-db-restore"
   }
   principals = { for name, subject in local.subjects : name => "principal://iam.googleapis.com/${local.pool_name}/subject/${subject}" }
 }
@@ -51,6 +53,8 @@ resource "google_iam_workload_identity_pool_provider" "kubernetes" {
     local.subjects.nautobot_backup,
     local.subjects.nautobot_restore,
     local.subjects.argocd_eso,
+    local.subjects.seaweedfs_backup,
+    local.subjects.seaweedfs_restore,
   ])}']"
 
   oidc {

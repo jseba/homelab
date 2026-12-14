@@ -149,9 +149,11 @@ expansion and S3/RWX options.
 
 Initial acceptance: `talos-ng8-g89` boots Talos v1.14.5 from the SSD mirror
 and is Kubernetes Ready. Talos reports both mirror members present and sync
-idle. Individual-member cold boots have not been tested. iDRAC reported
-that PSU 2 had no input power; restore and verify power redundancy before
-putting the pool into service.
+idle (`md127`, `[2/2] [UU]`, `degraded=0`). Individual-member cold boots have
+not been tested. The node runs on a single active PSU in the residential rack
+(no secondary power feed is available, so the iDRAC PSU 2 no-input warning is
+expected). See [HDD ZFS pool management](hdd-storage/README.md) for dataset
+reconciliation, mount markers, and monthly scrubs.
 
 ## Storage VLAN host pilot
 

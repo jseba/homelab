@@ -34,6 +34,14 @@ trap 'exit 1' HUP INT TERM
 # Reconcile declarative namespace, pool spec, and reconciler script.
 kubectl --context "$context" apply --server-side -f "$script_dir/pool.yaml"
 
+if [ "$mode" = "apply" ]; then
+  mnt_readonly=false
+  mnt_propagation=Bidirectional
+else
+  mnt_readonly=true
+  mnt_propagation=HostToContainer
+fi
+
 cat > "$workdir/job.yaml" <<EOF
 apiVersion: batch/v1
 kind: Job
@@ -94,6 +102,10 @@ spec:
             - name: host-lib
               mountPath: /host/lib
               readOnly: true
+            - name: host-var-mnt
+              mountPath: /var/mnt
+              readOnly: ${mnt_readonly}
+              mountPropagation: ${mnt_propagation}
       volumes:
         - name: spec
           configMap:
@@ -121,6 +133,10 @@ spec:
         - name: host-lib
           hostPath:
             path: /lib
+            type: Directory
+        - name: host-var-mnt
+          hostPath:
+            path: /var/mnt
             type: Directory
 EOF
 

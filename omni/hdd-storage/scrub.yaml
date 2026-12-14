@@ -1,0 +1,144 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hdd-pool-scrub
+  namespace: hdd-storage-ops
+data:
+  scrub.sh: |
+    #!/bin/sh
+    set -eu
+
+    HOST_LD="/host/lib/ld-musl-x86_64.so.1"
+    HOST_LIBPATH="/host/usr/local/lib:/host/lib"
+    HOST_SBIN="/host/usr/local/sbin"
+
+    zpool() { "$HOST_LD" --library-path "$HOST_LIBPATH" "$HOST_SBIN/zpool" "$@"; }
+
+    fail() {
+      echo "ERROR: $*" >&2
+      exit 1
+    }
+
+    log() {
+      echo "[hdd-pool-scrub] $*"
+    }
+
+    [ -x "$HOST_LD" ] || fail "host dynamic linker not found at $HOST_LD"
+    [ -x "$HOST_SBIN/zpool" ] || fail "zpool binary not found at $HOST_SBIN/zpool"
+
+    POOL_NAME=$(tr -d '\r\n' < /spec/POOL_NAME)
+    DRY_RUN="${DRY_RUN:-0}"
+
+    log "node=${NODE_NAME:-unknown} pool=$POOL_NAME dry_run=$DRY_RUN"
+
+    zpool list -H -o name "$POOL_NAME" >/dev/null 2>&1 || fail "pool '$POOL_NAME' is not imported"
+    health=$(zpool list -H -o health "$POOL_NAME")
+    [ "$health" = "ONLINE" ] || fail "pool '$POOL_NAME' is not ONLINE (health=$health); refusing to start scrub"
+
+    status=$(zpool status "$POOL_NAME")
+    if printf '%s\n' "$status" | grep -qiE "scrub in progress|resilver in progress|expand:|expansion in progress"; then
+      log "skipping scrub: scrub, resilver, or RAIDZ expansion already active on '$POOL_NAME'"
+      printf '%s\n' "$status"
+      exit 0
+    fi
+
+    if [ "$DRY_RUN" = "1" ]; then
+      log "DRY_RUN: zpool scrub $POOL_NAME"
+      printf '%s\n' "$status"
+      exit 0
+    fi
+
+    log "starting scrub on '$POOL_NAME'"
+    zpool scrub "$POOL_NAME"
+    zpool status "$POOL_NAME"
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: kosmos-hdd-scrub
+  namespace: hdd-storage-ops
+  labels:
+    app.kubernetes.io/name: hdd-pool-scrub
+spec:
+  # Monthly on the 1st at 03:00 UTC.
+  schedule: "0 3 1 * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    metadata:
+      labels:
+        app.kubernetes.io/name: hdd-pool-scrub
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 300
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: hdd-pool-scrub
+        spec:
+          nodeSelector:
+            kubernetes.io/hostname: talos-ng8-g89
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          hostPID: false
+          securityContext:
+            runAsUser: 0
+            runAsGroup: 0
+          containers:
+            - name: scrub
+              image: docker.io/library/busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+              securityContext:
+                privileged: true
+              env:
+                - name: NODE_NAME
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: spec.nodeName
+                - name: DRY_RUN
+                  value: "0"
+              command: ["/bin/sh", "/scrub/scrub.sh"]
+              volumeMounts:
+                - name: spec
+                  mountPath: /spec
+                  readOnly: true
+                - name: scrub
+                  mountPath: /scrub
+                  readOnly: true
+                - name: dev
+                  mountPath: /dev
+                - name: host-usr-local-sbin
+                  mountPath: /host/usr/local/sbin
+                  readOnly: true
+                - name: host-usr-local-lib
+                  mountPath: /host/usr/local/lib
+                  readOnly: true
+                - name: host-lib
+                  mountPath: /host/lib
+                  readOnly: true
+          volumes:
+            - name: spec
+              configMap:
+                name: hdd-pool-spec
+            - name: scrub
+              configMap:
+                name: hdd-pool-scrub
+                defaultMode: 0555
+            - name: dev
+              hostPath:
+                path: /dev
+                type: Directory
+            - name: host-usr-local-sbin
+              hostPath:
+                path: /usr/local/sbin
+                type: Directory
+            - name: host-usr-local-lib
+              hostPath:
+                path: /usr/local/lib
+                type: Directory
+            - name: host-lib
+              hostPath:
+                path: /lib
+                type: Directory

@@ -47,3 +47,8 @@ output "argocd_repo_github_app_secret" {
   description = "Secret Manager container for the read-only Argo CD GitHub App repository credentials."
   value       = google_secret_manager_secret.argocd_repo_github_app.secret_id
 }
+
+output "seaweedfs_backups_bucket" {
+  description = "Private Google Cloud Storage bucket for SeaweedFS PostgreSQL metadata backups."
+  value       = google_storage_bucket.seaweedfs_backups.name
+}

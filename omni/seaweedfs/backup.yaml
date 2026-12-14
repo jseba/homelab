@@ -1,0 +1,48 @@
+apiVersion: v1
+kind: Secret
+metadata:
+  name: seaweedfs-backup-adc
+  namespace: seaweedfs
+type: Opaque
+stringData:
+  # Public WIF external_account configuration. The short-lived JWT is supplied
+  # from the CNPG projected volume at /projected/google-wif/token.
+  credentials.json: |
+    {"type":"external_account","audience":"//iam.googleapis.com/projects/194267936710/locations/global/workloadIdentityPools/kosmos-a/providers/kubernetes","subject_token_type":"urn:ietf:params:oauth:token-type:jwt","token_url":"https://sts.googleapis.com/v1/token","credential_source":{"file":"/projected/google-wif/token"}}
+---
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: seaweedfs-backups
+  namespace: seaweedfs
+spec:
+  configuration:
+    destinationPath: gs://kosmos-a-seaweedfs-backups-194267936710/postgres
+    googleCredentials:
+      applicationCredentials:
+        name: seaweedfs-backup-adc
+        key: credentials.json
+    wal:
+      compression: gzip
+    data:
+      compression: gzip
+  instanceSidecarConfiguration:
+    env:
+      - name: GOOGLE_CLOUD_PROJECT
+        value: project-1ddac4e9-eb29-4bf1-b5b
+  retentionPolicy: "30d"
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: seaweedfs-daily
+  namespace: seaweedfs
+spec:
+  schedule: "0 50 3 * * *"
+  immediate: true
+  backupOwnerReference: self
+  cluster:
+    name: seaweedfs-db
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io

@@ -1,0 +1,61 @@
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: seaweedfs-selfsigned
+  namespace: seaweedfs
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: seaweedfs-ca
+  namespace: seaweedfs
+spec:
+  isCA: true
+  commonName: kosmos-a-seaweedfs-ca
+  secretName: seaweedfs-ca-tls
+  duration: 87600h
+  renewBefore: 8760h
+  privateKey:
+    algorithm: RSA
+    size: 4096
+  issuerRef:
+    name: seaweedfs-selfsigned
+    kind: Issuer
+    group: cert-manager.io
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: seaweedfs-ca
+  namespace: seaweedfs
+spec:
+  ca:
+    secretName: seaweedfs-ca-tls
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: seaweedfs-s3-tls
+  namespace: seaweedfs
+spec:
+  secretName: seaweedfs-s3-tls
+  duration: 2160h
+  renewBefore: 720h
+  privateKey:
+    algorithm: RSA
+    size: 2048
+  usages:
+    - digital signature
+    - key encipherment
+    - server auth
+  dnsNames:
+    - seaweedfs-s3
+    - seaweedfs-s3.seaweedfs
+    - seaweedfs-s3.seaweedfs.svc
+    - seaweedfs-s3.seaweedfs.svc.cluster.local
+  issuerRef:
+    name: seaweedfs-ca
+    kind: Issuer
+    group: cert-manager.io

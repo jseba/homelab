@@ -14,6 +14,11 @@ locals {
       service_account = "eso-openbao"
       kv_path         = "authentik/tofu"
     }
+    eso-openbao-seaweedfs = {
+      namespace       = "seaweedfs"
+      service_account = "eso-openbao"
+      kv_path         = "seaweedfs/s3"
+    }
   }
 
   kubernetes_identities = merge(

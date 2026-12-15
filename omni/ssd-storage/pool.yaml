@@ -17,10 +17,12 @@ data:
   VDEV_TYPE: mirror
   ASHIFT: "12"
   AUTOTRIM: "off"
+  CACHEFILE: "none"
   COMPRESSION: lz4
   ATIME: "on"
   XATTR: sa
   RECORDSIZE: 128K
+  SYNC: standard
   MOUNTPOINT: "none"
   # Pinned 1.6 TB SAS SSD mirror pairs on talos-yl7-iyo (RAID 10).
   # Each non-empty line is one mirror vdev (space-separated whole-disk WWN paths).
@@ -32,6 +34,13 @@ data:
   # Pinned hot spares (one whole-disk WWN path per line).
   SPARES: |
     /dev/disk/by-id/wwn-0x5000cca050b8dd44
+  # Child datasets under r04-hgst.
+  # Format: <dataset> <mountpoint|none> <recordsize|inherit> <marker-name|-> <marker-value|->
+  # Use "none" for unmounted parent datasets (e.g. LINSTOR zvol containers, created with
+  # canmount=off and mountpoint=none) and "-" for both marker fields.
+  # Use "inherit" for recordsize to inherit from the pool root (128K).
+  DATASETS: |
+    r04-hgst/linstor none inherit - -
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -61,10 +70,12 @@ data:
     VDEV_TYPE=$(tr -d '\r\n' < /spec/VDEV_TYPE)
     ASHIFT=$(tr -d '\r\n' < /spec/ASHIFT)
     AUTOTRIM=$(tr -d '\r\n' < /spec/AUTOTRIM)
+    CACHEFILE=$(tr -d '\r\n' < /spec/CACHEFILE)
     COMPRESSION=$(tr -d '\r\n' < /spec/COMPRESSION)
     ATIME=$(tr -d '\r\n' < /spec/ATIME)
     XATTR=$(tr -d '\r\n' < /spec/XATTR)
     RECORDSIZE=$(tr -d '\r\n' < /spec/RECORDSIZE)
+    SYNC=$(tr -d '\r\n' < /spec/SYNC)
     MOUNTPOINT=$(tr -d '\r\n' < /spec/MOUNTPOINT)
 
     fail() {
@@ -194,6 +205,220 @@ data:
       fi
     }
 
+    assert_zfs_mounted() {
+      target_ds="$1"
+      target_mp="$2"
+      [ -d "$target_mp" ] || fail "dataset mountpoint directory missing: $target_mp"
+      awk -v mp="$target_mp" -v src="$target_ds" '
+        $5 == mp {
+          count++
+          for (i = 7; i <= NF && $i != "-"; i++) {}
+          if ($4 != "/" || i > NF || $(i+1) != "zfs" || $(i+2) != src) bad = 1
+        }
+        END { exit !(count == 1 && !bad) }
+      ' /proc/self/mountinfo || fail "mountinfo check failed for $target_ds at $target_mp"
+      mp_dev=$(stat -c '%d' "$target_mp") || fail "cannot stat $target_mp"
+      parent_dev=$(stat -c '%d' /var/mnt) || fail "cannot stat /var/mnt"
+      [ "$mp_dev" != "$parent_dev" ] || fail "$target_mp is on the same device as /var/mnt (not mounted)"
+    }
+
+    validate_marker() {
+      m_path="$1"
+      m_val="$2"
+      [ ! -L "$m_path" ] && [ -f "$m_path" ] || return 1
+      [ "$(stat -c '%u:%g:%a' "$m_path")" = "0:0:444" ] || return 1
+      printf '%s\n' "$m_val" | cmp -s - "$m_path"
+    }
+
+    reconcile_marker() {
+      m_mp="$1"
+      m_name="$2"
+      m_val="$3"
+      root_meta=$(stat -c '%u:%g:%a' "$m_mp") || fail "cannot stat $m_mp metadata"
+      case "$root_meta" in
+        0:0:755|0:0:750|0:0:700) ;;
+        *) fail "unsafe mountpoint ownership or permissions on $m_mp: $root_meta" ;;
+      esac
+      m_path="${m_mp}/${m_name}"
+      if [ -e "$m_path" ] || [ -L "$m_path" ]; then
+        validate_marker "$m_path" "$m_val" || fail "existing marker $m_path is invalid; refusing to overwrite"
+        log "verified marker $m_path ($m_val)"
+      elif [ "$MODE" = "plan" ]; then
+        log "PLAN: initialize marker $m_path ($m_val)"
+      else
+        tmp=$(mktemp "${m_mp}/${m_name}.tmp.XXXXXX") || fail "cannot create temporary marker in $m_mp"
+        printf '%s\n' "$m_val" > "$tmp"
+        chmod 444 "$tmp"
+        if ! ln -T "$tmp" "$m_path"; then
+          rm -f "$tmp"
+          validate_marker "$m_path" "$m_val" || fail "marker collision at $m_path; refusing to overwrite"
+        else
+          rm -f "$tmp"
+        fi
+        validate_marker "$m_path" "$m_val" || fail "marker verification failed at $m_path"
+        log "APPLY: initialized marker $m_path ($m_val)"
+      fi
+    }
+
+    reconcile_dataset_recsize() {
+      r_ds="$1"
+      r_want="$2"
+      cur_val=$(zfs get -H -o value recordsize "$r_ds")
+      cur_src=$(zfs get -H -o source recordsize "$r_ds")
+      if [ "$r_want" = "inherit" ]; then
+        case "$cur_src" in
+          inherited*|default) ;;
+          *)
+            if [ "$MODE" = "plan" ]; then
+              log "PLAN: zfs inherit recordsize $r_ds (current=${cur_val}, source=${cur_src})"
+            else
+              log "APPLY: zfs inherit recordsize $r_ds (was ${cur_val}, source=${cur_src})"
+              zfs inherit recordsize "$r_ds"
+            fi
+            ;;
+        esac
+      else
+        if [ "$cur_val" != "$r_want" ] || [ "$cur_src" != "local" ]; then
+          if [ "$MODE" = "plan" ]; then
+            log "PLAN: zfs set recordsize=${r_want} ${r_ds} (current=${cur_val}, source=${cur_src})"
+          else
+            log "APPLY: zfs set recordsize=${r_want} ${r_ds} (was ${cur_val}, source=${cur_src})"
+            zfs set "recordsize=${r_want}" "$r_ds"
+          fi
+        fi
+      fi
+    }
+
+    reconcile_datasets() {
+      pool_exists="$1"
+      [ -f /spec/DATASETS ] || return 0
+      while IFS= read -r raw_line; do
+        line=$(printf '%s' "$raw_line" | sed 's/#.*//; s/^[[:space:]]*//; s/[[:space:]]*$//')
+        [ -n "$line" ] || continue
+        # shellcheck disable=SC2086
+        set -- $line
+        [ "$#" -eq 5 ] || fail "invalid DATASETS entry (expected 5 fields): $line"
+        ds_name="$1"
+        ds_mount="$2"
+        ds_recsize="$3"
+        ds_marker="$4"
+        ds_marker_val="$5"
+
+        case "$ds_name" in
+          "${POOL_NAME}/"*) ;;
+          *) fail "dataset must be a child of $POOL_NAME: $ds_name" ;;
+        esac
+        case "$ds_name" in
+          *..*|*/|*[!a-zA-Z0-9._/-]*) fail "invalid dataset name: $ds_name" ;;
+        esac
+        case "$ds_recsize" in
+          inherit) ;;
+          *[!0-9KMG]*) fail "invalid dataset recordsize: $ds_recsize" ;;
+          *[KMG]) ;;
+          *) fail "invalid dataset recordsize: $ds_recsize" ;;
+        esac
+
+        if [ "$ds_mount" = "none" ]; then
+          [ "$ds_marker" = "-" ] && [ "$ds_marker_val" = "-" ] ||
+            fail "unmounted dataset $ds_name must use '-' for marker name and value"
+        else
+          case "$ds_mount" in
+            "/var/mnt/${POOL_NAME}/"*) ;;
+            *) fail "dataset mountpoint must be 'none' or under /var/mnt/$POOL_NAME/: $ds_mount" ;;
+          esac
+          case "$ds_mount" in
+            *..*|*/|*[!a-zA-Z0-9._/-]*) fail "invalid dataset mountpoint: $ds_mount" ;;
+          esac
+          case "$ds_marker" in
+            ""|-|.|..|*/*|*[!a-zA-Z0-9._-]*) fail "invalid marker filename: $ds_marker" ;;
+          esac
+          case "$ds_marker_val" in
+            ""|-|*[!a-zA-Z0-9._-]*) fail "invalid marker value: $ds_marker_val" ;;
+          esac
+        fi
+
+        ds_exists=0
+        if [ "$pool_exists" -eq 1 ] && zfs list -H -o name "$ds_name" >/dev/null 2>&1; then
+          ds_exists=1
+        fi
+
+        if [ "$ds_mount" = "none" ]; then
+          if [ "$ds_exists" -eq 0 ]; then
+            if [ "$MODE" = "plan" ]; then
+              if [ "$ds_recsize" = "inherit" ]; then
+                log "PLAN: zfs create -o canmount=off -o mountpoint=none ${ds_name}"
+              else
+                log "PLAN: zfs create -o canmount=off -o mountpoint=none -o recordsize=${ds_recsize} ${ds_name}"
+              fi
+              continue
+            fi
+
+            if [ "$ds_recsize" = "inherit" ]; then
+              log "APPLY: zfs create -o canmount=off -o mountpoint=none ${ds_name}"
+              zfs create -o canmount=off -o mountpoint=none "$ds_name"
+            else
+              log "APPLY: zfs create -o canmount=off -o mountpoint=none -o recordsize=${ds_recsize} ${ds_name}"
+              zfs create -o canmount=off -o mountpoint=none -o "recordsize=${ds_recsize}" "$ds_name"
+            fi
+            mounted=$(zfs get -H -o value mounted "$ds_name")
+            [ "$mounted" = "no" ] || fail "unmounted dataset $ds_name unexpectedly reports mounted=$mounted"
+          else
+            mounted=$(zfs get -H -o value mounted "$ds_name")
+            [ "$mounted" = "no" ] || fail "refusing to modify unexpectedly mounted dataset $ds_name (mounted=$mounted)"
+            reconcile_prop zfs "$ds_name" canmount off
+            reconcile_prop zfs "$ds_name" mountpoint none
+            reconcile_dataset_recsize "$ds_name" "$ds_recsize"
+          fi
+        else
+          if [ "$ds_exists" -eq 0 ]; then
+            if [ "$MODE" = "plan" ]; then
+              if [ "$ds_recsize" = "inherit" ]; then
+                log "PLAN: zfs create -o canmount=on -o mountpoint=${ds_mount} ${ds_name}"
+              else
+                log "PLAN: zfs create -o canmount=on -o mountpoint=${ds_mount} -o recordsize=${ds_recsize} ${ds_name}"
+              fi
+              log "PLAN: initialize marker ${ds_mount}/${ds_marker} (${ds_marker_val})"
+              continue
+            fi
+
+            if [ "$ds_recsize" = "inherit" ]; then
+              log "APPLY: zfs create -o canmount=on -o mountpoint=${ds_mount} ${ds_name}"
+              zfs create -o canmount=on -o "mountpoint=${ds_mount}" "$ds_name"
+            else
+              log "APPLY: zfs create -o canmount=on -o mountpoint=${ds_mount} -o recordsize=${ds_recsize} ${ds_name}"
+              zfs create -o canmount=on -o "mountpoint=${ds_mount}" -o "recordsize=${ds_recsize}" "$ds_name"
+            fi
+            mounted=$(zfs get -H -o value mounted "$ds_name")
+            if [ "$mounted" != "yes" ]; then
+              log "APPLY: zfs mount $ds_name"
+              zfs mount "$ds_name"
+            fi
+            assert_zfs_mounted "$ds_name" "$ds_mount"
+            reconcile_marker "$ds_mount" "$ds_marker" "$ds_marker_val"
+          else
+            reconcile_prop zfs "$ds_name" canmount on
+            reconcile_prop zfs "$ds_name" mountpoint "$ds_mount"
+            reconcile_dataset_recsize "$ds_name" "$ds_recsize"
+            mounted=$(zfs get -H -o value mounted "$ds_name")
+            if [ "$mounted" != "yes" ]; then
+              if [ "$MODE" = "plan" ]; then
+                log "PLAN: zfs mount $ds_name"
+                log "PLAN: verify/initialize marker ${ds_mount}/${ds_marker} (${ds_marker_val})"
+              else
+                log "APPLY: zfs mount $ds_name"
+                zfs mount "$ds_name"
+                assert_zfs_mounted "$ds_name" "$ds_mount"
+                reconcile_marker "$ds_mount" "$ds_marker" "$ds_marker_val"
+              fi
+            else
+              assert_zfs_mounted "$ds_name" "$ds_mount"
+              reconcile_marker "$ds_mount" "$ds_marker" "$ds_marker_val"
+            fi
+          fi
+        fi
+      done < /spec/DATASETS
+    }
+
     # Parse and validate declared mirror pairs and spares into clean temp files.
     mirrors_file=$(mktemp)
     spares_file=$(mktemp)
@@ -263,7 +488,8 @@ data:
       fi
 
       if [ "$MODE" = "plan" ]; then
-        log "PLAN: zpool create -o ashift=$ASHIFT -o autotrim=$AUTOTRIM -O compression=$COMPRESSION -O atime=$ATIME -O xattr=$XATTR -O recordsize=$RECORDSIZE -O mountpoint=$MOUNTPOINT $POOL_NAME$vdev_args"
+        log "PLAN: zpool create -o ashift=$ASHIFT -o autotrim=$AUTOTRIM -o cachefile=$CACHEFILE -O compression=$COMPRESSION -O atime=$ATIME -O xattr=$XATTR -O recordsize=$RECORDSIZE -O sync=$SYNC -O mountpoint=$MOUNTPOINT $POOL_NAME$vdev_args"
+        reconcile_datasets 0
         exit 0
       fi
 
@@ -272,15 +498,20 @@ data:
       zpool create \
         -o "ashift=$ASHIFT" \
         -o "autotrim=$AUTOTRIM" \
+        -o "cachefile=$CACHEFILE" \
         -O "compression=$COMPRESSION" \
         -O "atime=$ATIME" \
         -O "xattr=$XATTR" \
         -O "recordsize=$RECORDSIZE" \
+        -O "sync=$SYNC" \
         -O "mountpoint=$MOUNTPOINT" \
         "$POOL_NAME" $vdev_args
 
+      log "pool '$POOL_NAME' created successfully"
+      reconcile_datasets 1
       zpool list -v "$POOL_NAME"
       zpool status -P "$POOL_NAME"
+      zfs list -r -o name,used,avail,refer,recordsize,compression,canmount,mounted,mountpoint "$POOL_NAME"
       exit 0
     fi
 
@@ -301,10 +532,12 @@ data:
     fi
 
     reconcile_prop zpool "$POOL_NAME" autotrim "$AUTOTRIM"
+    reconcile_prop zpool "$POOL_NAME" cachefile "$CACHEFILE"
     reconcile_prop zfs "$POOL_NAME" compression "$COMPRESSION"
     reconcile_prop zfs "$POOL_NAME" atime "$ATIME"
     reconcile_prop zfs "$POOL_NAME" xattr "$XATTR"
     reconcile_prop zfs "$POOL_NAME" recordsize "$RECORDSIZE"
+    reconcile_prop zfs "$POOL_NAME" sync "$SYNC"
     reconcile_prop zfs "$POOL_NAME" mountpoint "$MOUNTPOINT"
 
     # Parse existing data vdev members and spare members separately from zpool status -P.
@@ -401,5 +634,8 @@ data:
       log "all $mirror_count mirror vdev(s) and $spare_count hot spare(s) are present in '$POOL_NAME'"
     fi
 
+    reconcile_datasets 1
+
     zpool list -v "$POOL_NAME"
     zpool status -P "$POOL_NAME"
+    zfs list -r -o name,used,avail,refer,recordsize,compression,canmount,mounted,mountpoint "$POOL_NAME"

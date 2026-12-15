@@ -10,11 +10,6 @@ resource "authentik_user" "oidc_operator" {
   }
 }
 
-import {
-  to = authentik_user.oidc_operator
-  id = "8"
-}
-
 resource "authentik_rbac_permission_role" "pilot_dashboard_access" {
   role       = authentik_rbac_role.oidc_operator_pilot.id
   permission = "authentik_rbac.access_admin_interface"

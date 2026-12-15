@@ -6,11 +6,6 @@ resource "authentik_rbac_role" "oidc_operator_pilot" {
   }
 }
 
-import {
-  to = authentik_rbac_role.oidc_operator_pilot
-  id = "1a650e8d-f07e-41a7-ab95-db8ea4eeffaa"
-}
-
 resource "authentik_system_settings" "instance" {
   base_url               = "https://sso.jseba-auth.dev"
   default_token_duration = "days=1"

@@ -125,6 +125,8 @@ labels:
     k8s.jseba.dev/storage-vlan-240: "true"
     k8s.jseba.dev/piraeus: diskful
     k8s.jseba.dev/zfs-pool-r04-hgst: "true"
+install:
+    diskSelector: '''/dev/disk/by-id/md-name-talos:boot'' in disk.symlinks'
 patches:
     - file: omni/patches/talos-pju-r04-memory.yaml
     - file: omni/patches/talos-yl7-iyo-config.yaml

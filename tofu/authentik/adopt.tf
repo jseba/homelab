@@ -1,11 +1,3 @@
-resource "authentik_rbac_role" "oidc_operator_pilot" {
-  name = "OIDC Operator Pilot"
-
-  lifecycle {
-    prevent_destroy = true
-  }
-}
-
 resource "authentik_system_settings" "instance" {
   base_url               = "https://sso.jseba-auth.dev"
   default_token_duration = "days=1"

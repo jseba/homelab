@@ -61,6 +61,7 @@ authentik:
 blueprints:
   configMaps:
     - authentik-opentofu-blueprint
+    - authentik-rbac-blueprint
 
 postgresql:
   enabled: false

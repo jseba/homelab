@@ -17,20 +17,6 @@ data "authentik_certificate_key_pair" "grafana" {
   fetch_key         = false
 }
 
-resource "authentik_group" "grafana_pilot" {
-  name         = "Grafana Pilot"
-  is_superuser = false
-}
-
-resource "authentik_user" "grafana_pilot" {
-  username  = "grafana_pilot"
-  name      = "Grafana Pilot"
-  email     = "grafana-pilot@example.invalid"
-  type      = "internal"
-  is_active = true
-  groups    = [authentik_group.grafana_pilot.id]
-}
-
 resource "authentik_provider_oauth2" "grafana_pilot" {
   name                       = "Grafana Pilot"
   client_id                  = "kosmos-grafana-pilot"

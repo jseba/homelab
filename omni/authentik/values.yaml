@@ -37,8 +37,11 @@ global:
     - name: AUTHENTIK_WEB__BASE_URL
       value: https://sso.jseba-auth.dev
     - name: AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS
-      # Cilium ingress endpoints and CiliumInternalIPs on the two Gateway announcers.
-      value: "127.0.0.1/32,::1/128,10.244.0.26/32,10.244.1.6/32,10.244.0.118/32,10.244.1.76/32"
+      # Loopback plus the cluster pod CIDR (Cilium ingress endpoints and CiliumInternalIPs).
+      # NetworkPolicy/authentik-private-bootstrap (default-deny) and
+      # CiliumNetworkPolicy/authentik-gateway-ingress (fromEntities: [ingress] only on TCP/9000)
+      # enforce that only Cilium's Envoy proxy can reach Authentik over the pod network.
+      value: "127.0.0.1/32,::1/128,10.244.0.0/16"
   volumes:
     - name: postgres-ca
       secret:

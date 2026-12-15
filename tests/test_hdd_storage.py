@@ -80,11 +80,12 @@ class HddStorageManifestTests(unittest.TestCase):
         )
         self.assertEqual(
             yq(
-                'select(.kind == "CronJob") | .spec.jobTemplate.spec.template.spec.nodeSelector["kubernetes.io/hostname"]',
+                'select(.kind == "CronJob") | .spec.jobTemplate.spec.template.spec.nodeSelector["k8s.jseba.dev/zfs-pool-kosmos-hdd"]',
                 SCRUB_YAML,
             ).strip(),
-            "talos-ng8-g89",
+            "true",
         )
+        self.assertIn('k8s.jseba.dev/zfs-pool-kosmos-hdd: "true"', RECONCILE_SH.read_text())
         image = yq(
             'select(.kind == "CronJob") | .spec.jobTemplate.spec.template.spec.containers[0].image',
             SCRUB_YAML,

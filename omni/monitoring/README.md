@@ -7,8 +7,9 @@ and [notification routing](#notification-routing) for the bootstrap defaults.
 
 ## Preview and deploy
 
-Run from the repository root in `devenv shell`. Confirm
-`talos-87f-5l9` is Ready and the [Local Path provisioner](../README.md#local-path-provisioner)
+Run from the repository root in `devenv shell`. Confirm the node labeled
+`k8s.jseba.dev/prometheus=true` (`talos-87f-5l9`) is Ready and the
+[Local Path provisioner](../README.md#local-path-provisioner)
 is healthy. Check free bytes and inodes on that worker's `/var/mnt/local-path`.
 Bootstrap preflight measured about 1.37 TB free. The 20 GiB PVC request
 does not reserve space or set a quota. The 16 GiB retention setting leaves
@@ -246,10 +247,11 @@ storage-path latency, and failover are outside the dashboard's coverage.
 
 The Local Path panels use available bytes and free inodes from the
 dedicated XFS mount at `/var/mnt/local-path` on each SSD worker. Both
-alerts warn below 10% free for 15 minutes. Compare the Prometheus PVC's
-bound PV `spec.local.path` and `spec.nodeAffinity` with the readings for
-`talos-87f-5l9`. After relocating the PVC, update the worker in the
-missing-metrics rule and the dashboard. Use the [Local Path procedure](../README.md#local-path-provisioner)
+alerts warn below 10% free for 15 minutes. Compare the Prometheus PVC's bound PV `spec.local.path` and `spec.nodeAffinity`
+with the readings for the Prometheus node (`k8s.jseba.dev/prometheus=true`,
+currently `talos-87f-5l9`). `PrometheusLocalPathSSDMetricsMissing` dynamically
+follows the running Prometheus StatefulSet pod via `monitoring:prometheus_node`.
+Use the [Local Path procedure](../README.md#local-path-provisioner)
 to verify the Talos mount and marker after maintenance. These alerts
 depend on the in-cluster Prometheus instance staying reachable.
 

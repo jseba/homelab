@@ -4,12 +4,13 @@
 its child datasets on `talos-ng8-g89` (OpenZFS 2.4 via the Talos
 `siderolabs/zfs` system extension) along with an idempotent reconciler script.
 [`reconcile.sh`](reconcile.sh) applies `pool.yaml` with server-side apply and
-runs a one-shot privileged Kubernetes Job pinned to `talos-ng8-g89` using the
+runs a one-shot privileged Kubernetes Job targeting
+`k8s.jseba.dev/zfs-pool-kosmos-hdd=true` (`talos-ng8-g89`) using the
 node's own read-only OpenZFS binaries (`/usr/local/sbin`, `/usr/local/lib`,
 `/lib`) inside the pinned `busybox:1.37.0` image.
 
 [`scrub.yaml`](scrub.yaml) defines the monthly `kosmos-hdd-scrub` CronJob
-(`0 3 1 * *` UTC) pinned to `talos-ng8-g89`.
+(`0 3 1 * *` UTC) targeting `k8s.jseba.dev/zfs-pool-kosmos-hdd=true`.
 
 ## Defaults
 

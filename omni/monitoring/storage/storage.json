@@ -15,7 +15,7 @@
     {
       "id": 1,
       "title": "Local Path SSD available bytes",
-      "description": "Available bytes on the dedicated XFS mount. The Prometheus PVC is on talos-87f-5l9.",
+      "description": "Available bytes on the dedicated XFS mount across local-path-ssd workers (including the node labeled k8s.jseba.dev/prometheus=true).",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -73,7 +73,7 @@
     {
       "id": 3,
       "title": "LINSTOR diskful pool capacity",
-      "description": "Capacity reported for the hgst-zfs backing dataset on talos-yl7-iyo.",
+      "description": "Capacity reported for the hgst-zfs backing dataset on the diskful storage node.",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",

@@ -1,8 +1,17 @@
 apiVersion: v1alpha1
+kind: HostnameConfig
+hostname: talos-nr3-a2u
+auto: off
+---
+apiVersion: v1alpha1
 kind: KubeNodeConfig
 nodeIP:
   validSubnets:
     - 172.16.0.0/16
+labels:
+  k8s.jseba.dev/storage-vlan-240: "true"
+  k8s.jseba.dev/piraeus: diskless
+  k8s.jseba.dev/l2-announcer: "true"
 ---
 apiVersion: v1alpha1
 kind: VLANConfig

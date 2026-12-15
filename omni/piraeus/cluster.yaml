@@ -57,7 +57,7 @@ metadata:
   name: r04-hgst
 spec:
   nodeSelector:
-    kubernetes.io/hostname: talos-yl7-iyo
+    k8s.jseba.dev/zfs-pool-r04-hgst: "true"
   storagePools:
     - name: hgst-zfs
       zfsThinPool:
@@ -71,15 +71,11 @@ spec:
   nodeAffinity:
     nodeSelectorTerms:
       - matchExpressions:
-          - key: kubernetes.io/hostname
+          - key: k8s.jseba.dev/piraeus
             operator: In
             values:
-              - talos-yl7-iyo
-              - talos-x9q-80x
-              - talos-h5q-d7w
-              - talos-87f-5l9
-              - talos-ckb-axc
-              - talos-nr3-a2u
+              - diskful
+              - diskless
   internalTLS:
     secretName: linstor-controller-internal-tls
   properties:

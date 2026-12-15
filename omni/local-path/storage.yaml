@@ -84,12 +84,7 @@ data:
   config.json: |
     {
       "nodePathMap": [
-        {"node": "talos-87f-5l9", "paths": ["/var/mnt/local-path"]},
-        {"node": "talos-ckb-axc", "paths": ["/var/mnt/local-path"]},
-        {"node": "talos-h5q-d7w", "paths": ["/var/mnt/local-path"]},
-        {"node": "talos-nr3-a2u", "paths": ["/var/mnt/local-path"]},
-        {"node": "talos-x9q-80x", "paths": ["/var/mnt/local-path"]},
-        {"node": "talos-yl7-iyo", "paths": ["/var/mnt/local-path"]}
+        {"node": "DEFAULT_PATH_FOR_NON_LISTED_NODES", "paths": ["/var/mnt/local-path"]}
       ]
     }
   # Upstream mounts only the immediate parent of the default flat PVC directory.
@@ -193,11 +188,6 @@ reclaimPolicy: Retain
 volumeBindingMode: WaitForFirstConsumer
 allowedTopologies:
   - matchLabelExpressions:
-      - key: kubernetes.io/hostname
+      - key: k8s.jseba.dev/local-path-ssd
         values:
-          - talos-87f-5l9
-          - talos-ckb-axc
-          - talos-h5q-d7w
-          - talos-nr3-a2u
-          - talos-x9q-80x
-          - talos-yl7-iyo
+          - "true"

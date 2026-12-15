@@ -53,7 +53,7 @@ spec:
         kosmos.local/reconcile-mode: "${mode}"
     spec:
       nodeSelector:
-        kubernetes.io/hostname: talos-yl7-iyo
+        k8s.jseba.dev/zfs-pool-r04-hgst: "true"
       restartPolicy: Never
       automountServiceAccountToken: false
       hostPID: false

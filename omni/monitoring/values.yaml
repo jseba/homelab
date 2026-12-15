@@ -37,7 +37,7 @@ prometheus:
     retention: 14d
     retentionSize: 16GiB
     nodeSelector:
-      kubernetes.io/hostname: talos-87f-5l9
+      k8s.jseba.dev/prometheus: "true"
     storageSpec:
       volumeClaimTemplate:
         spec:

@@ -5,16 +5,8 @@ metadata:
   namespace: kube-system
 spec:
   nodeSelector:
-    matchExpressions:
-      - key: kubernetes.io/hostname
-        operator: In
-        values:
-          - talos-yl7-iyo
-          - talos-x9q-80x
-          - talos-h5q-d7w
-          - talos-87f-5l9
-          - talos-ckb-axc
-          - talos-nr3-a2u
+    matchLabels:
+      k8s.jseba.dev/storage-vlan-240: "true"
   defaults:
     # Exclude the VLAN links, not their parent uplinks; keep detecting other devices.
     devices: "!ens6f1np1.240 !eno1np0.240"

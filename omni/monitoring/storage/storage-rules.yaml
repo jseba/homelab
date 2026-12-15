@@ -17,6 +17,11 @@ spec:
           expr: |
             node_filesystem_files_free{job="node-exporter",mountpoint="/var/mnt/local-path",fstype="xfs"}
               * on (instance) group_left (nodename) node_uname_info{job="node-exporter"}
+        - record: monitoring:prometheus_node
+          expr: |
+            max by (nodename) (
+              label_replace(kube_pod_info{namespace="monitoring",created_by_kind="StatefulSet",created_by_name="prometheus-prometheus-stack-prometheus",node!=""}, "nodename", "$1", "node", "(.+)")
+            )
         - alert: LocalPathSSDFreeBytesLow
           expr: |
             node:local_path_ssd_avail_bytes
@@ -43,8 +48,10 @@ spec:
             runbook_url: https://github.com/jseba/homelab/blob/main/omni/README.md#local-path-provisioner
         - alert: PrometheusLocalPathSSDMetricsMissing
           expr: |
-            absent(node:local_path_ssd_avail_bytes{nodename="talos-87f-5l9"})
-              or absent(node:local_path_ssd_files_free{nodename="talos-87f-5l9"})
+            monitoring:prometheus_node
+              unless on (nodename) (
+                node:local_path_ssd_avail_bytes and on (nodename) node:local_path_ssd_files_free
+              )
           for: 5m
           labels:
             severity: warning
@@ -73,19 +80,18 @@ spec:
             runbook_url: https://github.com/jseba/homelab/blob/main/omni/piraeus/README.md
         - alert: PiraeusStoragePoolUnavailable
           expr: |
-            max(linstor_storage_pool_error_count{job="linstor-controller",node="talos-yl7-iyo",storage_pool="hgst-zfs"}) > 0
+            max(linstor_storage_pool_error_count{job="linstor-controller",storage_pool="hgst-zfs"}) > 0
               or (
-                absent(linstor_storage_pool_capacity_total_bytes{job="linstor-controller",node="talos-yl7-iyo",storage_pool="hgst-zfs"} > 0)
+                absent(linstor_storage_pool_capacity_total_bytes{job="linstor-controller",storage_pool="hgst-zfs"} > 0)
                   and on () (up{job="linstor-controller",namespace="piraeus-datastore"} == 1)
               )
           for: 5m
           labels:
             severity: critical
             namespace: piraeus-datastore
-            node: talos-yl7-iyo
             storage_pool: hgst-zfs
           annotations:
-            summary: LINSTOR storage pool hgst-zfs on talos-yl7-iyo reports errors or missing capacity
+            summary: LINSTOR storage pool hgst-zfs reports errors or missing capacity
             description: Check the diskful satellite, the ZFS dataset, and the LINSTOR storage-pool status.
             runbook_url: https://github.com/jseba/homelab/blob/main/omni/piraeus/README.md
         - alert: PiraeusStoragePoolLowSpace
@@ -122,7 +128,8 @@ spec:
         - alert: PiraeusDRBDPeerDisconnected
           expr: |
             group by (namespace, node, name, conn_name, peer_node_id) (
-              drbd_connection_state{job="drbd-reactor",node="talos-yl7-iyo",drbd_connection_state!~"Connected|"} > 0
+              drbd_connection_state{job="drbd-reactor",drbd_connection_state!~"Connected|"} > 0
+                and on (node) linstor_storage_pool_capacity_total_bytes{job="linstor-controller",storage_pool="hgst-zfs"}
             )
           for: 5m
           labels:

@@ -1,0 +1,40 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: authentik-rbac-blueprint
+  namespace: authentik
+data:
+  rbac.yaml: |
+    version: 1
+    metadata:
+      name: Kosmos RBAC and operator roles
+      labels:
+        blueprints.goauthentik.io/instantiate: "true"
+    entries:
+      - id: oidc-operator-pilot-role
+        model: authentik_rbac.role
+        identifiers:
+          name: OIDC Operator Pilot
+        attrs:
+          permissions:
+            - authentik_rbac.access_admin_interface
+
+      # Reconciles only the role assignment on josh_admin (password, email,
+      # groups, and MFA devices remain managed out-of-band by the operator).
+      - model: authentik_core.user
+        identifiers:
+          username: josh_admin
+        attrs:
+          roles:
+            - !KeyOf oidc-operator-pilot-role
+
+      # Retire unused LAB-14 pilot fixtures (idempotent no-op on a fresh DB).
+      - model: authentik_core.user
+        state: absent
+        identifiers:
+          username: grafana_pilot
+
+      - model: authentik_core.group
+        state: absent
+        identifiers:
+          name: Grafana Pilot

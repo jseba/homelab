@@ -129,6 +129,25 @@ class NodePinningAndCapabilityTests(unittest.TestCase):
 
         self.assertEqual(referenced_config_patches, set(MACHINE_PATCHES.values()))
 
+        # Both R740xd boot-RAID storage machines must explicitly pin their
+        # install.diskSelector to the MD RAID1 boot mirror so Omni never
+        # auto-selects a ZFS data drive or single mirror member on reprovision.
+        expected_boot_selector = "'/dev/disk/by-id/md-name-talos:boot' in disk.symlinks"
+        for storage_patch in (
+            "omni/patches/talos-yl7-iyo-config.yaml",
+            "omni/patches/talos-ng8-g89-config.yaml",
+        ):
+            machine_doc = next(
+                m
+                for m in machines
+                if any(p.get("file") == storage_patch for p in (m.get("patches") or []))
+            )
+            self.assertEqual(
+                (machine_doc.get("install") or {}).get("diskSelector"),
+                expected_boot_selector,
+                f"missing boot-RAID install.diskSelector on machine using {storage_patch}",
+            )
+
         # Omni labels on Workers and Machine documents must stay in sync with
         # the Talos KubeNodeConfig labels in their attached patches.
         for group in workers + machines:

@@ -1,8 +1,17 @@
 apiVersion: v1alpha1
+kind: HostnameConfig
+hostname: talos-87f-5l9
+auto: off
+---
+apiVersion: v1alpha1
 kind: KubeNodeConfig
 nodeIP:
   validSubnets:
     - 172.16.0.0/16
+labels:
+  k8s.jseba.dev/storage-vlan-240: "true"
+  k8s.jseba.dev/piraeus: diskless
+  k8s.jseba.dev/prometheus: "true"
 ---
 apiVersion: v1alpha1
 kind: VLANConfig
@@ -11,7 +20,7 @@ parent: r640-uplink
 vlanID: 240
 mtu: 1500
 addresses:
-  - address: 192.168.240.14/28
+  - address: 192.168.240.13/28
 ---
 apiVersion: v1alpha1
 kind: KernelModuleConfig

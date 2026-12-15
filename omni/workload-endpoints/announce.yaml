@@ -8,12 +8,8 @@ spec:
       io.kubernetes.service.namespace: workload-gateway
       io.kubernetes.service.name: cilium-gateway-private-workloads
   nodeSelector:
-    matchExpressions:
-      - key: kubernetes.io/hostname
-        operator: In
-        values:
-          - talos-h5q-d7w
-          - talos-nr3-a2u
+    matchLabels:
+      k8s.jseba.dev/l2-announcer: "true"
   interfaces:
     - "^eno1np0$"
   externalIPs: false

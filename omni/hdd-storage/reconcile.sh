@@ -61,7 +61,7 @@ spec:
         kosmos.local/reconcile-mode: "${mode}"
     spec:
       nodeSelector:
-        kubernetes.io/hostname: talos-ng8-g89
+        k8s.jseba.dev/zfs-pool-kosmos-hdd: "true"
       restartPolicy: Never
       automountServiceAccountToken: false
       hostPID: false

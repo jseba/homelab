@@ -21,14 +21,10 @@ server:
       requiredDuringSchedulingIgnoredDuringExecution:
         nodeSelectorTerms:
           - matchExpressions:
-              - key: kubernetes.io/hostname
+              - key: k8s.jseba.dev/worker-pool
                 operator: In
                 values:
-                  - talos-87f-5l9
-                  - talos-ckb-axc
-                  - talos-h5q-d7w
-                  - talos-nr3-a2u
-                  - talos-x9q-80x
+                  - r640
     podAntiAffinity:
       requiredDuringSchedulingIgnoredDuringExecution:
         - topologyKey: kubernetes.io/hostname

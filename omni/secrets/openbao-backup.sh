@@ -87,7 +87,7 @@ rm "$work/snapshot" "$work/snapshot.check"
 # Explicit paths avoid collecting unrelated files or secret payloads.
 mkdir -p "$work/config"
 paths=(
-  .sops.yaml omni/bootstrap-secrets.json omni/scripts/cluster.sh
+  .sops.yaml omni/cluster.yaml omni/bootstrap-secrets.json omni/scripts/cluster.sh
   omni/secrets/README.md omni/secrets/eso-values.yaml
   omni/secrets/google-stores.yaml omni/secrets/bootstrap-external-secrets.yaml
   omni/secrets/tls-versions.json omni/secrets/openbao-values.yaml

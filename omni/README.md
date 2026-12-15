@@ -1,8 +1,6 @@
 # Omni cluster lifecycle
 
-The pinned Google Secret Manager version of `kosmos-a-omni-template` is the
-desired Omni cluster template; its project and version are recorded in
-[`bootstrap-secrets.json`](bootstrap-secrets.json).
+[`cluster.yaml`](cluster.yaml) is the desired Omni cluster template.
 The `ControlPlane` and `Workers` documents list explicit Omni machine UUIDs.
 Each member has a `Machine` document for install targets, labels and
 machine-specific patches. Keep shared properties in the machine set and
@@ -10,8 +8,43 @@ cluster defaults in `Cluster`. Labels do not allocate machines.
 
 Use the enrolled Omni machine UUID, not an IP address, MAC, or iDRAC service
 tag. Compare it with the [iDRAC inventory](../ansible/idrac-inventory.yml) and
-live `MachineStatus` before adding or replacing a member. Treat UUIDs as
-private hardware identifiers; keep them in the protected template.
+live `MachineStatus` before adding or replacing a member.
+
+## Deterministic hostnames and capability labels
+
+Every node in `kosmos-a` pins its hostname in its machine-scoped Omni patch via
+`HostnameConfig` (`auto: off`), adopting its existing generated name as
+permanent so reprovisioning or wiping `STATE` does not change Kubernetes Node,
+LINSTOR, or bound `local` PV identities:
+
+- Control plane: `talos-rkz-x08` ([`talos-rkz-x08-config.yaml`](patches/talos-rkz-x08-config.yaml))
+- R640 workers: `talos-87f-5l9`, `talos-ckb-axc`, `talos-h5q-d7w`,
+  `talos-nr3-a2u`, `talos-x9q-80x` (pinned in their respective
+  `<hostname>-config.yaml` patches)
+- SSD storage worker: `talos-yl7-iyo` ([`talos-yl7-iyo-config.yaml`](patches/talos-yl7-iyo-config.yaml))
+- HDD storage worker: `talos-ng8-g89` ([`talos-ng8-g89-config.yaml`](patches/talos-ng8-g89-config.yaml))
+
+Capability labels use the `k8s.jseba.dev/` prefix and are declared in both the
+Omni template (`Workers` and `Machine` `labels:`) and Talos `KubeNodeConfig`
+patches (since Omni does not automatically sync `MachineSet`/`MachineSetNode`
+labels to Kubernetes `Node` objects):
+
+| Scope | Label | Meaning |
+| --- | --- | --- |
+| `Workers` (R640) | `k8s.jseba.dev/worker-pool=r640` | General R640 compute worker pool (VictoriaLogs affinity) |
+| `Workers` (R640, `ssd-storage`) | `k8s.jseba.dev/local-path-ssd=true` | Dedicated XFS `/var/mnt/local-path` partition (`local-path-ssd` topology) |
+| `Workers` (`ssd-storage`, `hdd-storage`) | `k8s.jseba.dev/zfs=true` | Node runs the `siderolabs/zfs` extension and ZFS kernel module |
+| `Workers` (`ssd-storage`) | `k8s.jseba.dev/worker-pool=ssd-storage` | R740xd SSD storage worker pool |
+| `Workers` (`hdd-storage`) | `k8s.jseba.dev/worker-pool=hdd-storage` | R740xd HDD storage worker pool |
+| `Machine` (6 VLAN 240 workers) | `k8s.jseba.dev/storage-vlan-240=true` | VLAN 240 (`DRBD_STORAGE`) interface present (Cilium bypass & Piraeus path) |
+| `Machine` (6 Piraeus workers) | `k8s.jseba.dev/piraeus=diskful\|diskless` | Piraeus/LINSTOR satellite membership |
+| `Machine` (2 L2 announcers) | `k8s.jseba.dev/l2-announcer=true` | Cilium L2 Announcement policy target (`private-workloads`) |
+| `Machine` (`talos-87f-5l9`) | `k8s.jseba.dev/prometheus=true` | Prometheus workload placement |
+| `Machine` (`talos-yl7-iyo`) | `k8s.jseba.dev/zfs-pool-r04-hgst=true` | Owner of the `r04-hgst` ZFS pool (`LinstorSatelliteConfiguration`, SSD reconcile) |
+| `Machine` (`talos-ng8-g89`) | `k8s.jseba.dev/zfs-pool-kosmos-hdd=true` | Owner of the `kosmos-hdd` ZFS pool (HDD reconcile & monthly scrub) |
+
+Sync the Omni template and confirm the `k8s.jseba.dev/*` labels are present on
+live Kubernetes `Node` objects before applying label-targeted manifests.
 
 ## Migration from class allocation
 
@@ -246,8 +279,15 @@ immediate parent directory. The local volume plugin does not recreate
 missing volume directories. After maintenance or a reboot, confirm the
 Talos mount and marker before returning a worker to workloads.
 
-To add a worker, verify its dedicated device and marker before adding it
-to both the ConfigMap allowlist and the StorageClass topology.
+To add a worker, verify its dedicated device and marker (`mark-ssd.sh`), then
+ensure it carries `k8s.jseba.dev/local-path-ssd=true` (inherited automatically
+from the R640 and `ssd-storage` `Workers` sets). `local-path-config` uses
+`DEFAULT_PATH_FOR_NON_LISTED_NODES` and relies on `allowedTopologies` plus the
+setup script's XFS and marker verification to guard provisioning. Note that
+`StorageClass.allowedTopologies` is immutable in Kubernetes; switching an
+existing `local-path-ssd` StorageClass to label-based topology requires deleting
+and recreating the `StorageClass` object (existing bound PVs and PVCs are
+unaffected).
 For validation, schedule a disposable RWO filesystem PVC on each added
 node and check that the PV is `local`, its node affinity is correct, and
 data survives a pod remount. Reclaim only the test PVs explicitly; workload
@@ -286,23 +326,25 @@ For `kosmos-a` workload Gateway deployment and recovery, see the
 [Cilium rollout and withdrawal runbook](workload-endpoints/README.md).
 
 Use the pinned development environment, a Google CLI login authorized to read
-the pinned secrets, and a current Omni login for previews. Keep nonsecret
-reusable patches in `omni/patches/`; the template and Cilium render contain
-private values. The exact Cilium Helm render is stored as gzip-compressed bytes
-in `kosmos-a-cilium-render`, pinned in `bootstrap-secrets.json`. The wrapper
-downloads both numeric versions into private staging; do not rerender Cilium
-for routine preview or verification.
+the pinned Cilium render, and a current Omni login for previews. Keep the
+cluster template in [`cluster.yaml`](cluster.yaml) and nonsecret reusable
+patches in `omni/patches/`. The exact Cilium Helm render contains generated
+Hubble/CA TLS `Secret` keys and is stored as gzip-compressed bytes in
+`kosmos-a-cilium-render`, pinned in [`bootstrap-secrets.json`](bootstrap-secrets.json).
+The wrapper stages `cluster.yaml`, `omni/patches/`, and the pinned Cilium render
+into a private temporary directory; do not rerender Cilium for routine preview
+or verification.
 
-To update either artifact, use an encrypted workstation and a private directory
+To update `kosmos-a-cilium-render`, use an encrypted workstation and a private directory
 (`umask 077`, directory mode 0700, xtrace disabled, cleanup on exit). Download
 the currently pinned numeric version with `gcloud secrets versions access`
 using the explicit project and `--out-file`, then decompress it there. Edit
 the plaintext privately, compress with `gzip -n`, and upload with `gcloud
 secrets versions add` using `--project` and `--data-file`. Read back the new
 numeric version to a separate private file and compare decompressed bytes
-with `cmp -s`. Change the local decimal version pin, then review the resulting
-preview before committing the pin; never use `latest`. Do not expose plaintext
-or preview output.
+with `cmp -s`. Change the local decimal version pin in `bootstrap-secrets.json`,
+then review the resulting preview before committing the pin; never use `latest`.
+Do not expose plaintext Cilium render or preview output.
 Retain previous Google versions and protected copies for rollback. If Google
 is unreachable, recover using the pre-cutover commit and offline age identities,
 not an automatic fallback.
@@ -314,10 +356,10 @@ just omni-cluster your-omni-context apply
 just omni-cluster your-omni-context verify
 ```
 
-`validate` downloads the pinned artifacts and validates the template without
-contacting the Omni server. `preview` shows the native Omni diff and any
-migration blockers. `verify` checks the persisted template and reports cluster
-status without waiting.
+`validate` stages `cluster.yaml` with the pinned Cilium render and validates the
+template without contacting the Omni server. `preview` shows the native Omni diff
+and any migration blockers. `verify` checks the persisted template and reports
+cluster status without waiting.
 
 `apply` requires a review of the diff and typing `apply`. It revalidates the
 staged template and live diff before sync, ignoring only timestamps generated

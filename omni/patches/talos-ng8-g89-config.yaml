@@ -1,0 +1,9 @@
+apiVersion: v1alpha1
+kind: HostnameConfig
+hostname: talos-ng8-g89
+auto: off
+---
+apiVersion: v1alpha1
+kind: KubeNodeConfig
+labels:
+  k8s.jseba.dev/zfs-pool-kosmos-hdd: "true"

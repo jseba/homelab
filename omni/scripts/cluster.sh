@@ -25,20 +25,18 @@ trap 'rm -r -- "$work"' EXIT
 cli=(omnictl --context "$context")
 
 stage_template() {
-    local stage=$1 project template_version cilium_version cilium
+    local stage=$1 project cilium_version cilium
     project=$(jq -er '.project_id | select(type == "string" and length > 0)' "$omni_dir/bootstrap-secrets.json")
-    template_version=$(jq -er '.cluster_template_version | select(type == "string" and test("^[1-9][0-9]*$"))' "$omni_dir/bootstrap-secrets.json")
     cilium_version=$(jq -er '.cilium_render_version | select(type == "string" and test("^[1-9][0-9]*$"))' "$omni_dir/bootstrap-secrets.json")
     mkdir -p "$stage/omni"
+    cp "$omni_dir/cluster.yaml" "$stage/cluster.yaml"
+    [[ -s "$stage/cluster.yaml" ]] || { echo "Empty cluster template." >&2; return 1; }
     cp -R "$omni_dir/patches" "$stage/omni/patches"
     cilium="$stage/omni/patches/cilium"
     if [[ -e "$cilium/rendered.yaml" || -L "$cilium/rendered.yaml" ]]; then
         echo "Local Cilium render collides with the pinned render; refusing to choose." >&2
         return 1
     fi
-    gcloud secrets versions access "$template_version" --project="$project" --secret=kosmos-a-omni-template --out-file="$stage/template.gz" >/dev/null
-    gzip -dc "$stage/template.gz" > "$stage/cluster.yaml"
-    [[ -s "$stage/cluster.yaml" ]] || { echo "Empty cluster template." >&2; return 1; }
     gcloud secrets versions access "$cilium_version" --project="$project" --secret=kosmos-a-cilium-render --out-file="$stage/cilium.gz" >/dev/null
     gzip -dc "$stage/cilium.gz" > "$cilium/rendered.yaml"
     [[ -s "$cilium/rendered.yaml" ]] || { echo "Empty Cilium render." >&2; return 1; }

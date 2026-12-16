@@ -116,16 +116,42 @@ class NodePinningAndCapabilityTests(unittest.TestCase):
         workers = [d for d in cluster_docs if d.get("kind") == "Workers"]
         self.assertEqual(len(machines), len(MACHINE_PATCHES))
 
-        # Every file reference (except the GSM-staged Cilium render) must exist.
+        # Every Workers set has exactly one consolidated <worker-name>-config.yaml
+        # patch, and every Machine has exactly one consolidated <hostname>-config.yaml
+        # patch (no inline patches or scattered fragments).
+        expected_worker_patches = {
+            "workers": "omni/patches/workers-config.yaml",
+            "ssd-storage": "omni/patches/ssd-storage-config.yaml",
+            "hdd-storage": "omni/patches/hdd-storage-config.yaml",
+        }
+        for w in workers:
+            wname = w.get("name", "workers")
+            wpatches = w.get("patches") or []
+            self.assertEqual(
+                wpatches,
+                [{"file": expected_worker_patches[wname]}],
+                f"Workers '{wname}' must reference only its consolidated config patch",
+            )
+
         referenced_config_patches = set()
+        for m in machines:
+            mpatches = m.get("patches") or []
+            self.assertEqual(
+                len(mpatches),
+                1,
+                f"Machine {m.get('name')} must reference exactly one consolidated config patch",
+            )
+            fpath = mpatches[0].get("file")
+            self.assertIsNotNone(fpath, f"Machine {m.get('name')} must use a file patch, not inline")
+            self.assertTrue((ROOT / fpath).is_file(), f"missing patch file: {fpath}")
+            self.assertTrue(fpath.endswith("-config.yaml"), f"unexpected machine patch name: {fpath}")
+            referenced_config_patches.add(ROOT / fpath)
+
         for doc in cluster_docs:
             for patch in doc.get("patches") or []:
                 fpath = patch.get("file")
-                if not fpath:
-                    continue
-                self.assertTrue((ROOT / fpath).is_file(), f"missing patch file: {fpath}")
-                if fpath.endswith("-config.yaml"):
-                    referenced_config_patches.add(ROOT / fpath)
+                if fpath:
+                    self.assertTrue((ROOT / fpath).is_file(), f"missing patch file: {fpath}")
 
         self.assertEqual(referenced_config_patches, set(MACHINE_PATCHES.values()))
 
@@ -228,9 +254,7 @@ class NodePinningAndCapabilityTests(unittest.TestCase):
                     tmp / "worker.yaml",
                     [
                         PATCHES / "hypervisor-users.yaml",
-                        PATCHES / "r640-worker-storage.yaml",
-                        PATCHES / "r640-worker-network.yaml",
-                        PATCHES / "r640-worker-labels.yaml",
+                        PATCHES / "workers-config.yaml",
                         PATCHES / "talos-87f-5l9-config.yaml",
                     ],
                     {
@@ -246,9 +270,7 @@ class NodePinningAndCapabilityTests(unittest.TestCase):
                     tmp / "worker.yaml",
                     [
                         PATCHES / "hypervisor-users.yaml",
-                        PATCHES / "r640-worker-storage.yaml",
-                        PATCHES / "r640-worker-network.yaml",
-                        PATCHES / "r640-worker-labels.yaml",
+                        PATCHES / "workers-config.yaml",
                         PATCHES / "talos-h5q-d7w-config.yaml",
                     ],
                     {
@@ -264,9 +286,7 @@ class NodePinningAndCapabilityTests(unittest.TestCase):
                     tmp / "worker.yaml",
                     [
                         PATCHES / "hypervisor-users.yaml",
-                        PATCHES / "r740xd-ssd-storage-worker.yaml",
-                        PATCHES / "r740xd-ssd-storage-labels.yaml",
-                        PATCHES / "talos-pju-r04-memory.yaml",
+                        PATCHES / "ssd-storage-config.yaml",
                         PATCHES / "talos-yl7-iyo-config.yaml",
                     ],
                     {
@@ -283,8 +303,7 @@ class NodePinningAndCapabilityTests(unittest.TestCase):
                     tmp / "worker.yaml",
                     [
                         PATCHES / "hypervisor-users.yaml",
-                        PATCHES / "r740xd-hdd-storage-labels.yaml",
-                        PATCHES / "idrac-4G0ZJ93-boot-raid.yaml",
+                        PATCHES / "hdd-storage-config.yaml",
                         PATCHES / "talos-ng8-g89-config.yaml",
                     ],
                     {
@@ -319,3 +338,16 @@ class NodePinningAndCapabilityTests(unittest.TestCase):
                 if expected_labels:
                     kube_doc = next(d for d in docs if d.get("kind") == "KubeNodeConfig")
                     self.assertEqual(kube_doc.get("labels"), expected_labels)
+
+                if hostname == "talos-yl7-iyo":
+                    zfs_mod = next(
+                        d for d in docs if d.get("kind") == "KernelModuleConfig" and d.get("name") == "zfs"
+                    )
+                    self.assertEqual(zfs_mod.get("parameters"), ["zfs_arc_max=34359738368"])
+                    kubelet_doc = next(d for d in docs if d.get("kind") == "KubeletConfig")
+                    self.assertEqual(kubelet_doc["config"]["systemReserved"]["memory"], "36Gi")
+                    raid_doc = next(d for d in docs if d.get("kind") == "RAIDArrayConfig")
+                    self.assertEqual(raid_doc.get("name"), "boot")
+                elif hostname == "talos-ng8-g89":
+                    raid_doc = next(d for d in docs if d.get("kind") == "RAIDArrayConfig")
+                    self.assertEqual(raid_doc.get("name"), "boot")

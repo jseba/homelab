@@ -450,10 +450,10 @@ partition table; those nodes appeared stale. No MD arrays were active. The
 excluded Toshiba bays 18–19 were not probed. GRML was used only for this
 read-only inspection, not for provisioning.
 
-The [machine-scoped Talos patch](../omni/patches/idrac-8ZP4N83-boot-raid.yaml)
-uses `RAIDArrayConfig` to select the two whole disks by exact WWID, create
-one RAID1 named `boot` with **MD metadata 1.0**, and load the `raid1` kernel
-module via `KernelModuleConfig`. The [Talos v1.14 boot design][talos-raid-boot]
+The `RAIDArrayConfig` document in [`talos-yl7-iyo-config.yaml`](../omni/patches/talos-yl7-iyo-config.yaml)
+selects the two whole disks by exact WWID and creates one RAID1 named `boot`
+with **MD metadata 1.0** (paired with `KernelModuleConfig` for `raid1` in
+[`ssd-storage-config.yaml`](../omni/patches/ssd-storage-config.yaml)). The [Talos v1.14 boot design][talos-raid-boot]
 places the MD superblocks at the end of the members so UEFI can see the GPT
 and EFI partition at the front. Do not prepartition the members, create
 independent ESPs, or substitute MD metadata 1.2. The installer writes one
@@ -535,8 +535,9 @@ without a cache file. Root and `linstor` parent datasets do not mount;
 LINSTOR creates the zvols. The parent datasets inherit `compression=lz4`
 and `sync=standard`. Keep DRBD data and metadata flushes enabled.
 
-The [r04 memory patch](../omni/patches/talos-pju-r04-memory.yaml) belongs to
-this machine only. It caps ARC at 32 GiB when the ZFS module loads and sets
+The ZFS ARC and kubelet memory reservation documents in
+[`talos-yl7-iyo-config.yaml`](../omni/patches/talos-yl7-iyo-config.yaml) belong to
+this machine only. They cap ARC at 32 GiB when the ZFS module loads and set
 the kubelet's `systemReserved.memory` to 36 GiB (ARC plus 4 GiB for other
 host memory). This reservation reduces Pod allocatable memory; it does not
 pin ARC pages. After applying the patch and rebooting in a maintenance

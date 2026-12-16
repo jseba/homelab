@@ -39,9 +39,7 @@ labels:
     k8s.jseba.dev/worker-pool: r640
     k8s.jseba.dev/local-path-ssd: "true"
 patches:
-    - file: omni/patches/r640-worker-storage.yaml
-    - file: omni/patches/r640-worker-network.yaml
-    - file: omni/patches/r640-worker-labels.yaml
+    - file: omni/patches/workers-config.yaml
 ---
 kind: Workers
 name: ssd-storage
@@ -58,18 +56,7 @@ labels:
     k8s.jseba.dev/local-path-ssd: "true"
     k8s.jseba.dev/zfs: "true"
 patches:
-    - file: omni/patches/r740xd-ssd-storage-worker.yaml
-    - name: r740xd-ssd-storage-worker-boot-raid
-      inline:
-        apiVersion: v1alpha1
-        kind: RAIDArrayConfig
-        name: boot
-        level: raid1
-        metadata: "1.0"
-        provisioning:
-            volumeSelector:
-                match: disk.wwid in ["naa.55cd2e404c15f707", "naa.55cd2e404c17fbc0"]
-    - file: omni/patches/r740xd-ssd-storage-labels.yaml
+    - file: omni/patches/ssd-storage-config.yaml
 ---
 kind: Machine
 name: 4c4c4544-0056-4e10-804e-b1c04f353433
@@ -128,7 +115,6 @@ labels:
 install:
     diskSelector: '''/dev/disk/by-id/md-name-talos:boot'' in disk.symlinks'
 patches:
-    - file: omni/patches/talos-pju-r04-memory.yaml
     - file: omni/patches/talos-yl7-iyo-config.yaml
 ---
 kind: Workers
@@ -145,12 +131,7 @@ labels:
     k8s.jseba.dev/worker-pool: hdd-storage
     k8s.jseba.dev/zfs: "true"
 patches:
-    - name: hdd-storage-zfs
-      inline:
-        apiVersion: v1alpha1
-        kind: KernelModuleConfig
-        name: zfs
-    - file: omni/patches/r740xd-hdd-storage-labels.yaml
+    - file: omni/patches/hdd-storage-config.yaml
 ---
 kind: Machine
 name: 4c4c4544-0047-3010-805a-b4c04f4a3933
@@ -159,5 +140,4 @@ labels:
 install:
     diskSelector: '''/dev/disk/by-id/md-name-talos:boot'' in disk.symlinks'
 patches:
-    - file: omni/patches/idrac-4G0ZJ93-boot-raid.yaml
     - file: omni/patches/talos-ng8-g89-config.yaml

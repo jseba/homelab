@@ -51,3 +51,71 @@ spec:
           selector:
             matchLabels:
               kubernetes.io/metadata.name: workload-endpoint-pilot
+    - name: pilot-https
+      protocol: HTTPS
+      port: 443
+      hostname: pilot.apps.jseba.dev
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: pilot-tls
+      allowedRoutes:
+        kinds:
+          - kind: HTTPRoute
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: workload-endpoint-pilot
+    - name: authentik-https
+      protocol: HTTPS
+      port: 443
+      hostname: sso.jseba-auth.dev
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: authentik-tls
+      allowedRoutes:
+        kinds:
+          - kind: HTTPRoute
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: authentik
+    - name: grafana-https
+      protocol: HTTPS
+      port: 443
+      hostname: grafana.apps.jseba.dev
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: grafana-tls
+      allowedRoutes:
+        kinds:
+          - kind: HTTPRoute
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+    - name: nautobot-https
+      protocol: HTTPS
+      port: 443
+      hostname: nautobot.apps.jseba.dev
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: nautobot-tls
+      allowedRoutes:
+        kinds:
+          - kind: HTTPRoute
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: nautobot

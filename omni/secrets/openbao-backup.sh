@@ -126,7 +126,7 @@ paths=(
   omni/workload-endpoints/https/cloud-dns-policy.yaml
   omni/workload-endpoints/https/acme-accounts.yaml
   omni/workload-endpoints/https/issuers.yaml omni/workload-endpoints/https/certificate-staging.yaml
-  omni/workload-endpoints/https/certificate.yaml omni/workload-endpoints/https/gateway-listener.yaml
+  omni/workload-endpoints/https/certificate.yaml
   omni/workload-endpoints/https/route.yaml
   omni/workload-endpoints/dns/rbac.yaml omni/workload-endpoints/dns/wif.yaml
   omni/workload-endpoints/dns/deployment.yaml
@@ -144,7 +144,7 @@ paths=(
   omni/nautobot/redis.yaml omni/nautobot/network-policy.yaml omni/nautobot/values.yaml
   omni/nautobot/image/Dockerfile omni/nautobot/image/requirements.txt
   omni/nautobot/edge/issuers.yaml omni/nautobot/edge/certificate-staging.yaml
-  omni/nautobot/edge/certificate.yaml omni/nautobot/edge/gateway-listener.yaml
+  omni/nautobot/edge/certificate.yaml
   omni/nautobot/edge/route.yaml
   omni/nautobot/monitoring/kustomization.yaml omni/nautobot/monitoring/cnpg-metrics.yaml
   omni/nautobot/monitoring/https-check.yaml omni/nautobot/monitoring/check.py

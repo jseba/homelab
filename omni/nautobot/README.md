@@ -308,7 +308,7 @@ Nautobot is planned as an internal-only LAN HTTPS endpoint on the shared private
 | --- | --- |
 | Canonical origin | `https://nautobot.apps.jseba.dev` |
 | Shared Gateway & VIP | `workload-gateway/private-workloads` at `172.16.80.17` (L2 announced on `eno1np0`) |
-| Gateway listener | `nautobot-https` (HTTPS `443`, `Terminate`, Secret `workload-gateway/nautobot-tls`, `HTTPRoute` allowed only from namespace `nautobot`, `--field-manager=nautobot-https`) |
+| Gateway listener | `nautobot-https` in [omni/workload-endpoints/gateway.yaml](../workload-endpoints/gateway.yaml) (HTTPS `443`, `Terminate`, Secret `workload-gateway/nautobot-tls`, `HTTPRoute` allowed only from namespace `nautobot`) |
 | Public DNS-01 zone | `apps.jseba.dev.` (`kosmos-workload-apps` in `project-1ddac4e9-eb29-4bf1-b5b`) |
 | ACME Issuers & keys | Namespaced `workload-gateway/nautobot-lets-encrypt-staging` and `workload-gateway/nautobot-lets-encrypt`, reusing `kosmos-pilot-acme` WIF and pre-provisioned RSA-3072 account Secrets (`pilot-lets-encrypt-staging-account` / `pilot-lets-encrypt-account`, `disableAccountKeyGeneration: true`), issuing RSA-3072 leaves |
 | DNS-01 challenge path | Direct TXT record at `_acme-challenge.nautobot.apps.jseba.dev` in `kosmos-workload-apps` (no Cloudflare CNAME delegation or `cnameStrategy: Follow` required because `nautobot.apps.jseba.dev` sits directly under the NS-delegated `apps.jseba.dev` zone) |
@@ -482,11 +482,11 @@ kubectl --context sebalabs-kosmos-a -n nautobot port-forward \
    k -n workload-gateway wait --for=condition=Ready certificate/nautobot --timeout=300s
    ```
 
-2. Attach listener `nautobot-https` ([edge/gateway-listener.yaml](edge/gateway-listener.yaml)) to `workload-gateway/private-workloads` with dedicated field manager `nautobot-https`, then apply [edge/route.yaml](edge/route.yaml) (`CiliumNetworkPolicy/nautobot-gateway-ingress` + `HTTPRoute/nautobot`):
+2. Reconcile the consolidated [shared Gateway](../workload-endpoints/gateway.yaml) (which includes `nautobot-https`), then apply [edge/route.yaml](edge/route.yaml) (`CiliumNetworkPolicy/nautobot-gateway-ingress` + `HTTPRoute/nautobot`):
 
    ```bash
-   k apply --server-side --field-manager=nautobot-https --dry-run=server -f omni/nautobot/edge/gateway-listener.yaml
-   k apply --server-side --field-manager=nautobot-https -f omni/nautobot/edge/gateway-listener.yaml
+   k apply --server-side --dry-run=server -f omni/workload-endpoints/gateway.yaml
+   k apply --server-side -f omni/workload-endpoints/gateway.yaml
    k apply --server-side --field-manager=kosmos-nautobot --dry-run=server -f omni/nautobot/edge/route.yaml
    k apply --server-side --field-manager=kosmos-nautobot -f omni/nautobot/edge/route.yaml
    ```

@@ -192,7 +192,7 @@ fi
 if [[ "$action" == "preview" ]]; then
   apply_ssa --dry-run=server -f "$source_dir/namespaces.yaml"
   k apply --server-side --dry-run=server -f "$repo_root/omni/workload-endpoints/https/cloud-dns-policy.yaml"
-  k apply --server-side --field-manager=nautobot-https --dry-run=server -f "$source_dir/edge/gateway-listener.yaml"
+  k apply --server-side --dry-run=server -f "$repo_root/omni/workload-endpoints/gateway.yaml"
 
   if k get namespace nautobot >/dev/null 2>&1; then
     apply_ssa --dry-run=server "${eso_files[@]}"
@@ -260,7 +260,7 @@ k apply --server-side -f "$source_dir/edge/issuers.yaml" -f "$source_dir/edge/ce
 k -n workload-gateway wait --for=condition=Ready certificate/nautobot-staging --timeout=300s
 k apply --server-side -f "$source_dir/edge/certificate.yaml"
 k -n workload-gateway wait --for=condition=Ready certificate/nautobot --timeout=300s
-k apply --server-side --field-manager=nautobot-https -f "$source_dir/edge/gateway-listener.yaml"
+k apply --server-side -f "$repo_root/omni/workload-endpoints/gateway.yaml"
 apply_ssa -f "$source_dir/edge/route.yaml"
 
 apply_ssa -k "$source_dir/monitoring"

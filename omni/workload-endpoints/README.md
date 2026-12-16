@@ -154,12 +154,14 @@ generate its default RSA 2048 account keys.
      | grep -E 'Issuer:|Public Key Algorithm:|Public-Key:|DNS:'
    ```
 
-4. Apply the HTTPS listener with its dedicated field manager to preserve
-   the existing HTTP listener. Apply the route and verify the Gateway
-   listener is Programmed and the route is Accepted with ResolvedRefs.
+4. Ensure the consolidated [Gateway manifest](gateway.yaml) is applied (it
+   declares all listeners on `private-workloads` under one field manager so
+   reconciliation never drops sibling listeners). Apply the route and verify
+   the Gateway listener is Programmed and the route is Accepted with
+   ResolvedRefs.
 
    ```sh
-   kubectl_kosmos apply --server-side --field-manager=pilot-https -f https/gateway-listener.yaml
+   kubectl_kosmos apply --server-side -f gateway.yaml
    kubectl_kosmos apply --server-side -f https/route.yaml
    curl --fail --max-time 5 --interface 172.16.8.29 \
      --resolve pilot.apps.jseba.dev:443:172.16.80.17 https://pilot.apps.jseba.dev/

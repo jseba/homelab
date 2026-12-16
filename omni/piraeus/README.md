@@ -39,33 +39,38 @@ is reclaimed and recreate it when the next claim is provisioned.
    k -n piraeus-datastore rollout status deploy/piraeus-operator-gencert --timeout=120s
    ```
 
-3. Provision `linstor-controller-internal-tls` and
-   `linstor-satellite-internal-tls` in `piraeus-datastore` according to the
-   [upstream OpenSSL procedure](https://piraeus.io/docs/v2.12.1/how-to/internal-tls/#provision-keys-and-certificates-using-openssl).
-   Use a dedicated CA and private workspace, never commit keys, and do not
-   overwrite live secrets on a redeploy. Before expiry, rotate the pair
-   together using the same CA, or replace the CA and both certs in one
-   coordinated maintenance window. This TLS protects controller-to-satellite
-   traffic; the DRBD payload uses the isolated VLAN, not those TLS sessions.
+3. Sync `linstor-controller-internal-tls` and
+   `linstor-satellite-internal-tls` into `piraeus-datastore` via
+   `just tofu-gcp apply` (from `tofu/gcp/linstor-*-internal-tls.sops.json`) and
+   `omni/secrets/bootstrap-external-secrets.yaml` (tracking GSM `version: active`).
+   For initial generation or rotation, follow the
+   [upstream OpenSSL procedure](https://piraeus.io/docs/v2.12.1/how-to/internal-tls/#provision-keys-and-certificates-using-openssl)
+   in a private workspace, encrypt the verified pair with
+   `just gcp-encrypt-secret linstor-controller ...` / `linstor-satellite ...`,
+   and apply with `just tofu-gcp apply`. Never commit plaintext keys. Before
+   expiry, rotate the pair together using the same CA, or replace the CA and
+   both certs in one coordinated maintenance window. This TLS protects
+   controller-to-satellite traffic; the DRBD payload uses the isolated VLAN, not
+   those TLS sessions.
 4. Preview and then apply `cluster.yaml` with `k apply --server-side -f`.
    Confirm the selected satellites are Online over SSL and `hgst-zfs` is
    present only on the owner. Verify the backend from the owner satellite
    with `zfs list -o name,available,mountpoint r04-hgst/linstor`.
-5. List the LINSTOR interfaces. Register each VLAN IP under the `storage`
-   name only if the interface is absent. Do not replace the operator-managed
-   `default-ipv4` control addresses. If `storage` already exists with a
-   different IP, stop and investigate.
+5. Reconcile the LINSTOR `storage` VLAN 240 interfaces with
+   [`storage-interfaces.yaml`](storage-interfaces.yaml), then apply
+   [`storage-path.yaml`](storage-path.yaml). The reconciliation Job waits for
+   every configured satellite to be `ONLINE`, registers missing `storage`
+   interfaces without touching the operator-managed `default-ipv4` control
+   addresses, leaves matching interfaces unchanged, and fails without
+   overwriting if `storage` already exists with a different IP or if an
+   unconfigured satellite is present.
 
    ```sh
-   l node interface list talos-yl7-iyo
-   l node interface list talos-x9q-80x
-   l node interface create talos-yl7-iyo storage 192.168.240.10
-   l node interface create talos-x9q-80x storage 192.168.240.11
-   l node interface create talos-h5q-d7w storage 192.168.240.12
-   l node interface create talos-87f-5l9 storage 192.168.240.13
-   l node interface create talos-ckb-axc storage 192.168.240.14
-   l node interface create talos-ng8-g89 storage 192.168.240.8
-   l node interface create talos-nr3-a2u storage 192.168.240.9
+   k -n piraeus-datastore delete job/linstor-storage-interfaces --ignore-not-found
+   k apply --server-side --dry-run=server -f omni/piraeus/storage-interfaces.yaml
+   k apply --server-side -f omni/piraeus/storage-interfaces.yaml
+   k -n piraeus-datastore wait --for=condition=Complete job/linstor-storage-interfaces --timeout=180s
+   k -n piraeus-datastore logs job/linstor-storage-interfaces
    k apply --server-side -f omni/piraeus/storage-path.yaml
    k wait --for=condition=Configured linstornodeconnection/storage-vlan-240 --timeout=60s
    l node-connection list-properties talos-yl7-iyo talos-x9q-80x
@@ -105,11 +110,12 @@ temporary class and mount it in a pod pinned to a diskless worker with
 
 ## Add diskless clients
 
-After the [network rollout](../README.md#storage-vlan-on-workers), apply
-`cluster.yaml`. For each new worker, wait for its `LinstorSatellite` to be
-`Configured`, its CSI node Pod to be Ready, and `linstor node list` to
+After the [network rollout](../README.md#storage-vlan-on-workers), add the new
+worker's VLAN 240 IP to [`storage-interfaces.yaml`](storage-interfaces.yaml)
+and apply `cluster.yaml`. For each new worker, wait for its `LinstorSatellite`
+to be `Configured`, its CSI node Pod to be Ready, and `linstor node list` to
 show the satellite Online over SSL. Confirm it has only the diskless pool.
-Register its `storage` interface as in step 5, then apply `storage-path.yaml`.
+Run the interface reconciliation Job as in step 5, then apply `storage-path.yaml`.
 Verify the new paths before using a PVC. No change to `piraeus-hgst` is needed.
 
 Run the [disposable PVC check](#verify-storage) on each new worker.

@@ -29,35 +29,23 @@ publication and workload onboarding for the HTTPS stage.
      crd/httproutes.gateway.networking.k8s.io
    ```
 
-3. Render the Cilium 1.20.5 chart with the base values and the
-   [workload endpoint overlay](../cilium/workload-endpoints-values.yaml).
+3. Gateway API, L2 announcements, Envoy bpffs mounts, Hubble `cronJob` certgen,
+   VLAN 240 bypass, and Prometheus metrics are consolidated into
+   [`omni/cilium/values.yaml`](../cilium/values.yaml) and pinned in
+   [`omni/cilium/chart.lock`](../cilium/chart.lock). Regenerate the in-tree
+   Gateway API CRDs and non-secret Cilium manifest with:
 
    ```sh
-   # Run from the repo root in a private staging environment.
-   umask 077
-   helm template cilium cilium --repo https://helm.cilium.io --version 1.20.5 \
-     --namespace kube-system --kube-version 1.36.6 \
-     --api-versions gateway.networking.k8s.io/v1/GatewayClass \
-     -f omni/cilium/values.yaml -f omni/cilium/workload-endpoints-values.yaml \
-     > candidate.yaml
+   bash omni/cilium/render.sh
    ```
 
-   Use the chart render to identify the intended ConfigMap and RBAC changes.
-   Reconcile those changes against the pinned render, preserving its existing
-   Secret data, deployment settings and unrelated objects. The chart generates
-   fresh CA material during an offline render. The rollout delta consists of
-   the Cilium ConfigMap, two ClusterRoles, four namespaced RBAC objects and
-   the Envoy DaemonSet. Envoy needs a read-only mount of the existing Talos
-   BPF filesystem to open conntrack and ipcache maps.
-   Review the full affected objects with `kubectl_kosmos diff --server-side
-   --field-manager=talos -f changes.yaml`. Use the existing Talos field
-   manager so the review reflects bootstrap ownership. Preserve the live
-   Omni ownership annotations on existing objects. Update the protected
-   pin through the [Omni procedure](../README.md#validate-preview-apply-verify),
-   retaining the previous pin. The existing Cilium manifest is a one-time
-   bootstrap input. If the live objects have yet to converge after template
-   sync, apply the reviewed objects with `kubectl_kosmos apply --server-side
-   --field-manager=talos -f changes.yaml`.
+   Because `hubble.tls.auto.method` is `cronJob`, the rendered manifest contains
+   zero `Secret` resources or private keys. On a fresh bootstrap, Omni applies
+   the Gateway API CRDs and Cilium manifest automatically from
+   [`omni/cluster.yaml`](../cluster.yaml). On an existing cluster where the
+   one-time bootstrap manifest has already run, review live differences with
+   `kubectl_kosmos diff --server-side --field-manager=talos -f omni/patches/cilium/rendered.yaml`
+   and apply reviewed updates with `--server-side --field-manager=talos`.
 4. Restart the Cilium operator and roll the Cilium agents through the
    DaemonSet strategy in the maintenance window. While `talos-ng8-g89`
    remains off, verify each of the seven active nodes has a Ready Cilium pod

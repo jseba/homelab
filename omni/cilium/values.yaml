@@ -11,12 +11,18 @@ MTU: 1500
 kubeProxyReplacement: true
 k8sServiceHost: localhost
 k8sServicePort: 7445
+# Exclude VLAN 240 storage interfaces from Cilium native devices while keeping
+# uplink auto-detection and bypassing BPF filtering on VLAN 240 from first boot.
+devices: "!ens6f1np1.240 !eno1np0.240"
+forceDeviceDetection: true
 bpf:
   datapathMode: veth
   masquerade: false
   root: /sys/fs/bpf
   autoMount:
     enabled: false
+  vlanBypass:
+    - 240
 cgroup:
   hostRoot: /sys/fs/cgroup
   autoMount:
@@ -30,11 +36,42 @@ loadBalancer:
 bgpControlPlane:
   enabled: false
 l2announcements:
-  enabled: false
+  enabled: true
+gatewayAPI:
+  enabled: true
+  gatewayClass:
+    create: false
+envoy:
+  # Talos mounts bpffs. With bpf.autoMount disabled, the chart omits
+  # the mount from standalone Envoy unless it is supplied explicitly.
+  extraHostPathMounts:
+    - name: bpf-maps
+      hostPath: /sys/fs/bpf
+      hostPathType: Directory
+      mountPath: /sys/fs/bpf
+      mountPropagation: HostToContainer
+      readOnly: true
+# Leave headroom above the chart defaults for L2 announcement leases.
+k8sClientRateLimit:
+  qps: 20
+  burst: 40
 enableIPv4BIGTCP: false
 enableIPv6BIGTCP: false
+hubble:
+  enabled: true
+  tls:
+    enabled: true
+    auto:
+      # Generate and rotate cilium-ca and hubble-server-certs in-cluster via
+      # cilium-certgen so rendered manifests contain zero private keys or Secrets.
+      enabled: true
+      method: cronJob
+prometheus:
+  enabled: true
 operator:
-  # Preserve chart defaults and allow the host-network operator during the cutover cordon.
+  prometheus:
+    enabled: true
+  # Preserve chart defaults and allow the host-network operator during bootstrap/cutover.
   tolerations:
     - {key: node-role.kubernetes.io/control-plane, operator: Exists}
     - {key: node-role.kubernetes.io/master, operator: Exists}

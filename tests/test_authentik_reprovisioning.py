@@ -109,3 +109,114 @@ class AuthentikReprovisioningBoundaryTests(unittest.TestCase):
         self.assertEqual(imports, ["system_settings"])
 
         self.assertFalse((TOFU_AUTHENTIK / "removed.tf").exists())
+
+    def test_oidc_secrets_published_to_openbao_and_synced_via_eso(self):
+        # 1. OpenBao root defines dedicated oidc KV v2 mount (cas_required = false) while preserving kv CAS.
+        ob_main = (ROOT / "tofu/openbao/main.tf").read_text(encoding="utf-8")
+        self.assertIn('resource "vault_mount" "oidc"', ob_main)
+        self.assertIn('path    = "oidc"', ob_main)
+        self.assertRegex(
+            ob_main,
+            r'resource\s+"vault_kv_secret_backend_v2"\s+"config"\s*\{[^}]*cas_required\s*=\s*true',
+        )
+        self.assertRegex(
+            ob_main,
+            r'resource\s+"vault_kv_secret_backend_v2"\s+"oidc_config"\s*\{[^}]*cas_required\s*=\s*false',
+        )
+
+        # 2. OpenBao policies grant authentik-tofu write only on oidc/* and scoped ESO readers per app.
+        ob_pol = (ROOT / "tofu/openbao/policies.tf").read_text(encoding="utf-8")
+        self.assertIn('eso-openbao-monitoring = {', ob_pol)
+        self.assertIn('eso-openbao-nautobot = {', ob_pol)
+        self.assertIn('path "oidc/data/*"', ob_pol)
+        self.assertIn('path "oidc/metadata/*"', ob_pol)
+
+        # 3. tofu/authentik publishes Grafana and Nautobot OIDC client secrets to OpenBao oidc/ mount.
+        grafana_tf = (TOFU_AUTHENTIK / "grafana-pilot.tf").read_text(encoding="utf-8")
+        self.assertIn('resource "vault_kv_secret_v2" "grafana_pilot_oidc"', grafana_tf)
+        self.assertIn('mount               = "oidc"', grafana_tf)
+        self.assertIn('name                = "grafana"', grafana_tf)
+
+        nautobot_tf = (TOFU_AUTHENTIK / "nautobot.tf").read_text(encoding="utf-8")
+        self.assertIn('resource "vault_kv_secret_v2" "nautobot_oidc"', nautobot_tf)
+        self.assertIn('mount               = "oidc"', nautobot_tf)
+        self.assertIn('name                = "nautobot"', nautobot_tf)
+
+        tofu_sh = (TOFU_AUTHENTIK / "tofu.sh").read_text(encoding="utf-8")
+        common_sh = (ROOT / "tofu/lib/tofu-common.sh").read_text(encoding="utf-8")
+        self.assertIn("tofu_openbao_login_k8s", tofu_sh)
+        self.assertIn('export VAULT_TOKEN="$TOFU_BAO_TOKEN"', common_sh)
+        self.assertIn("VAULT_TOKEN", common_sh.split("tofu_common_cleanup()", 1)[1].split("tofu_common_init()", 1)[0])
+        for script in (TOFU_AUTHENTIK / "tofu.sh", ROOT / "tofu/lib/tofu-common.sh"):
+            res = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True, timeout=5)
+            self.assertEqual(res.returncode, 0, res.stderr)
+
+        # 4. openbao-trust.yaml distributes openbao-ca to monitoring and nautobot.
+        pinned_ca = (ROOT / "omni/secrets/openbao-ca.pem").read_text(encoding="utf-8").strip()
+        res_trust = subprocess.run(
+            ["yq", "eval-all", "-o=json", "[.]", str(ROOT / "omni/secrets/openbao-trust.yaml")],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=5,
+        )
+        trust_by_ns = {
+            (d["metadata"]["namespace"], d["metadata"]["name"]): d["data"]["ca.crt"].strip()
+            for d in json.loads(res_trust.stdout)
+        }
+        for ns in ("monitoring", "nautobot"):
+            self.assertEqual(trust_by_ns.get((ns, "openbao-ca")), pinned_ca)
+
+        # 5. Grafana and Nautobot ESO manifests sync cleanly from OpenBao oidc/ mount.
+        for manifest, ns, role, es_name, target_key, remote_key in (
+            (
+                ROOT / "omni/monitoring/grafana-oidc-secret.yaml",
+                "monitoring",
+                "eso-openbao-monitoring",
+                "grafana-authentik-pilot",
+                "client-secret",
+                "grafana",
+            ),
+            (
+                ROOT / "omni/nautobot/oidc-secret.yaml",
+                "nautobot",
+                "eso-openbao-nautobot",
+                "nautobot-oidc",
+                "NAUTOBOT_OIDC_CLIENT_SECRET",
+                "nautobot",
+            ),
+        ):
+            res_m = subprocess.run(
+                ["yq", "eval-all", "-o=json", "[.]", str(manifest)],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=5,
+            )
+            docs = json.loads(res_m.stdout)
+            sa = next(d for d in docs if d.get("kind") == "ServiceAccount")
+            self.assertIs(sa["automountServiceAccountToken"], False)
+            store = next(d for d in docs if d.get("kind") == "SecretStore")
+            self.assertEqual(store["metadata"]["namespace"], ns)
+            self.assertEqual(store["metadata"]["name"], "openbao-oidc")
+            self.assertEqual(store["spec"]["provider"]["vault"]["path"], "oidc")
+            self.assertEqual(store["spec"]["provider"]["vault"]["auth"]["kubernetes"]["role"], role)
+            es = next(d for d in docs if d.get("kind") == "ExternalSecret")
+            self.assertEqual(es["metadata"]["name"], es_name)
+            self.assertEqual(es["spec"]["target"]["creationPolicy"], "Orphan")
+            self.assertEqual(es["spec"]["target"]["deletionPolicy"], "Retain")
+            self.assertEqual(
+                es["spec"]["data"],
+                [
+                    {
+                        "secretKey": target_key,
+                        "remoteRef": {
+                            "key": remote_key,
+                            "property": "client_secret",
+                            "decodingStrategy": "None",
+                        },
+                    }
+                ],
+            )

@@ -1,0 +1,94 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: eso-gcpsm
+  namespace: workload-gateway
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: eso-gcpsm-token
+  namespace: workload-gateway
+rules:
+  - apiGroups: [""]
+    resources: ["serviceaccounts/token"]
+    resourceNames: ["eso-gcpsm"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: eso-gcpsm-token
+  namespace: workload-gateway
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: eso-gcpsm-token
+subjects:
+  - kind: ServiceAccount
+    name: external-secrets
+    namespace: external-secrets
+---
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: eso-gcpsm
+  namespace: workload-gateway
+spec:
+  provider:
+    gcpsm:
+      projectID: project-1ddac4e9-eb29-4bf1-b5b
+      auth:
+        workloadIdentityFederation:
+          audience: //iam.googleapis.com/projects/194267936710/locations/global/workloadIdentityPools/kosmos-a/providers/kubernetes
+          serviceAccountRef:
+            name: eso-gcpsm
+            audiences:
+              - //iam.googleapis.com/projects/194267936710/locations/global/workloadIdentityPools/kosmos-a/providers/kubernetes
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: pilot-lets-encrypt-staging-account
+  namespace: workload-gateway
+spec:
+  refreshPolicy: Periodic
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: SecretStore
+    name: eso-gcpsm
+  target:
+    name: pilot-lets-encrypt-staging-account
+    creationPolicy: Orphan
+    deletionPolicy: Retain
+  data:
+    - secretKey: tls.key
+      remoteRef:
+        key: kosmos-a-acme-account-staging
+        property: tls.key
+        version: active
+        decodingStrategy: None
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: pilot-lets-encrypt-account
+  namespace: workload-gateway
+spec:
+  refreshPolicy: Periodic
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: SecretStore
+    name: eso-gcpsm
+  target:
+    name: pilot-lets-encrypt-account
+    creationPolicy: Orphan
+    deletionPolicy: Retain
+  data:
+    - secretKey: tls.key
+      remoteRef:
+        key: kosmos-a-acme-account-prod
+        property: tls.key
+        version: active
+        decodingStrategy: None

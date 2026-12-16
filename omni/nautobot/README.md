@@ -60,35 +60,32 @@ Verify the IAM members and roles against the summary table above, and verify `pu
 
 ## Escrow and publish `NAUTOBOT_SECRET_KEY` (`LAB-66`)
 
-If `kosmos-a-nautobot-secret-key` already has a verified published key, verify its existing escrow copy and reuse the recorded numeric version. Otherwise, verify the Secret Manager container has no versions and that the escrow file does not already exist. The approved escrow path is `Backups/Nautobot/kosmos-a-nautobot-secret-key.sops.json` in iCloud Drive, encrypted with `.sops.yaml` age recipients (retaining an independently accessible offline/recovery age identity).
+`NAUTOBOT_SECRET_KEY` follows the SOPS → OpenTofu write-only (`secret_data_wo`)
+→ GSM `active` alias → ESO pattern:
+
+- **Encrypted source of truth:** `tofu/gcp/nautobot-secret-key.sops.json`
+  (SOPS + age via `.sops.yaml`).
+- **Declarative GCP sync:** `just tofu-gcp apply` decrypts the SOPS file in
+  memory into an `ephemeral` variable, publishes a write-only raw key version to
+  `kosmos-a-nautobot-secret-key` (`deletion_policy = "ABANDON"`), and updates
+  the `active` alias.
+- **Declarative Kubernetes sync:** [`secret-key.yaml`](secret-key.yaml) tracks
+  `version: active` directly (`render.sh` defaults `NAUTOBOT_SECRET_VERSION` to
+  `active`).
+
+For initial activation or rotation from a private workspace (`umask 077`):
 
 ```bash
-unset SOPS_AGE_RECIPIENTS SOPS_KMS_ARN SOPS_PGP_FP SOPS_GCP_KMS_IDS SOPS_AZURE_KEYVAULT_URLS
-export SOPS_AGE_KEY_CMD='age-plugin-yubikey --identity'
-escrow_dir="$HOME/Library/Mobile Documents/com~apple~CloudDocs/Backups/Nautobot"
-mkdir -p "$escrow_dir"
-escrow="$escrow_dir/kosmos-a-nautobot-secret-key.sops.json"
-test ! -e "$escrow"
 openssl rand -hex 64 | tr -d '\n' > "$work/nautobot.key"
 test "$(wc -c < "$work/nautobot.key")" -eq 128
-sops --config .sops.yaml encrypt --filename-override nautobot-secret-key.sops.json \
-  --input-type binary --output-type json "$work/nautobot.key" > "$work/escrow.sops.json"
-(set -o noclobber; cat "$work/escrow.sops.json" > "$escrow")
-sops decrypt --input-type json --output-type binary "$escrow" > "$work/escrow-readback.key"
-cmp -s "$work/nautobot.key" "$work/escrow-readback.key"
-
-# Confirm iCloud Drive has uploaded the encrypted escrow copy before publishing.
-# Publish and read back using the approved custodian identity.
-version_name=$(gcloud secrets versions add "$nautobot_secret" --project="$GCP_PROJECT" \
-  --data-file="$work/nautobot.key" --format='value(name)')
-export NAUTOBOT_SECRET_VERSION=${version_name##*/}
-[[ "$NAUTOBOT_SECRET_VERSION" =~ ^[1-9][0-9]*$ ]]
-gcloud secrets versions access "$NAUTOBOT_SECRET_VERSION" --project="$GCP_PROJECT" \
-  --secret="$nautobot_secret" --out-file="$work/gsm-readback.key"
-cmp -s "$work/nautobot.key" "$work/gsm-readback.key"
+just gcp-encrypt-secret nautobot-secret-key "$work/nautobot.key"
+just tofu-gcp plan
+just tofu-gcp apply
 ```
 
-Record the numeric version, escrow path, and custodian in the recovery inventory. Never commit plaintext keys, readbacks, or SOPS escrow copies of `NAUTOBOT_SECRET_KEY` to Git, and never reference `latest` in ESO manifests. Keep plaintext files solely in `$work` so the exit trap removes them after verification.
+Never commit plaintext keys, and never reference `latest` in ESO manifests.
+Keep plaintext files solely in `$work` so the exit trap removes them after
+verification.
 
 ## Confirm secret-key delivery and ESO authorization boundaries (`LAB-66`)
 
@@ -514,36 +511,16 @@ kubectl --context sebalabs-kosmos-a -n nautobot port-forward \
 
 `nautobot_config.py` mounts `NAUTOBOT_OIDC_CLIENT_SECRET` from `Secret/nautobot-oidc` (`optional: true`). When the secret is populated, Nautobot enables `social_core.backends.open_id_connect.OpenIdConnectAuth` (`https://sso.jseba-auth.dev/application/o/nautobot` with explicit canonical HTTPS authorization, token, userinfo, JWKS, and per-provider issuer URLs mirroring `grafana-authentik-pilot`, `client_id = "kosmos-nautobot"`, PKCE `S256`, callback `https://nautobot.apps.jseba.dev/complete/oidc/`) alongside `nautobot.core.authentication.ObjectPermissionBackend`, so local break-glass superuser login remains available at `/login/` and over loopback `port-forward`. The `SOCIAL_AUTH_PIPELINE` step `nautobot_config.assign_default_oidc_readonly` places OIDC sign-ins into `Group("OIDC Read-Only")` (`ObjectPermission("OIDC Default Read-Only")` with `actions = ["view"]` across inventory, IPAM, Jobs, SSoT, and Golden Config models while excluding `users`, `auth`, `admin`, `sessions`, `social_django`, and `extras.secret*`), mirroring Grafana's default `Viewer` role without clearing any additional groups granted in Admin.
 
-1. With `svc/openbao-active` forwarded on `127.0.0.1:18200` and `TF_VAR_authentik_token` **unset** (plus an optional `svc/authentik-server` loopback forward on `127.0.0.1:9000` with `TF_VAR_authentik_url=http://127.0.0.1:9000`), apply [tofu/authentik/nautobot.tf](../../tofu/authentik/nautobot.tf) via `just tofu-authentik` so `tofu/authentik/tofu.sh` automatically authenticates to OpenBao as `openbao-admin/authentik-tofu`, fetches the Blueprint-managed `authentik-tofu` service account token (`kv/services/authentik/tofu`), persists `nautobot_oidc_client_secret` to the encrypted Authentik state, and revokes the short-lived OpenBao token on exit — see [the Authentik OpenTofu guide](../../tofu/authentik/README.md#nautobot-oidc-provider-lab-68).
-2. In a private subshell (`set +x`, `umask 077`), read `nautobot_oidc_client_secret` from the encrypted Authentik state (`output` is offline and skips OpenBao login), publish it to Google Secret Manager container `kosmos-a-nautobot-oidc`, record the pinned numeric version in [secret-versions.json](secret-versions.json), converge with `just nautobot apply`, and restart the Nautobot deployments:
+1. Ensure `tofu/openbao` has been applied (providing the `oidc` mount and `eso-openbao-nautobot` role) and `omni/secrets/openbao-trust.yaml` has distributed `nautobot/openbao-ca`.
+2. With `svc/openbao-active` forwarded on `127.0.0.1:18200` and `TF_VAR_authentik_token` / `VAULT_TOKEN` **unset**, apply [tofu/authentik/nautobot.tf](../../tofu/authentik/nautobot.tf) via `just tofu-authentik`. `tofu/authentik` creates the Authentik OAuth2 provider and publishes its generated `client_secret` directly to OpenBao `oidc/nautobot` — see [the Authentik OpenTofu guide](../../tofu/authentik/README.md#nautobot-oidc-provider-lab-68).
+3. Converge Nautobot so ESO (`SecretStore/openbao-oidc` + `ExternalSecret/nautobot-oidc`) syncs `nautobot/nautobot-oidc` from OpenBao `oidc/nautobot`, and restart the Nautobot deployments if the secret value changed:
 
    ```bash
-   (
-     set -euo pipefail
-     set +x
-     umask 077
-     unset TF_LOG TF_LOG_PATH TF_LOG_CORE TF_LOG_PROVIDER TF_ENCRYPTION TF_VAR_authentik_token
-     work=$(mktemp -d)
-     trap 'rm -rf -- "$work"' EXIT
-
-     just tofu-authentik output -raw nautobot_oidc_client_secret > "$work/oidc.secret"
-     test -s "$work/oidc.secret"
-     version_name=$(gcloud secrets versions add kosmos-a-nautobot-oidc \
-       --project=project-1ddac4e9-eb29-4bf1-b5b \
-       --data-file="$work/oidc.secret" --format='value(name)')
-     oidc_version=${version_name##*/}
-     [[ "$oidc_version" =~ ^[1-9][0-9]*$ ]]
-
-     jq --arg v "$oidc_version" '.oidc_client_secret_version = $v' \
-       omni/nautobot/secret-versions.json > "$work/secret-versions.json"
-     mv "$work/secret-versions.json" omni/nautobot/secret-versions.json
-
-     just nautobot preview
-     just nautobot apply
-     kubectl --context sebalabs-kosmos-a -n nautobot rollout restart \
-       deployment/nautobot-default deployment/nautobot-celery-default deployment/nautobot-celery-beat
-     kubectl --context sebalabs-kosmos-a -n nautobot rollout status deployment/nautobot-default --timeout=240s
-   )
+   just nautobot preview
+   just nautobot apply
+   kubectl --context sebalabs-kosmos-a -n nautobot rollout restart \
+     deployment/nautobot-default deployment/nautobot-celery-default deployment/nautobot-celery-beat
+   kubectl --context sebalabs-kosmos-a -n nautobot rollout status deployment/nautobot-default --timeout=240s
    ```
 
 3. Open `https://nautobot.apps.jseba.dev/login/`, verify the OIDC sign-in button redirects through `https://sso.jseba-auth.dev` and completes `/complete/oidc/`, and confirm the local break-glass login form still authenticates the escrowed superuser.

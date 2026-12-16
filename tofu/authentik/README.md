@@ -28,7 +28,7 @@ Offline subcommands (`init`, `validate`, `fmt`, `show`, `output`, `state`, `prov
 
 ## Routine OpenTofu session
 
-`just tofu-authentik` automatically opens an ephemeral loopback `kubectl port-forward` to `openbao/svc/openbao-active:8200` (unless `BAO_ADDR` is already set), authenticates to OpenBao as `authentik-tofu`, fetches the Authentik API token, revokes the short-lived token, and closes the port-forward on exit.
+`just tofu-authentik` automatically opens an ephemeral loopback `kubectl port-forward` to `openbao/svc/openbao-active:8200` (unless `BAO_ADDR` is already set), authenticates to OpenBao as `authentik-tofu`, fetches the Authentik API token, forwards `VAULT_*` for OpenBao OIDC secret publication, revokes the short-lived token, and closes the port-forward on exit.
 
 When targeting the private Authentik Service instead of `https://sso.jseba-auth.dev` (for example during bootstrap), set `AUTHENTIK_TOFU_PORT_FORWARD=1` to also manage a temporary `authentik/svc/authentik-server:80` port-forward automatically.
 
@@ -105,4 +105,4 @@ After changing the provider, verify the expected application access with an Auth
    just tofu-authentik apply "$work/nautobot-oidc.tfplan"
    ```
 
-2. Verify the OIDC discovery document over trusted HTTPS (`https://sso.jseba-auth.dev/application/o/nautobot/.well-known/openid-configuration`), read `just tofu-authentik output -raw nautobot_oidc_client_secret` (an offline encrypted-state read that skips OpenBao login) into a `umask 077` temporary file, publish it to Google Secret Manager container `kosmos-a-nautobot-oidc`, record the numeric version under `oidc_client_secret_version` in [omni/nautobot/secret-versions.json](../../omni/nautobot/secret-versions.json), and converge with `just nautobot apply`. [Nautobot OIDC activation and break-glass recovery](../../omni/nautobot/README.md#5-authentik-oidc-integration-and-break-glass-recovery)
+2. Verify the OIDC discovery document over trusted HTTPS (`https://sso.jseba-auth.dev/application/o/nautobot/.well-known/openid-configuration`). `just tofu-authentik apply` publishes the generated `client_secret` directly to OpenBao (`oidc/nautobot`, and `oidc/grafana` for Grafana), so ESO delivers it automatically without manual `tofu output` piping or version files — converge with `just nautobot apply`. [Nautobot OIDC activation and break-glass recovery](../../omni/nautobot/README.md#5-authentik-oidc-integration-and-break-glass-recovery)

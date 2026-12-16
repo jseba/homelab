@@ -47,6 +47,16 @@ resource "authentik_application" "grafana_pilot" {
   protocol_provider  = authentik_provider_oauth2.grafana_pilot.id
 }
 
+resource "vault_kv_secret_v2" "grafana_pilot_oidc" {
+  mount               = "oidc"
+  name                = "grafana"
+  delete_all_versions = false
+
+  data_json = jsonencode({
+    client_secret = authentik_provider_oauth2.grafana_pilot.client_secret
+  })
+}
+
 output "grafana_pilot_client_secret" {
   description = "Generated client secret for the Grafana pilot Kubernetes Secret."
   value       = authentik_provider_oauth2.grafana_pilot.client_secret

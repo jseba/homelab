@@ -58,6 +58,10 @@ tofu-gcp *args:
 argocd-encrypt-repo-secret app-id installation-id pem-path:
     @bash omni/argocd/encrypt-repo-secret.sh "$@"
 
+# Encrypt or rotate a foundation secret payload into tofu/gcp/*.sops.json.
+gcp-encrypt-secret *args:
+    @bash tofu/gcp/encrypt-secret.sh "$@"
+
 # Create or edit encrypted files with the same age identity command.
 sops *args:
     @sops "$@"

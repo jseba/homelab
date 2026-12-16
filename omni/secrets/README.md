@@ -108,79 +108,29 @@ for name in linstor-controller-internal-tls linstor-satellite-internal-tls; do
   jq -e '.data | map_values(@base64d)' "$work/$name.before.json" > "$work/$name.payload.json"
 done
 ```
-For a freshly generated Piraeus pair, place the CA, leaf and private key for
-each name in private files, then construct the payload without passing their
-contents as command arguments:
+For a freshly generated or rotated Piraeus pair, validate and encrypt each
+bundle into `tofu/gcp/linstor-*-internal-tls.sops.json`, then publish write-only
+versions and update the `active` alias through OpenTofu:
 
 ```bash
-for name in linstor-controller-internal-tls linstor-satellite-internal-tls; do
-  jq -n --rawfile ca "$work/$name.source.ca.crt" \
-    --rawfile cert "$work/$name.source.tls.crt" \
-    --rawfile key "$work/$name.source.tls.key" \
-    '{"ca.crt": $ca, "tls.crt": $cert, "tls.key": $key}' > "$work/$name.payload.json"
-done
+just gcp-encrypt-secret linstor-controller "$work/ca.crt" "$work/controller.crt" "$work/controller.key"
+just gcp-encrypt-secret linstor-satellite "$work/ca.crt" "$work/satellite.crt" "$work/satellite.key"
+just tofu-gcp plan
+just tofu-gcp apply
 ```
 
+Never commit plaintext payloads. Prior Secret Manager versions are retained
+(`deletion_policy = "ABANDON"`), so the `active` alias can be rolled back
+immediately with `gcloud secrets update ... --update-version-aliases=active=<version>`.
 
-For each Piraeus payload, privately extract and validate the certificate chain,
-validity, intended usage and public-key match before upload. For example:
+## Apply and adopt
 
-```bash
-for name in linstor-controller-internal-tls linstor-satellite-internal-tls; do
-  jq -e 'keys == ["ca.crt", "tls.crt", "tls.key"] and all(.[]; type == "string" and length > 0)' "$work/$name.payload.json" >/dev/null
-  for field in ca.crt tls.crt tls.key; do
-    jq -ej --arg field "$field" '.[$field]' "$work/$name.payload.json" > "$work/$name.$field"
-  done
-  openssl verify -CAfile "$work/$name.ca.crt" "$work/$name.tls.crt"
-  openssl x509 -in "$work/$name.tls.crt" -pubkey -noout > "$work/$name.cert.pub"
-  openssl pkey -in "$work/$name.tls.key" -pubout > "$work/$name.key.pub"
-  cmp -s "$work/$name.cert.pub" "$work/$name.key.pub"
-done
-```
-
-Retain the original JSON payload bytes for comparison. The operator needs
-version-adder privileges on each matching
-container. Upload only after review, read back each **numeric** version to a
-private file and compare bytes. Capture the version printed by each upload;
-never use `latest`.
+`omni/secrets/bootstrap-external-secrets.yaml` tracks `version: active`
+directly with no version pin file or render step:
 
 ```bash
-for name in linstor-controller-internal-tls linstor-satellite-internal-tls; do
-  gcloud secrets versions add "kosmos-a-$name" --project="$GCP_PROJECT" --data-file="$work/$name.payload.json"
-done
-# Set each value to the corresponding version printed above, then read back.
-# OpenBao uses cert-manager, not a new Secret Manager TLS payload.
-read -r -p 'Piraeus controller numeric version: ' CONTROLLER_TLS_VERSION
-read -r -p 'Piraeus satellite numeric version: ' SATELLITE_TLS_VERSION
-for version in "$CONTROLLER_TLS_VERSION" "$SATELLITE_TLS_VERSION"; do
-  [[ "$version" =~ ^[1-9][0-9]*$ ]]
-done
-for pair in "linstor-controller-internal-tls:$CONTROLLER_TLS_VERSION" "linstor-satellite-internal-tls:$SATELLITE_TLS_VERSION"; do
-  name=${pair%:*}; version=${pair##*:}
-  gcloud secrets versions access "$version" --project="$GCP_PROJECT" --secret="kosmos-a-$name" --out-file="$work/$name.readback.json"
-  cmp -s "$work/$name.payload.json" "$work/$name.readback.json"
-done
-```
-
-After successful verification, commit the two Piraeus numeric pins as strings
-in `omni/secrets/tls-versions.json`. Never commit payloads. Review every pin
-change; numeric pins do not automatically pick up uploaded rotations.
-
-## Render and adopt
-
-Validate the two Piraeus pins strictly and render them as strings; missing,
-extra, non-string, zero or non-decimal versions abort before apply.
-
-```bash
-jq -e 'keys == ["linstor-controller-internal-tls", "linstor-satellite-internal-tls"] and all(.[]; type == "string" and test("^[1-9][0-9]*$"))' omni/secrets/tls-versions.json >/dev/null
-export CONTROLLER_TLS_VERSION=$(jq -er '.["linstor-controller-internal-tls"]' omni/secrets/tls-versions.json)
-export SATELLITE_TLS_VERSION=$(jq -er '.["linstor-satellite-internal-tls"]' omni/secrets/tls-versions.json)
-yq '(. | select(.metadata.name == "linstor-controller-internal-tls") | .spec.dataFrom[0].extract.version) = strenv(CONTROLLER_TLS_VERSION) |
-  (. | select(.metadata.name == "linstor-satellite-internal-tls") | .spec.dataFrom[0].extract.version) = strenv(SATELLITE_TLS_VERSION)' \
-  omni/secrets/bootstrap-external-secrets.yaml > "$work/bootstrap-external-secrets.yaml"
-k apply --server-side --dry-run=server -f "$work/bootstrap-external-secrets.yaml"
-# Review the rendered objects, dry run, ownership and pins before applying.
-k apply --server-side -f "$work/bootstrap-external-secrets.yaml"
+k apply --server-side --dry-run=server -f omni/secrets/bootstrap-external-secrets.yaml
+k apply --server-side -f omni/secrets/bootstrap-external-secrets.yaml
 for pair in piraeus-datastore:linstor-controller-internal-tls piraeus-datastore:linstor-satellite-internal-tls; do
   ns=${pair%:*}; name=${pair##*:}
   k -n "$ns" wait --for=condition=Ready "externalsecret/$name" --timeout=120s

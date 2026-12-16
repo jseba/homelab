@@ -48,6 +48,16 @@ output "argocd_repo_github_app_secret" {
   value       = google_secret_manager_secret.argocd_repo_github_app.secret_id
 }
 
+output "acme_account_staging_secret" {
+  description = "Secret Manager container for the Let's Encrypt staging ACME account key."
+  value       = google_secret_manager_secret.acme_account["staging"].secret_id
+}
+
+output "acme_account_prod_secret" {
+  description = "Secret Manager container for the Let's Encrypt production ACME account key."
+  value       = google_secret_manager_secret.acme_account["prod"].secret_id
+}
+
 output "seaweedfs_backups_bucket" {
   description = "Private Google Cloud Storage bucket for SeaweedFS PostgreSQL metadata backups."
   value       = google_storage_bucket.seaweedfs_backups.name

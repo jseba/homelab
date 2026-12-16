@@ -6,6 +6,10 @@ terraform {
       source  = "goauthentik/authentik"
       version = "= 2026.11.0"
     }
+    vault = {
+      source  = "opentofu/vault"
+      version = "= 5.14.0"
+    }
   }
 
   backend "gcs" {

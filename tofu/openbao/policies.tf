@@ -7,17 +7,32 @@ locals {
     authentik-tofu = {
       namespace       = "openbao-admin"
       service_account = "authentik-tofu"
-      kv_path         = "authentik/*"
+      mount           = "kv"
+      kv_path         = "services/authentik/*"
     }
     eso-openbao-authentik = {
       namespace       = "authentik"
       service_account = "eso-openbao"
-      kv_path         = "authentik/tofu"
+      mount           = "kv"
+      kv_path         = "services/authentik/tofu"
     }
     eso-openbao-seaweedfs = {
       namespace       = "seaweedfs"
       service_account = "eso-openbao"
-      kv_path         = "seaweedfs/s3"
+      mount           = "kv"
+      kv_path         = "services/seaweedfs/s3"
+    }
+    eso-openbao-monitoring = {
+      namespace       = "monitoring"
+      service_account = "eso-openbao"
+      mount           = "oidc"
+      kv_path         = "grafana"
+    }
+    eso-openbao-nautobot = {
+      namespace       = "nautobot"
+      service_account = "eso-openbao"
+      mount           = "oidc"
+      kv_path         = "nautobot"
     }
   }
 
@@ -59,11 +74,20 @@ locals {
 
   service_reader_policies = {
     for role_name, cfg in local.service_readers : role_name => <<-EOT
-      path "kv/data/services/${cfg.kv_path}" {
+      path "${cfg.mount}/data/${cfg.kv_path}" {
         capabilities = ["read"]
       }
     EOT
   }
+
+  authentik_oidc_publisher_policy = <<-EOT
+    path "oidc/data/*" {
+      capabilities = ["create", "read", "update", "delete"]
+    }
+    path "oidc/metadata/*" {
+      capabilities = ["read"]
+    }
+  EOT
 
   openbao_tofu_role_paths = join("\n", [
     for role_name in sort(keys(local.kubernetes_identities)) :
@@ -98,6 +122,8 @@ locals {
       EOT
       openbao-tofu       = <<-EOT
         path "sys/mounts/kv" { capabilities = ["read"] }
+        path "sys/mounts/oidc" { capabilities = ["read"] }
+        path "sys/mounts/oidc/tune" { capabilities = ["read"] }
         path "sys/mounts/auth/kubernetes" { capabilities = ["read"] }
         path "sys/mounts/auth/recovery-userpass" { capabilities = ["read"] }
         path "sys/mounts/auth/kubernetes/tune" { capabilities = ["read"] }
@@ -117,9 +143,14 @@ locals {
             max_versions         = []
           }
         }
+        path "oidc/config" {
+          capabilities = ["read"]
+        }
       EOT
       openbao-tofu-apply = <<-EOT
         path "sys/mounts/kv" { capabilities = ["read"] }
+        path "sys/mounts/oidc" { capabilities = ["create", "read", "update"] }
+        path "sys/mounts/oidc/tune" { capabilities = ["read", "update"] }
         path "sys/mounts/auth/kubernetes" { capabilities = ["read"] }
         path "sys/mounts/auth/recovery-userpass" { capabilities = ["read"] }
         path "sys/mounts/auth/kubernetes/tune" { capabilities = ["read"] }
@@ -138,9 +169,20 @@ locals {
             max_versions         = []
           }
         }
+        path "oidc/config" {
+          capabilities = ["create", "read", "update"]
+          allowed_parameters = {
+            cas_required         = []
+            delete_version_after = []
+            max_versions         = []
+          }
+        }
       EOT
     },
     local.service_reader_policies,
+    {
+      authentik-tofu = "${local.service_reader_policies["authentik-tofu"]}\n${local.authentik_oidc_publisher_policy}"
+    },
   )
 }
 

@@ -15,6 +15,26 @@ resource "vault_kv_secret_backend_v2" "config" {
   delete_version_after = 0
 }
 
+# Dedicated KV v2 mount for OpenTofu-managed Authentik OIDC client secrets.
+# Kept separate from `kv/` so human-published secrets retain `cas_required = true`
+# while `tofu/authentik` can declaratively create and rotate OIDC secrets.
+resource "vault_mount" "oidc" {
+  path    = "oidc"
+  type    = "kv"
+  options = { version = "2" }
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "vault_kv_secret_backend_v2" "oidc_config" {
+  mount                = vault_mount.oidc.path
+  cas_required         = false
+  max_versions         = 10
+  delete_version_after = 0
+}
+
 resource "vault_auth_backend" "kubernetes" {
   path = "kubernetes"
   type = "kubernetes"

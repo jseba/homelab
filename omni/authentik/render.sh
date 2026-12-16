@@ -8,11 +8,13 @@ output_dir=${1:?Usage: bash omni/authentik/render.sh OUTPUT_DIRECTORY}
 : "${GCP_PROJECT:?Set the Google project ID}"
 : "${WIF_AUDIENCE:?Set the audience from the tofu/gcp output}"
 : "${AUTHENTIK_BACKUP_BUCKET:?Set the bucket name from the tofu/gcp output}"
-AUTHENTIK_SECRET_VERSION=${AUTHENTIK_SECRET_VERSION:-}
+if [[ -z "${AUTHENTIK_SECRET_VERSION+x}" ]]; then
+  AUTHENTIK_SECRET_VERSION=active
+fi
 
 if [[ ! "$GCP_PROJECT" =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ||
-      ( -n "$AUTHENTIK_SECRET_VERSION" && ! "$AUTHENTIK_SECRET_VERSION" =~ ^[1-9][0-9]*$ ) ]]; then
-  echo 'Expected a Google project ID and, when supplied, a positive numeric Secret Manager version.' >&2
+      ( -n "$AUTHENTIK_SECRET_VERSION" && "$AUTHENTIK_SECRET_VERSION" != "active" && ! "$AUTHENTIK_SECRET_VERSION" =~ ^[1-9][0-9]*$ ) ]]; then
+  echo 'Expected a Google project ID and, when supplied, "active" or a positive numeric Secret Manager version.' >&2
   exit 1
 fi
 if [[ ! "$WIF_AUDIENCE" =~ ^//iam\.googleapis\.com/projects/([0-9]+)/locations/global/workloadIdentityPools/kosmos-a/providers/kubernetes$ ||

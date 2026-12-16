@@ -117,7 +117,7 @@ fetch_and_verify_chart() {
 
 bash "$source_dir/render.sh" "$work/rendered"
 if [[ ! -f "$work/rendered/secret-key.yaml" ]]; then
-  echo "NAUTOBOT_SECRET_KEY version is unset; set secret_key_version in omni/nautobot/secret-versions.json." >&2
+  echo "NAUTOBOT_SECRET_KEY ExternalSecret was omitted (NAUTOBOT_SECRET_VERSION is empty)." >&2
   exit 1
 fi
 
@@ -231,6 +231,7 @@ k -n nautobot wait --for=condition=Ready secretstore/eso-gcpsm --timeout=120s
 k -n nautobot wait --for=condition=Ready externalsecret/nautobot-secret-key --timeout=120s
 k -n nautobot wait --for=condition=Ready externalsecret/nautobot-gar-pull --timeout=120s
 if [[ -f "$work/rendered/oidc-secret.yaml" ]]; then
+  k -n nautobot wait --for=condition=Ready secretstore/openbao-oidc --timeout=120s
   k -n nautobot wait --for=condition=Ready externalsecret/nautobot-oidc --timeout=120s
 fi
 

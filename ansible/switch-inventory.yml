@@ -23,4 +23,5 @@ all:
               - Ethernet23 # talos-h5q-d7w
               - Ethernet24 # talos-ckb-axc
               - Ethernet25 # talos-x9q-80x
+              - Ethernet26 # talos-ng8-g89, R740xd HDD storage
               - Ethernet27 # talos-nr3-a2u

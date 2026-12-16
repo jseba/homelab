@@ -74,10 +74,11 @@ remain separate and reuse the relevant baseline checks.
 
 The opt-in `switch_vlans` role uses `switch_storage_vlan` from
 `switch-inventory.yml`. VLAN 240 (`DRBD_STORAGE`) on `arista-7050s`
-carries DRBD over TCP for six storage nodes: Ethernet21
-(`talos-yl7-iyo`), Ethernet23 (`talos-h5q-d7w`), Ethernet25
-(`talos-x9q-80x`), Ethernet22 (`talos-87f-5l9`), Ethernet24
-(`talos-ckb-axc`), and Ethernet27 (`talos-nr3-a2u`). The `talos-rkz-x08`
+carries DRBD over TCP for all seven worker nodes: Ethernet21
+(`talos-yl7-iyo`), Ethernet22 (`talos-87f-5l9`), Ethernet23
+(`talos-h5q-d7w`), Ethernet24 (`talos-ckb-axc`), Ethernet25
+(`talos-x9q-80x`), Ethernet26 (`talos-ng8-g89`), and Ethernet27
+(`talos-nr3-a2u`). The `talos-rkz-x08`
 control plane stays off VLAN 240. The trunks retain untagged native VLAN 1
 and accept only VLANs 1 and 240. An EOS trunk group confines VLAN 240 to
 those ports, excluding inter-switch trunks even if they allow all VLANs.

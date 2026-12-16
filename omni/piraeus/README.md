@@ -1,8 +1,8 @@
 # Piraeus storage on VLAN 240
 
 `talos-yl7-iyo` (R740xd) is the only diskful node, using the existing
-`r04-hgst/linstor` dataset. It serves the five diskless R640 workers on
-VLAN 240; the control plane is not a storage client. The non-default
+`r04-hgst/linstor` dataset. It serves the six diskless workers (five R640s and
+`talos-ng8-g89`) on VLAN 240; the control plane is not a storage client. The non-default
 `piraeus-hgst` StorageClass uses DRBD/TCP and provides no storage failover.
 RoCE v2 is tested only on disposable claims on the verified RoCE nodes.
 
@@ -64,6 +64,7 @@ is reclaimed and recreate it when the next claim is provisioned.
    l node interface create talos-h5q-d7w storage 192.168.240.12
    l node interface create talos-87f-5l9 storage 192.168.240.13
    l node interface create talos-ckb-axc storage 192.168.240.14
+   l node interface create talos-ng8-g89 storage 192.168.240.8
    l node interface create talos-nr3-a2u storage 192.168.240.9
    k apply --server-side -f omni/piraeus/storage-path.yaml
    k wait --for=condition=Configured linstornodeconnection/storage-vlan-240 --timeout=60s

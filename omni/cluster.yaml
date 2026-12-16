@@ -142,6 +142,8 @@ patches:
 kind: Machine
 name: 4c4c4544-0047-3010-805a-b4c04f4a3933
 labels:
+    k8s.jseba.dev/storage-vlan-240: "true"
+    k8s.jseba.dev/piraeus: diskless
     k8s.jseba.dev/zfs-pool-kosmos-hdd: "true"
 install:
     diskSelector: '''/dev/disk/by-id/md-name-talos:boot'' in disk.symlinks'

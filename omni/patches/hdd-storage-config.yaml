@@ -1,0 +1,13 @@
+apiVersion: v1alpha1
+kind: KernelModuleConfig
+name: zfs
+---
+apiVersion: v1alpha1
+kind: KernelModuleConfig
+name: raid1
+---
+apiVersion: v1alpha1
+kind: KubeNodeConfig
+labels:
+  k8s.jseba.dev/worker-pool: hdd-storage
+  k8s.jseba.dev/zfs: "true"

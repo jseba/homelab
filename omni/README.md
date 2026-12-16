@@ -91,7 +91,7 @@ installed node's active config contains the template-managed RAID and
 kernel module documents, remove `500-r740xd-8zp4n83-boot-raid-bootstrap` so
 the temporary machine-scoped patch doesn't override the cluster template.
 
-The [SSD worker patch](patches/r740xd-ssd-storage-worker.yaml) caps
+The [SSD worker patch](patches/ssd-storage-config.yaml) caps
 `EPHEMERAL` at 200 GB and allocates the remaining space to Local Path on
 the same boot mirror. Talos does not shrink an existing XFS partition.
 Before a reset, drain the worker, confirm no claims or attachments depend
@@ -167,7 +167,7 @@ Do not delete the shared VLAN or Cilium override during an expansion rollback.
 cluster extensions and adds `siderolabs/zfs` and its kernel-module config.
 It does not create a data pool or deploy a CSI driver.
 
-The [boot patch](patches/idrac-4G0ZJ93-boot-raid.yaml) matches only the two
+The `RAIDArrayConfig` in [`talos-ng8-g89-config.yaml`](patches/talos-ng8-g89-config.yaml) matches only the two
 120 GB Micron SSDs in bays 10–11 by the **Talos** WWIDs. The PERC H330 Mini
 reports NonRAID raw devices and advertises different Redfish identifiers.
 Reconcile the SSD serials against Talos before applying the patch. The six

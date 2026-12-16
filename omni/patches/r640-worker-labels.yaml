@@ -1,5 +1,0 @@
-apiVersion: v1alpha1
-kind: KubeNodeConfig
-labels:
-  k8s.jseba.dev/worker-pool: r640
-  k8s.jseba.dev/local-path-ssd: "true"

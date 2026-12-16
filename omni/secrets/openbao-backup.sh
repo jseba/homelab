@@ -98,7 +98,9 @@ paths=(
   omni/secrets/openbao-recover.py omni/secrets/openbao-backup.sh
   omni/secrets/cert-manager-values.yaml omni/secrets/google-cas-issuer-values.yaml
   omni/cilium/values.yaml omni/cilium/chart.lock omni/cilium/render.sh
-  omni/local-path/storage.yaml omni/local-path/mark-ssd.sh
+  omni/local-path/storage.yaml
+  omni/piraeus/cluster.yaml omni/piraeus/storage-interfaces.yaml
+  omni/piraeus/storage-path.yaml omni/piraeus/storage-class.yaml
   omni/logging/README.md omni/logging/chart.lock omni/logging/namespace.yaml
   omni/logging/network-policy.yaml omni/logging/values.yaml
   omni/logging/vector.md omni/logging/vector-chart.lock omni/logging/vector-values.yaml

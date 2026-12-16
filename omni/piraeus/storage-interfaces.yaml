@@ -1,0 +1,359 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: linstor-storage-interfaces
+  namespace: piraeus-datastore
+  labels:
+    app.kubernetes.io/name: linstor-storage-interfaces
+data:
+  # Keep in sync with VLAN 240 addresses in omni/patches/talos-*-config.yaml
+  # (enforced by tests/test_storage_init.py).
+  interfaces.json: |
+    {
+      "interface_name": "storage",
+      "cidr": "192.168.240.0/28",
+      "nodes": {
+        "talos-87f-5l9": "192.168.240.13",
+        "talos-ckb-axc": "192.168.240.14",
+        "talos-h5q-d7w": "192.168.240.12",
+        "talos-ng8-g89": "192.168.240.8",
+        "talos-nr3-a2u": "192.168.240.9",
+        "talos-x9q-80x": "192.168.240.11",
+        "talos-yl7-iyo": "192.168.240.10"
+      }
+    }
+  reconcile.py: |
+    #!/usr/bin/env python3
+    """Idempotently register LINSTOR VLAN 240 storage interfaces via the controller API."""
+    import ipaddress
+    import json
+    import os
+    import re
+    import sys
+    import time
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+
+    INTERFACE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+
+
+    def load_config(path: str) -> tuple[str, ipaddress.IPv4Network, dict[str, str]]:
+        with open(path, encoding="utf-8") as fh:
+            raw = json.load(fh)
+        if not isinstance(raw, dict):
+            raise ValueError("config root must be a JSON object")
+
+        iface = raw.get("interface_name")
+        if not isinstance(iface, str) or not INTERFACE_NAME_RE.match(iface):
+            raise ValueError(f"invalid interface_name: {iface!r}")
+        if iface == "default-ipv4":
+            raise ValueError("refusing to manage operator-owned default-ipv4 interface")
+
+        cidr_raw = raw.get("cidr")
+        if not isinstance(cidr_raw, str):
+            raise ValueError(f"invalid cidr: {cidr_raw!r}")
+        network = ipaddress.IPv4Network(cidr_raw, strict=True)
+
+        nodes_raw = raw.get("nodes")
+        if not isinstance(nodes_raw, dict) or not nodes_raw:
+            raise ValueError("nodes must be a non-empty mapping")
+
+        nodes: dict[str, str] = {}
+        seen_ips: set[str] = set()
+        for node, ip_raw in nodes_raw.items():
+            if not isinstance(node, str) or not node:
+                raise ValueError(f"invalid node name: {node!r}")
+            if not isinstance(ip_raw, str):
+                raise ValueError(f"invalid IP for {node}: {ip_raw!r}")
+            addr = ipaddress.IPv4Address(ip_raw)
+            if addr not in network or addr in (network.network_address, network.broadcast_address):
+                raise ValueError(f"IP {addr} for {node} is not a usable host address in {network}")
+            ip_str = str(addr)
+            if ip_str in seen_ips:
+                raise ValueError(f"duplicate VLAN IP {ip_str} in config")
+            seen_ips.add(ip_str)
+            nodes[node] = ip_str
+
+        return iface, network, nodes
+
+
+    def request_json(
+        base_url: str,
+        method: str,
+        path: str,
+        payload: dict | None = None,
+        timeout: float = 10.0,
+    ):
+        url = f"{base_url.rstrip('/')}{path}"
+        data = None
+        headers = {"Accept": "application/json"}
+        if payload is not None:
+            data = json.dumps(payload).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(url, data=data, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                body = resp.read().decode("utf-8")
+                return json.loads(body) if body else None
+        except urllib.error.HTTPError as exc:
+            err_body = exc.read().decode("utf-8", errors="replace")
+            raise RuntimeError(f"{method} {path} failed with HTTP {exc.code}: {err_body}") from exc
+        except urllib.error.URLError as exc:
+            raise RuntimeError(f"{method} {path} failed: {exc.reason}") from exc
+
+
+    def check_api_responses(responses, context: str) -> None:
+        if not isinstance(responses, list) or not responses:
+            raise RuntimeError(f"{context}: unexpected LINSTOR response: {responses!r}")
+        errors = []
+        for entry in responses:
+            ret_code = entry.get("ret_code", 0)
+            if ret_code < 0:
+                msg = entry.get("message", "unknown error")
+                details = entry.get("details")
+                errors.append(f"{msg} ({details})" if details else msg)
+        if errors:
+            raise RuntimeError(f"{context}: {'; '.join(errors)}")
+
+
+    def wait_for_satellites(
+        base_url: str,
+        expected_nodes: dict[str, str],
+        wait_timeout: float,
+        poll_interval: float,
+        request_timeout: float,
+    ) -> dict[str, dict]:
+        deadline = time.monotonic() + wait_timeout
+        last_reason = "no response from LINSTOR controller"
+        while True:
+            try:
+                node_list = request_json(base_url, "GET", "/v1/nodes", timeout=request_timeout)
+                if not isinstance(node_list, list):
+                    raise RuntimeError(f"unexpected /v1/nodes payload: {node_list!r}")
+                by_name = {n["name"]: n for n in node_list if isinstance(n, dict) and "name" in n}
+                pending = []
+                for node in sorted(expected_nodes):
+                    info = by_name.get(node)
+                    if info is None:
+                        pending.append(f"{node}=missing")
+                    elif info.get("type") != "SATELLITE":
+                        pending.append(f"{node}=type:{info.get('type')}")
+                    elif info.get("connection_status") != "ONLINE":
+                        pending.append(f"{node}={info.get('connection_status', 'UNKNOWN')}")
+                if not pending:
+                    return by_name
+                last_reason = "waiting for satellites to be ONLINE: " + ", ".join(pending)
+            except RuntimeError as exc:
+                last_reason = str(exc)
+
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise RuntimeError(f"timed out after {wait_timeout:.0f}s: {last_reason}")
+            print(f"[linstor-storage-interfaces] {last_reason}", flush=True)
+            time.sleep(min(poll_interval, remaining))
+
+
+    def reconcile(
+        base_url: str,
+        iface: str,
+        expected_nodes: dict[str, str],
+        wait_timeout: float = 90.0,
+        poll_interval: float = 3.0,
+        request_timeout: float = 10.0,
+    ) -> dict[str, str]:
+        by_name = wait_for_satellites(
+            base_url,
+            expected_nodes,
+            wait_timeout=wait_timeout,
+            poll_interval=poll_interval,
+            request_timeout=request_timeout,
+        )
+
+        extra_satellites = sorted(
+            name
+            for name, info in by_name.items()
+            if info.get("type") == "SATELLITE" and name not in expected_nodes
+        )
+        if extra_satellites:
+            raise RuntimeError(
+                "unconfigured LINSTOR satellite(s) missing from interfaces.json: "
+                + ", ".join(extra_satellites)
+            )
+
+        results: dict[str, str] = {}
+        errors: list[str] = []
+
+        for node in sorted(expected_nodes):
+            expected_ip = expected_nodes[node]
+            net_ifaces = by_name[node].get("net_interfaces") or []
+            active_before = [
+                (nif.get("name"), nif.get("address"))
+                for nif in net_ifaces
+                if nif.get("is_active") is True
+            ]
+            if not active_before:
+                errors.append(f"node={node} has no active control interface; refusing to modify")
+                continue
+
+            matching = [nif for nif in net_ifaces if nif.get("name") == iface]
+            if matching:
+                existing = matching[0]
+                actual_ip = existing.get("address")
+                is_active = bool(existing.get("is_active"))
+                if is_active:
+                    errors.append(
+                        f"node={node} interface={iface} is unexpectedly marked is_active=true; refusing to modify"
+                    )
+                elif actual_ip != expected_ip:
+                    errors.append(
+                        f"node={node} interface={iface} has address={actual_ip}, expected {expected_ip}; refusing to overwrite"
+                    )
+                else:
+                    results[node] = "unchanged"
+                    print(
+                        f"[linstor-storage-interfaces] node={node} interface={iface} ip={expected_ip} status=unchanged",
+                        flush=True,
+                    )
+                continue
+
+            encoded_node = urllib.parse.quote(node, safe="")
+            resp = request_json(
+                base_url,
+                "POST",
+                f"/v1/nodes/{encoded_node}/net-interfaces",
+                payload={"name": iface, "address": expected_ip, "is_active": False},
+                timeout=request_timeout,
+            )
+            check_api_responses(resp, f"create interface {iface} on {node}")
+
+            after_ifaces = request_json(
+                base_url,
+                "GET",
+                f"/v1/nodes/{encoded_node}/net-interfaces",
+                timeout=request_timeout,
+            )
+            if not isinstance(after_ifaces, list):
+                errors.append(f"node={node} verification returned unexpected payload: {after_ifaces!r}")
+                continue
+
+            created = [nif for nif in after_ifaces if nif.get("name") == iface]
+            active_after = [
+                (nif.get("name"), nif.get("address"))
+                for nif in after_ifaces
+                if nif.get("is_active") is True
+            ]
+            if len(created) != 1 or created[0].get("address") != expected_ip or created[0].get("is_active") is not False:
+                errors.append(f"node={node} post-create verification failed for interface={iface}: {created!r}")
+                continue
+            if active_after != active_before:
+                errors.append(
+                    f"node={node} active control interface changed from {active_before!r} to {active_after!r}"
+                )
+                continue
+
+            results[node] = "created"
+            print(
+                f"[linstor-storage-interfaces] node={node} interface={iface} ip={expected_ip} status=created",
+                flush=True,
+            )
+
+        if errors:
+            for err in errors:
+                print(f"ERROR: {err}", file=sys.stderr, flush=True)
+            raise RuntimeError(f"failed to reconcile {len(errors)} node(s)")
+
+        return results
+
+
+    def main() -> int:
+        base_url = os.environ.get(
+            "LINSTOR_CONTROLLER_URL",
+            "http://linstor-controller.piraeus-datastore.svc:3370",
+        )
+        config_path = os.environ.get("CONFIG_PATH", "/etc/linstor-interfaces/interfaces.json")
+        wait_timeout = float(os.environ.get("WAIT_TIMEOUT", "90"))
+        poll_interval = float(os.environ.get("POLL_INTERVAL", "3"))
+        request_timeout = float(os.environ.get("REQUEST_TIMEOUT", "10"))
+
+        iface, network, expected_nodes = load_config(config_path)
+        print(
+            f"[linstor-storage-interfaces] reconciling interface={iface} cidr={network} nodes={len(expected_nodes)}",
+            flush=True,
+        )
+        results = reconcile(
+            base_url,
+            iface,
+            expected_nodes,
+            wait_timeout=wait_timeout,
+            poll_interval=poll_interval,
+            request_timeout=request_timeout,
+        )
+        created = sum(1 for status in results.values() if status == "created")
+        unchanged = sum(1 for status in results.values() if status == "unchanged")
+        print(
+            f"[linstor-storage-interfaces] done created={created} unchanged={unchanged}",
+            flush=True,
+        )
+        return 0
+
+
+    if __name__ == "__main__":
+        try:
+            raise SystemExit(main())
+        except Exception as exc:
+            print(f"ERROR: {exc}", file=sys.stderr, flush=True)
+            raise SystemExit(1)
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: linstor-storage-interfaces
+  namespace: piraeus-datastore
+  labels:
+    app.kubernetes.io/name: linstor-storage-interfaces
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 180
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: linstor-storage-interfaces
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: reconcile
+          image: docker.io/library/python:3.13-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
+          command: [python, -B, -u, /etc/linstor-interfaces/reconcile.py]
+          env:
+            - name: LINSTOR_CONTROLLER_URL
+              value: http://linstor-controller.piraeus-datastore.svc:3370
+            - name: CONFIG_PATH
+              value: /etc/linstor-interfaces/interfaces.json
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 96Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/linstor-interfaces
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: linstor-storage-interfaces

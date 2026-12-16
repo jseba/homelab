@@ -250,19 +250,19 @@ on `/var` or shrink live partitions to admit a node. None of this changes
 `piraeus-hgst`.
 
 From the repo root in `devenv shell`, verify Talos `VolumeStatus` and
-`MountStatus` before initializing the marker and applying the manifest:
+`MountStatus` before applying the manifest. `DaemonSet/local-path-ssd-init`
+runs on every worker labeled `k8s.jseba.dev/local-path-ssd=true`, verifies that
+`/var/mnt/local-path` is a dedicated root-mounted XFS block device distinct
+from `/var/mnt` with safe ownership/permissions, and idempotently initializes
+(and continuously verifies read-only) the `.kosmos-local-path-ssd` marker:
 
 ```sh
 k() { kubectl --context sebalabs-kosmos-a "$@"; }
 yq -N 'select(.kind == "Namespace")' omni/local-path/storage.yaml | k apply --server-side -f -
-sh omni/local-path/mark-ssd.sh sebalabs-kosmos-a \
-  talos-87f-5l9 talos-ckb-axc talos-h5q-d7w talos-nr3-a2u talos-x9q-80x
-# Set this from the R740xd's ready u-local-path VolumeStatus location after
-# checking that its parent is the boot mirror and MountStatus shows XFS.
-sh omni/local-path/mark-ssd.sh sebalabs-kosmos-a "talos-yl7-iyo=$r740xd_local_path_device"
 k apply --server-side --dry-run=server -f omni/local-path/storage.yaml
 k apply --server-side -f omni/local-path/storage.yaml
-k -n local-path-storage rollout status deploy/local-path-provisioner
+k -n local-path-storage rollout status ds/local-path-ssd-init --timeout=120s
+k -n local-path-storage rollout status deploy/local-path-provisioner --timeout=120s
 ```
 
 Only `local-path-storage` permits the helper's host bind mount. Do not
@@ -270,12 +270,14 @@ grant workload users rights to create Pods or edit the ConfigMap there.
 Setup and teardown require the dedicated XFS mount and its root-owned
 marker. Keep the default flat PVC path; the helper mounts only the
 immediate parent directory. The local volume plugin does not recreate
-missing volume directories. After maintenance or a reboot, confirm the
-Talos mount and marker before returning a worker to workloads.
+missing volume directories. After maintenance or a reboot, confirm
+`ds/local-path-ssd-init` is Ready before returning a worker to workloads.
 
-To add a worker, verify its dedicated device and marker (`mark-ssd.sh`), then
-ensure it carries `k8s.jseba.dev/local-path-ssd=true` (inherited automatically
-from the R640 and `ssd-storage` `Workers` sets). `local-path-config` uses
+To add a worker, verify its dedicated XFS volume (`VolumeStatus` /
+`MountStatus`), then ensure it carries `k8s.jseba.dev/local-path-ssd=true`
+(inherited automatically from the R640 and `ssd-storage` `Workers` sets).
+`ds/local-path-ssd-init` automatically validates `/var/mnt/local-path` and
+initializes `.kosmos-local-path-ssd` on the new worker. `local-path-config` uses
 `DEFAULT_PATH_FOR_NON_LISTED_NODES` and relies on `allowedTopologies` plus the
 setup script's XFS and marker verification to guard provisioning. Note that
 `StorageClass.allowedTopologies` is immutable in Kubernetes; switching an

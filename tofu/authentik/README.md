@@ -28,21 +28,11 @@ Offline subcommands (`init`, `validate`, `fmt`, `show`, `output`, `state`, `prov
 
 ## Routine OpenTofu session
 
-Start the OpenBao active-service loopback forward in a separate terminal (restart it after an OpenBao leader change):
+`just tofu-authentik` automatically opens an ephemeral loopback `kubectl port-forward` to `openbao/svc/openbao-active:8200` (unless `BAO_ADDR` is already set), authenticates to OpenBao as `authentik-tofu`, fetches the Authentik API token, revokes the short-lived token, and closes the port-forward on exit.
 
-```bash
-kubectl --context sebalabs-kosmos-a -n openbao port-forward \
-  --address 127.0.0.1 svc/openbao-active 18200:8200
-```
+When targeting the private Authentik Service instead of `https://sso.jseba-auth.dev` (for example during bootstrap), set `AUTHENTIK_TOFU_PORT_FORWARD=1` to also manage a temporary `authentik/svc/authentik-server:80` port-forward automatically.
 
-When targeting the private Authentik Service instead of `https://sso.jseba-auth.dev`, also open a local Authentik forward and set `TF_VAR_authentik_url=http://127.0.0.1:9000`:
-
-```bash
-kubectl --context sebalabs-kosmos-a -n authentik port-forward \
-  --address 127.0.0.1 svc/authentik-server 9000:80
-```
-
-From the repository root in `devenv shell`, keep `TF_VAR_authentik_token` unset and run `just tofu-authentik`:
+From the repository root in `devenv shell`, keep `TF_VAR_authentik_token` and `VAULT_TOKEN` unset and run `just tofu-authentik`:
 
 ```bash
 set +x

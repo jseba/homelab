@@ -42,6 +42,10 @@ tofu-bootstrap-state-bucket:
 tofu-authentik *args:
     @bash tofu/authentik/tofu.sh "$@"
 
+# Manage OpenBao mounts, auth roles, and policies with OpenTofu.
+tofu-openbao *args:
+    @bash tofu/openbao/tofu.sh "$@"
+
 # Validate, preview (default), or apply the Nautobot stack on kosmos-a.
 nautobot action="preview":
     @bash omni/nautobot/deploy.sh "$@"

@@ -4,9 +4,14 @@ All OpenTofu roots in this repository store **client-side encrypted state** in o
 
 | Root | GCS Prefix | Client-side encryption | Wrapper |
 | --- | --- | --- | --- |
-| `tofu/gcp` | `gcp` | `aes_gcm` + GCP KMS (`kosmos-a-tofu-state/google-secrets`) | `just tofu-gcp` |
-| `tofu/openbao` | `openbao` | `aes_gcm` + GCP KMS (`kosmos-a-tofu-state/openbao`) | `tofu -chdir=tofu/openbao` |
-| `tofu/authentik` | `authentik` | `aes_gcm` + SOPS `pbkdf2` (`tofu/authentik/state-key.sops.yaml`) | `just tofu-authentik` |
+| `tofu/gcp` | `gcp` | `aes_gcm` + GCP KMS (`kosmos-a-tofu-state/google-secrets`) | `just tofu-gcp` (auto-loads `tofu/gcp/tfvars.sops.json`) |
+| `tofu/openbao` | `openbao` | `aes_gcm` + GCP KMS (`kosmos-a-tofu-state/openbao`) | `just tofu-openbao` (auto-loads `tofu/openbao/tfvars.sops.json`, manages OpenBao port-forward + short-lived role token) |
+| `tofu/authentik` | `authentik` | `aes_gcm` + SOPS `pbkdf2` (`tofu/authentik/state-key.sops.yaml`) | `just tofu-authentik` (manages OpenBao port-forward + short-lived `authentik-tofu` token) |
+
+All three root wrappers share [tofu/lib/tofu-common.sh](lib/tofu-common.sh):
+
+* **In-memory SOPS loading:** `just tofu-gcp` and `just tofu-openbao` decrypt their `tfvars.sops.json` into `TF_VAR_*` without writing plaintext to disk (explicit caller `TF_VAR_*` values still override individual fields). Refresh `tofu/gcp/tfvars.sops.json` after a cluster rebuild with `just gcp-encrypt-secret export-tfvars project-1ddac4e9-eb29-4bf1-b5b sebalabs-kosmos-a`.
+* **Managed loopback port-forwards:** `just tofu-openbao` and `just tofu-authentik` automatically start an ephemeral `kubectl port-forward` on a free `127.0.0.1` port to `openbao/svc/openbao-active:8200` (unless `BAO_ADDR` is explicitly provided), mint and revoke their short-lived Kubernetes auth token, and tear down the port-forward on exit. `just tofu-openbao` defaults to read-only `openbao-tofu` for `plan`/`refresh` and `openbao-tofu-apply` for `apply`/`destroy`/`import` (override with `OPENBAO_TOFU_ROLE=...`). For `just tofu-authentik`, set `AUTHENTIK_TOFU_PORT_FORWARD=1` to also forward `authentik/svc/authentik-server:80` during bootstrap.
 
 ## Out-of-band bucket bootstrap
 
@@ -29,12 +34,10 @@ Run from the worktree containing the authoritative encrypted `terraform.tfstate`
 
 ```bash
 # tofu/gcp
-export TF_VAR_state_kms_key=projects/project-1ddac4e9-eb29-4bf1-b5b/locations/global/keyRings/kosmos-a-tofu-state/cryptoKeys/google-secrets
 just tofu-gcp init -migrate-state -lockfile=readonly
 
 # tofu/openbao
-export TF_VAR_state_kms_key=projects/project-1ddac4e9-eb29-4bf1-b5b/locations/global/keyRings/kosmos-a-tofu-state/cryptoKeys/openbao
-tofu -chdir=tofu/openbao init -migrate-state -lockfile=readonly
+just tofu-openbao init -migrate-state -lockfile=readonly
 
 # tofu/authentik
 just tofu-authentik init -migrate-state -lockfile=readonly

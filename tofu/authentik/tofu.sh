@@ -1,76 +1,44 @@
 #!/usr/bin/env bash
 set +x
 set -euo pipefail
-umask 077
 
 module_directory=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 repo_root=$(cd -- "$module_directory/../.." && pwd -P)
+
+# shellcheck source=../lib/tofu-common.sh
+source "$repo_root/tofu/lib/tofu-common.sh"
+tofu_common_init
+
 key_file=${AUTHENTIK_TOFU_STATE_KEY_FILE:-"$module_directory/state-key.sops.yaml"}
 kube_context=${AUTHENTIK_TOFU_KUBE_CONTEXT:-sebalabs-kosmos-a}
 openbao_namespace=${AUTHENTIK_TOFU_OPENBAO_NAMESPACE:-openbao-admin}
 openbao_role=${AUTHENTIK_TOFU_OPENBAO_ROLE:-authentik-tofu}
 openbao_secret_path=${AUTHENTIK_TOFU_OPENBAO_SECRET_PATH:-services/authentik/tofu}
-bao_addr=${BAO_ADDR:-https://127.0.0.1:18200}
 bao_cacert="$repo_root/omni/secrets/openbao-ca.pem"
 bootstrap_mode=${AUTHENTIK_TOFU_BOOTSTRAP:-0}
-
-bao_token=""
-bao_token_acquired=0
-
-run_bao() {
-  (
-    unset VAULT_TOKEN BAO_TOKEN BAO_SKIP_VERIFY BAO_TLS_SERVER_NAME BAO_CLIENT_CERT BAO_CLIENT_KEY
-    unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
-    export BAO_ADDR="$bao_addr"
-    export BAO_CACERT="$bao_cacert"
-    if [[ -n $bao_token ]]; then
-      export BAO_TOKEN="$bao_token"
-    fi
-    exec bao "$@"
-  )
-}
-
-cleanup() {
-  local status=$?
-  trap - EXIT
-  if [[ $bao_token_acquired == 1 ]]; then
-    if ! run_bao token revoke -self >/dev/null; then
-      echo 'ERROR: OpenBao token revocation failed; investigate the short-lived token.' >&2
-      status=1
-    fi
-    bao_token_acquired=0
-  fi
-  unset bao_token TF_VAR_authentik_token TF_ENCRYPTION
-  exit "$status"
-}
-trap cleanup EXIT
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
-
-if [[ -n ${TF_ENCRYPTION:-} ]]; then
-  echo 'TF_ENCRYPTION is already set. Unset it before using this root.' >&2
-  exit 1
-fi
-if [[ $key_file != /* || ! -f $key_file ]]; then
-  echo 'Provide an existing absolute path for the encrypted Authentik state key.' >&2
-  exit 1
-fi
-
-for cmd in sops jq tofu; do
-  command -v "$cmd" >/dev/null || {
-    echo "Missing required command: $cmd" >&2
-    exit 1
-  }
-done
-
-state_passphrase=$(sops --decrypt --extract '["passphrase"]' "$key_file")
-export TF_ENCRYPTION
-TF_ENCRYPTION=$(AUTHENTIK_STATE_PASSPHRASE="$state_passphrase" jq -cn \
-  '{key_provider: {pbkdf2: {authentik: {passphrase: env.AUTHENTIK_STATE_PASSPHRASE}}}}')
-unset state_passphrase
-
+authentik_port_forward=${AUTHENTIK_TOFU_PORT_FORWARD:-0}
 subcommand=${1:-}
+
+tofu_require_cmds tofu
+
+if tofu_subcommand_needs_state "$subcommand"; then
+  if [[ -n ${TF_ENCRYPTION:-} ]]; then
+    echo 'TF_ENCRYPTION is already set. Unset it before using this root.' >&2
+    exit 1
+  fi
+  if [[ $key_file != /* || ! -f $key_file ]]; then
+    echo 'Provide an existing absolute path for the encrypted Authentik state key.' >&2
+    exit 1
+  fi
+  tofu_require_cmds sops jq
+
+  state_passphrase=$(sops --decrypt --extract '["passphrase"]' "$key_file")
+  export TF_ENCRYPTION
+  TF_ENCRYPTION=$(AUTHENTIK_STATE_PASSPHRASE="$state_passphrase" jq -cn \
+    '{key_provider: {pbkdf2: {authentik: {passphrase: env.AUTHENTIK_STATE_PASSPHRASE}}}}')
+  unset state_passphrase
+fi
+
 needs_authentik_token=1
 case "$subcommand" in
   "" | init | validate | fmt | show | output | state | providers | version | graph | metadata | -h | --help | -help | -version | --version)
@@ -91,31 +59,16 @@ if [[ $needs_authentik_token == 1 ]]; then
         echo 'TF_VAR_authentik_token is already set. Unset it to fetch from OpenBao, or set AUTHENTIK_TOFU_BOOTSTRAP=1 for one-time bootstrap.' >&2
         exit 1
       fi
-      if [[ ! $bao_addr =~ ^https://127\.0\.0\.1:[0-9]+$ ]]; then
-        echo 'Refusing BAO_ADDR other than an IPv4 loopback HTTPS OpenBao forward (e.g. https://127.0.0.1:18200).' >&2
+      if [[ -n ${VAULT_TOKEN:-} ]]; then
+        echo 'VAULT_TOKEN is already set. Unset it so tofu.sh mints a short-lived OpenBao token.' >&2
         exit 1
       fi
-      if [[ ! -f $bao_cacert || -L $bao_cacert ]]; then
-        echo "OpenBao public CA missing or symlinked: $bao_cacert" >&2
-        exit 1
-      fi
-      for cmd in kubectl bao; do
-        command -v "$cmd" >/dev/null || {
-          echo "Missing required command: $cmd" >&2
-          exit 1
-        }
-      done
 
-      bao_token=$(
-        kubectl --context "$kube_context" -n "$openbao_namespace" \
-          create token "$openbao_role" --audience=openbao --duration=10m |
-          run_bao write -format=json auth/kubernetes/login "role=$openbao_role" jwt=- |
-          jq -er '.auth.client_token | select(type == "string" and length > 0)'
-      )
-      bao_token_acquired=1
+      tofu_openbao_ensure_addr "$kube_context" "$bao_cacert"
+      tofu_openbao_login_k8s "$kube_context" "$openbao_namespace" "$openbao_role"
 
       TF_VAR_authentik_token=$(
-        run_bao kv get -mount=kv -format=json "$openbao_secret_path" |
+        tofu_run_bao kv get -mount=kv -format=json "$openbao_secret_path" |
           jq -er '.data.data.token | select(type == "string" and length > 0)'
       )
       export TF_VAR_authentik_token
@@ -125,10 +78,12 @@ if [[ $needs_authentik_token == 1 ]]; then
       exit 1
       ;;
   esac
+
+  if [[ "$authentik_port_forward" == "1" && -z "${TF_VAR_authentik_url:-}" ]]; then
+    authentik_pf_port=""
+    tofu_start_port_forward "$kube_context" authentik svc/authentik-server 80 authentik_pf_port
+    export TF_VAR_authentik_url="http://127.0.0.1:${authentik_pf_port}"
+  fi
 fi
 
-set +e
-tofu -chdir="$module_directory" "$@"
-tofu_status=$?
-set -e
-exit "$tofu_status"
+tofu_exec "$module_directory" "$@"

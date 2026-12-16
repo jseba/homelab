@@ -184,19 +184,15 @@ and authenticated metrics path. See the [Talos etcd listener change](https://git
 
 ## Cilium monitoring
 
-Render Cilium 1.20.5 with the base values, the
-[workload endpoint overlay](../cilium/workload-endpoints-values.yaml), and the
-[monitoring overlay](../cilium/monitoring-values.yaml). Compare the render
-with and without the monitoring overlay. Merge the two agent metrics
-ConfigMap keys and the agent pod's metrics port 9962 and scrape annotations
-into the [protected Cilium render](../README.md#validate-preview-apply-verify).
-The pinned render already enables operator metrics on port 9963.
+Agent metrics (`:9962`, `prometheus.enabled: true`) and operator metrics
+(`:9963`, `operator.prometheus.enabled: true`) are enabled in the consolidated
+[`omni/cilium/values.yaml`](../cilium/values.yaml) and baked into the in-tree
+bootstrap render via `bash omni/cilium/render.sh`.
 
-Review and sync the new Omni pin. If the existing one-time bootstrap
-manifest has already been applied, reconcile only the live `cilium-config`
-and `cilium` DaemonSet metrics fields after a server dry run. Put the
-ConfigMap change in place before the DaemonSet rolls. Verify the agents
-on all Ready nodes converge at the new revision. Follow the
+For an already-bootstrapped cluster where Omni's one-time bootstrap manifest
+has already run, reconcile any `cilium-config` and `cilium` DaemonSet updates
+with server-side apply after a dry run, putting ConfigMap changes in place
+before rolling the DaemonSet. Follow the
 [Cilium rollout and rollback procedure](../workload-endpoints/README.md#enable-the-controllers)
 for the rolling budget and health checks.
 

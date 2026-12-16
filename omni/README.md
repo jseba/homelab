@@ -36,7 +36,7 @@ labels to Kubernetes `Node` objects):
 | `Workers` (`ssd-storage`, `hdd-storage`) | `k8s.jseba.dev/zfs=true` | Node runs the `siderolabs/zfs` extension and ZFS kernel module |
 | `Workers` (`ssd-storage`) | `k8s.jseba.dev/worker-pool=ssd-storage` | R740xd SSD storage worker pool |
 | `Workers` (`hdd-storage`) | `k8s.jseba.dev/worker-pool=hdd-storage` | R740xd HDD storage worker pool |
-| `Machine` (6 VLAN 240 workers) | `k8s.jseba.dev/storage-vlan-240=true` | VLAN 240 (`DRBD_STORAGE`) interface present (Cilium bypass & Piraeus path) |
+| `Machine` (6 VLAN 240 workers) | `k8s.jseba.dev/storage-vlan-240=true` | VLAN 240 (`DRBD_STORAGE`) interface present (Piraeus `storage-vlan-240` path) |
 | `Machine` (6 Piraeus workers) | `k8s.jseba.dev/piraeus=diskful\|diskless` | Piraeus/LINSTOR satellite membership |
 | `Machine` (2 L2 announcers) | `k8s.jseba.dev/l2-announcer=true` | Cilium L2 Announcement policy target (`private-workloads`) |
 | `Machine` (`talos-87f-5l9`) | `k8s.jseba.dev/prometheus=true` | Prometheus workload placement |
@@ -128,32 +128,24 @@ DHCP on `r640-uplink`.
 
 1. Apply the separately approved switch expansion, then verify the original
    trunks and native VLAN 1 are unchanged.
-2. Preview and apply the [Cilium node override](cilium/storage-vlan-240.yaml):
-
-   ```sh
-   kubectl --context sebalabs-kosmos-a apply --server-side --dry-run=server \
-     -f omni/cilium/storage-vlan-240.yaml
-   kubectl --context sebalabs-kosmos-a apply --server-side \
-     -f omni/cilium/storage-vlan-240.yaml
-   ```
-
-   The override allows VLAN 240 through the Cilium BPF filter and excludes
-   tagged interfaces from its native device list without disabling
-   uplink detection. Restart only the newly admitted agents, one at a time.
-   Wait for the replacement Pod and node to be Ready and check the three
-   override keys in `/tmp/cilium/config-map` before proceeding.
-3. Run `just omni-cluster sebalabs preview`. For the worker expansion, expect
-   only three new machine-scoped `ConfigPatch` resources. Apply through the
-   same wrapper, then verify each new storage address and connected route
-   and that management IPs and default routes are unchanged. The patches
-   also load DRBD TCP from the installed Talos extensions.
-4. Restart each new agent serially again once the tagged interface exists.
-   Cilium's [startup filter](https://docs.cilium.io/en/v1.20/configuration/vlan-802.1q/)
-   can compile the bypass for the parent only after the interface exists.
-   Check the original uplink and absence of the storage VLAN interface
-   in `cilium-dbg status --verbose`. Do not restart the full DaemonSet
-   or the established storage agents. Test source-bound TCP and 1472-byte
-   IPv4 DF ping before [admitting the new clients to Piraeus](piraeus/README.md#add-diskless-clients).
+2. Cilium's base configuration ([`cilium/values.yaml`](cilium/values.yaml))
+   already sets `bpf.vlanBypass: [240]`, `devices: "!ens6f1np1.240 !eno1np0.240"`,
+   and `forceDeviceDetection: true`, so no per-node `CiliumNodeConfig` override
+   is needed. On a fresh bootstrap, the VLAN interfaces exist before Cilium
+   starts and work immediately with zero restarts.
+3. Run `just omni-cluster sebalabs preview`. Apply the machine-scoped
+   `<hostname>-config.yaml` patch through the same wrapper, then verify each
+   new storage address and connected route and that management IPs and default
+   routes are unchanged. The patches also load DRBD TCP from the installed
+   Talos extensions.
+4. When adding VLAN 240 to an already-running node, restart only that node's
+   Cilium agent once the tagged interface exists so Cilium's
+   [startup filter](https://docs.cilium.io/en/v1.20/configuration/vlan-802.1q/)
+   compiles the bypass for the parent uplink. Check the original uplink and
+   absence of the storage VLAN interface in `cilium-dbg status --verbose`.
+   Do not restart the full DaemonSet or the established storage agents. Test
+   source-bound TCP and 1472-byte IPv4 DF ping before
+   [admitting the new clients to Piraeus](piraeus/README.md#add-diskless-clients).
 
 Rollback new members in reverse order, only after detaching their workloads:
 remove them from Piraeus, then remove their Omni patch references and verify
@@ -325,29 +317,29 @@ the Cilium rollout, disposable HTTP backend and LAN reachability checks.
 For `kosmos-a` workload Gateway deployment and recovery, see the
 [Cilium rollout and withdrawal runbook](workload-endpoints/README.md).
 
-Use the pinned development environment, a Google CLI login authorized to read
-the pinned Cilium render, and a current Omni login for previews. Keep the
-cluster template in [`cluster.yaml`](cluster.yaml) and nonsecret reusable
-patches in `omni/patches/`. The exact Cilium Helm render contains generated
-Hubble/CA TLS `Secret` keys and is stored as gzip-compressed bytes in
-`kosmos-a-cilium-render`, pinned in [`bootstrap-secrets.json`](bootstrap-secrets.json).
-The wrapper stages `cluster.yaml`, `omni/patches/`, and the pinned Cilium render
-into a private temporary directory; do not rerender Cilium for routine preview
-or verification.
+Use the pinned development environment and a current Omni login for previews.
+The cluster template ([`cluster.yaml`](cluster.yaml)), Talos config patches
+(`omni/patches/`), pinned Gateway API CRDs
+(`omni/patches/cilium/gateway-api-crds-{core,extra}.yaml`), and the rendered
+Cilium manifest (`omni/patches/cilium/rendered.yaml`) all live directly in git
+with no external secret fetch required.
 
-To update `kosmos-a-cilium-render`, use an encrypted workstation and a private directory
-(`umask 077`, directory mode 0700, xtrace disabled, cleanup on exit). Download
-the currently pinned numeric version with `gcloud secrets versions access`
-using the explicit project and `--out-file`, then decompress it there. Edit
-the plaintext privately, compress with `gzip -n`, and upload with `gcloud
-secrets versions add` using `--project` and `--data-file`. Read back the new
-numeric version to a separate private file and compare decompressed bytes
-with `cmp -s`. Change the local decimal version pin in `bootstrap-secrets.json`,
-then review the resulting preview before committing the pin; never use `latest`.
-Do not expose plaintext Cilium render or preview output.
-Retain previous Google versions and protected copies for rollback. If Google
-is unreachable, recover using the pre-cutover commit and offline age identities,
-not an automatic fallback.
+Cilium uses `hubble.tls.auto.method: cronJob` in
+[`cilium/values.yaml`](cilium/values.yaml) so `cilium-certgen` generates and
+rotates `cilium-ca` and `hubble-server-certs` in-cluster and the rendered
+manifest contains zero `Secret` resources or private keys. To re-render after
+updating [`cilium/values.yaml`](cilium/values.yaml) or
+[`cilium/chart.lock`](cilium/chart.lock), run:
+
+```sh
+bash omni/cilium/render.sh
+```
+
+The render script verifies both upstream SHA-256 pins, fails closed if any
+`Secret` or private key appears in the rendered Cilium output, and splits
+Gateway API CRDs into two `KubernetesManifestGroups` (`core` and `extra`, each
+well below etcd's 1.5 MiB request ceiling) placed ahead of `cilium` in
+[`cluster.yaml`](cluster.yaml).
 
 ```sh
 just omni-cluster
@@ -356,10 +348,10 @@ just omni-cluster your-omni-context apply
 just omni-cluster your-omni-context verify
 ```
 
-`validate` stages `cluster.yaml` with the pinned Cilium render and validates the
-template without contacting the Omni server. `preview` shows the native Omni diff
-and any migration blockers. `verify` checks the persisted template and reports
-cluster status without waiting.
+`validate` stages `cluster.yaml` and `omni/patches/` and validates the template
+offline without contacting Omni or Google Cloud. `preview` shows the native
+Omni diff and any migration blockers. `verify` checks the persisted template and
+reports cluster status without waiting.
 
 `apply` requires a review of the diff and typing `apply`. It revalidates the
 staged template and live diff before sync, ignoring only timestamps generated

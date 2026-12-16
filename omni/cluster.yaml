@@ -3,6 +3,12 @@ name: kosmos-a
 kubernetes:
     version: v1.36.6
     manifests:
+        - name: gateway-api-crds-core
+          file: omni/patches/cilium/gateway-api-crds-core.yaml
+          mode: one-time
+        - name: gateway-api-crds-extra
+          file: omni/patches/cilium/gateway-api-crds-extra.yaml
+          mode: one-time
         - name: cilium
           file: omni/patches/cilium/rendered.yaml
           mode: one-time

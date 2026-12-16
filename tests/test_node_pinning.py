@@ -25,7 +25,6 @@ MACHINE_PATCHES = {
 }
 
 CAPABILITY_TARGETED_FILES = [
-    ROOT / "omni/cilium/storage-vlan-240.yaml",
     ROOT / "omni/piraeus/cluster.yaml",
     ROOT / "omni/piraeus/storage-path.yaml",
     ROOT / "omni/local-path/storage.yaml",
@@ -198,7 +197,6 @@ class NodePinningAndCapabilityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             stage = Path(tmpdir)
             shutil.copytree(PATCHES, stage / "omni/patches")
-            (stage / "omni/patches/cilium/rendered.yaml").write_text("# placeholder for offline validation\n")
             shutil.copy2(ROOT / "omni/cluster.yaml", stage / "cluster.yaml")
             res = subprocess.run(
                 ["omnictl", "cluster", "template", "validate", "-f", str(stage / "cluster.yaml")],

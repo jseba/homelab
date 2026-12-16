@@ -173,6 +173,27 @@ class NodePinningAndCapabilityTests(unittest.TestCase):
                 f"missing boot-RAID install.diskSelector on machine using {storage_patch}",
             )
 
+        # Every worker Machine (and NOT the control plane) must be on VLAN 240
+        # with a unique /28 storage address.
+        cp_uuids = set(
+            next(d for d in cluster_docs if d.get("kind") == "ControlPlane")["machines"]
+        )
+        vlan_ips = set()
+        for m in machines:
+            labels = {k: str(v) for k, v in (m.get("labels") or {}).items()}
+            pdocs = yq_docs(ROOT / m["patches"][0]["file"])
+            vlan_docs = [d for d in pdocs if d.get("kind") == "VLANConfig"]
+            if m["name"] in cp_uuids:
+                self.assertNotIn("k8s.jseba.dev/storage-vlan-240", labels)
+                self.assertEqual(vlan_docs, [])
+            else:
+                self.assertEqual(labels.get("k8s.jseba.dev/storage-vlan-240"), "true")
+                self.assertEqual(len(vlan_docs), 1)
+                self.assertEqual(vlan_docs[0].get("vlanID"), 240)
+                ip = vlan_docs[0]["addresses"][0]["address"]
+                self.assertNotIn(ip, vlan_ips, f"duplicate VLAN 240 IP: {ip}")
+                vlan_ips.add(ip)
+
         # Omni labels on Workers and Machine documents must stay in sync with
         # the Talos KubeNodeConfig labels in their attached patches.
         for group in workers + machines:
@@ -307,6 +328,8 @@ class NodePinningAndCapabilityTests(unittest.TestCase):
                     {
                         "k8s.jseba.dev/worker-pool": "hdd-storage",
                         "k8s.jseba.dev/zfs": "true",
+                        "k8s.jseba.dev/storage-vlan-240": "true",
+                        "k8s.jseba.dev/piraeus": "diskless",
                         "k8s.jseba.dev/zfs-pool-kosmos-hdd": "true",
                     },
                 ),
@@ -349,3 +372,9 @@ class NodePinningAndCapabilityTests(unittest.TestCase):
                 elif hostname == "talos-ng8-g89":
                     raid_doc = next(d for d in docs if d.get("kind") == "RAIDArrayConfig")
                     self.assertEqual(raid_doc.get("name"), "boot")
+                    vlan_doc = next(d for d in docs if d.get("kind") == "VLANConfig")
+                    self.assertEqual(vlan_doc.get("name"), "eno1np0.240")
+                    self.assertEqual(vlan_doc.get("vlanID"), 240)
+                    self.assertEqual(vlan_doc["addresses"][0]["address"], "192.168.240.8/28")
+                    dhcp_doc = next(d for d in docs if d.get("kind") == "DHCPv4Config")
+                    self.assertEqual(dhcp_doc.get("name"), "eno1np0")

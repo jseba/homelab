@@ -36,8 +36,8 @@ labels to Kubernetes `Node` objects):
 | `Workers` (`ssd-storage`, `hdd-storage`) | `k8s.jseba.dev/zfs=true` | Node runs the `siderolabs/zfs` extension and ZFS kernel module |
 | `Workers` (`ssd-storage`) | `k8s.jseba.dev/worker-pool=ssd-storage` | R740xd SSD storage worker pool |
 | `Workers` (`hdd-storage`) | `k8s.jseba.dev/worker-pool=hdd-storage` | R740xd HDD storage worker pool |
-| `Machine` (6 VLAN 240 workers) | `k8s.jseba.dev/storage-vlan-240=true` | VLAN 240 (`DRBD_STORAGE`) interface present (Piraeus `storage-vlan-240` path) |
-| `Machine` (6 Piraeus workers) | `k8s.jseba.dev/piraeus=diskful\|diskless` | Piraeus/LINSTOR satellite membership |
+| `Machine` (all 7 workers) | `k8s.jseba.dev/storage-vlan-240=true` | VLAN 240 (`DRBD_STORAGE`) interface present (Piraeus `storage-vlan-240` path) |
+| `Machine` (all 7 workers) | `k8s.jseba.dev/piraeus=diskful\|diskless` | Piraeus/LINSTOR satellite membership |
 | `Machine` (2 L2 announcers) | `k8s.jseba.dev/l2-announcer=true` | Cilium L2 Announcement policy target (`private-workloads`) |
 | `Machine` (`talos-87f-5l9`) | `k8s.jseba.dev/prometheus=true` | Prometheus workload placement |
 | `Machine` (`talos-yl7-iyo`) | `k8s.jseba.dev/zfs-pool-r04-hgst=true` | Owner of the `r04-hgst` ZFS pool (`LinstorSatelliteConfiguration`, SSD reconcile) |
@@ -110,20 +110,22 @@ enabling Local Path or scheduling storage workloads.
 ## Storage VLAN on workers
 
 The [switch configuration](../ansible/README.md#storage-vlan-on-workers)
-isolates VLAN 240 to the six Piraeus workers. `talos-rkz-x08`, the sole
-control plane, stays off the storage VLAN. The VLAN uses MTU 1500 and has
+isolates VLAN 240 to all seven workers (only `talos-rkz-x08`, the sole
+control plane, stays off the storage VLAN). The VLAN uses MTU 1500 and has
 no DHCP, gateway, or resolver. Kubernetes node IPs remain in `172.16.0.0/16`.
-The R740xd patch explicitly keeps DHCPv4 on `ens6f1np1` with its existing
-MAC client identifier and route metric. The R640s already have explicit
-DHCP on `r640-uplink`.
+The R740xd patches explicitly keep DHCPv4 on their primary uplinks (`ens6f1np1`
+on `talos-yl7-iyo`, `eno1np0` on `talos-ng8-g89`) with their MAC client
+identifiers and route metric. The R640s already have explicit DHCP on
+`r640-uplink`.
 
 | Host | VLAN interface | Storage address | 7050S port |
 | --- | --- | --- | --- |
-| `talos-yl7-iyo` (R740xd storage) | `ens6f1np1.240` | `192.168.240.10/28` | Ethernet21 |
+| `talos-yl7-iyo` (R740xd SSD storage) | `ens6f1np1.240` | `192.168.240.10/28` | Ethernet21 |
 | `talos-x9q-80x` | `eno1np0.240` on `r640-uplink` | `192.168.240.11/28` | Ethernet25 |
 | `talos-h5q-d7w` | `eno1np0.240` on `r640-uplink` | `192.168.240.12/28` | Ethernet23 |
 | `talos-87f-5l9` | `eno1np0.240` on `r640-uplink` | `192.168.240.13/28` | Ethernet22 |
 | `talos-ckb-axc` | `eno1np0.240` on `r640-uplink` | `192.168.240.14/28` | Ethernet24 |
+| `talos-ng8-g89` (R740xd HDD storage) | `eno1np0.240` | `192.168.240.8/28` | Ethernet26 |
 | `talos-nr3-a2u` | `eno1np0.240` on `r640-uplink` | `192.168.240.9/28` | Ethernet27 |
 
 1. Apply the separately approved switch expansion, then verify the original

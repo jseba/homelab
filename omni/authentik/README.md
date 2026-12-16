@@ -55,35 +55,33 @@ If Cloud Storage rejects a new custom IAM role immediately after creation, confi
 
 ## Escrow and publish the signing key
 
-If the secret already has a valid published key, obtain and verify its existing escrow copy and reuse the recorded numeric version. The approved Kosmos escrow is `Backups/Authentik/kosmos-a-authentik-signing-key.sops.json` in iCloud Drive, encrypted with the repository's SOPS/age recipients. Keep an independent recovery identity available during a cluster outage. For first activation, verify that the Secret Manager container has no versions and that the escrow file does not already exist.
+`AUTHENTIK_SECRET_KEY` follows the SOPS → OpenTofu write-only
+(`secret_data_wo`) → GSM `active` alias → ESO pattern:
+
+- **Encrypted source of truth:** `tofu/gcp/authentik-signing-key.sops.json`
+  (SOPS + age via `.sops.yaml`).
+- **Declarative GCP sync:** `just tofu-gcp apply` decrypts the SOPS file in
+  memory into an `ephemeral` variable, publishes a write-only raw key version to
+  `kosmos-a-authentik-signing-key` (`deletion_policy = "ABANDON"`), and updates
+  the `active` alias.
+- **Declarative Kubernetes sync:** [`omni/secrets/authentik-signing-key.yaml`](../secrets/authentik-signing-key.yaml)
+  tracks `version: active` directly (`render.sh` defaults `AUTHENTIK_SECRET_VERSION`
+  to `active`).
+
+For initial activation or rotation from a private workspace (`umask 077`):
 
 ```bash
-unset SOPS_AGE_RECIPIENTS SOPS_KMS_ARN SOPS_PGP_FP SOPS_GCP_KMS_IDS SOPS_AZURE_KEYVAULT_URLS
-export SOPS_AGE_KEY_CMD='age-plugin-yubikey --identity'
-escrow_dir="$HOME/Library/Mobile Documents/com~apple~CloudDocs/Backups/Authentik"
-mkdir -p "$escrow_dir"
-escrow="$escrow_dir/kosmos-a-authentik-signing-key.sops.json"
-test ! -e "$escrow"
 openssl rand -hex 64 | tr -d '\n' > "$work/authentik.key"
 test "$(wc -c < "$work/authentik.key")" -eq 128
-sops --config .sops.yaml encrypt --filename-override authentik-signing-key.sops.json \
-  --input-type binary --output-type json "$work/authentik.key" > "$work/escrow.sops.json"
-(set -o noclobber; cat "$work/escrow.sops.json" > "$escrow")
-sops decrypt --input-type json --output-type binary "$escrow" > "$work/escrow-readback.key"
-cmp -s "$work/authentik.key" "$work/escrow-readback.key"
-
-# Confirm iCloud reports the encrypted escrow uploaded before publishing.
-# Use the approved custodian identity.
-version_name=$(gcloud secrets versions add "$signing_secret" --project="$GCP_PROJECT" \
-  --data-file="$work/authentik.key" --format='value(name)')
-export AUTHENTIK_SECRET_VERSION=${version_name##*/}
-[[ "$AUTHENTIK_SECRET_VERSION" =~ ^[1-9][0-9]*$ ]]
-gcloud secrets versions access "$AUTHENTIK_SECRET_VERSION" --project="$GCP_PROJECT" \
-  --secret="$signing_secret" --out-file="$work/gsm-readback.key"
-cmp -s "$work/authentik.key" "$work/gsm-readback.key"
+just gcp-encrypt-secret authentik-signing-key "$work/authentik.key"
+just tofu-gcp plan
+just tofu-gcp apply
 ```
 
-Record the numeric version, escrow location and owner in the recovery inventory. Store the key and its readbacks only in the private workspace and erase that workspace after activation. If an upload response is lost, have the foundation admin inspect version metadata and verify a candidate version's bytes privately before retrying. During recovery, decrypt the escrowed key and publish those same bytes if the original version or project is unavailable. Use the resulting numeric version for the new store. Both recovery paths work before OpenBao is restored.
+Never commit plaintext keys. Store any temporary plaintext only in `$work` so
+the exit trap removes it. During a recovery drill or cold rebuild,
+`just tofu-gcp apply` republishes the exact escrowed key and updates `active`
+before OpenBao is restored.
 
 ## Confirm signing-key delivery
 

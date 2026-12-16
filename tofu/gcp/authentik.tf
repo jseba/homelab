@@ -1,3 +1,8 @@
+locals {
+  authentik_signing_key_file    = "${path.module}/authentik-signing-key.sops.json"
+  authentik_signing_key_managed = fileexists(local.authentik_signing_key_file)
+}
+
 resource "google_secret_manager_secret" "authentik_signing_key" {
   secret_id = "kosmos-a-authentik-signing-key"
 
@@ -7,6 +12,41 @@ resource "google_secret_manager_secret" "authentik_signing_key" {
 
   lifecycle {
     prevent_destroy = true
+    # The "active" alias is updated after each secret version is created to avoid
+    # a parent/child cycle on fresh cluster bootstrap.
+    ignore_changes = [version_aliases]
+  }
+}
+
+resource "google_secret_manager_secret_version" "authentik_signing_key" {
+  count = local.authentik_signing_key_managed ? 1 : 0
+
+  secret                 = google_secret_manager_secret.authentik_signing_key.id
+  secret_data_wo         = var.authentik_signing_key
+  secret_data_wo_version = local.authentik_signing_key_managed ? filesha256(local.authentik_signing_key_file) : ""
+  # Retain prior versions in GCP so the "active" alias can be rolled back immediately.
+  deletion_policy = "ABANDON"
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+resource "terraform_data" "authentik_signing_key_active_alias" {
+  count = local.authentik_signing_key_managed ? 1 : 0
+
+  triggers_replace = [
+    google_secret_manager_secret.authentik_signing_key.secret_id,
+    google_secret_manager_secret_version.authentik_signing_key[0].version,
+  ]
+
+  provisioner "local-exec" {
+    command = "gcloud secrets update \"$SECRET_ID\" --project=\"$GCP_PROJECT\" --update-version-aliases=\"active=$SECRET_VERSION\""
+    environment = {
+      GCP_PROJECT    = var.project_id
+      SECRET_ID      = google_secret_manager_secret.authentik_signing_key.secret_id
+      SECRET_VERSION = google_secret_manager_secret_version.authentik_signing_key[0].version
+    }
   }
 }
 

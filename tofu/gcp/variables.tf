@@ -72,6 +72,54 @@ variable "argocd_repo_github_app_json" {
   default     = null
 }
 
+variable "acme_account_staging_json" {
+  description = "Ephemeral JSON payload for kosmos-a-acme-account-staging, decrypted in memory by tofu/gcp/tofu.sh from acme-account-staging.sops.json."
+  type        = string
+  sensitive   = true
+  ephemeral   = true
+  default     = null
+}
+
+variable "acme_account_prod_json" {
+  description = "Ephemeral JSON payload for kosmos-a-acme-account-prod, decrypted in memory by tofu/gcp/tofu.sh from acme-account-prod.sops.json."
+  type        = string
+  sensitive   = true
+  ephemeral   = true
+  default     = null
+}
+
+variable "linstor_controller_internal_tls_json" {
+  description = "Ephemeral JSON payload for kosmos-a-linstor-controller-internal-tls, decrypted in memory by tofu/gcp/tofu.sh from linstor-controller-internal-tls.sops.json."
+  type        = string
+  sensitive   = true
+  ephemeral   = true
+  default     = null
+}
+
+variable "linstor_satellite_internal_tls_json" {
+  description = "Ephemeral JSON payload for kosmos-a-linstor-satellite-internal-tls, decrypted in memory by tofu/gcp/tofu.sh from linstor-satellite-internal-tls.sops.json."
+  type        = string
+  sensitive   = true
+  ephemeral   = true
+  default     = null
+}
+
+variable "authentik_signing_key" {
+  description = "Ephemeral raw AUTHENTIK_SECRET_KEY payload for kosmos-a-authentik-signing-key, decrypted in memory by tofu/gcp/tofu.sh from authentik-signing-key.sops.json."
+  type        = string
+  sensitive   = true
+  ephemeral   = true
+  default     = null
+}
+
+variable "nautobot_secret_key" {
+  description = "Ephemeral raw NAUTOBOT_SECRET_KEY payload for kosmos-a-nautobot-secret-key, decrypted in memory by tofu/gcp/tofu.sh from nautobot-secret-key.sops.json."
+  type        = string
+  sensitive   = true
+  ephemeral   = true
+  default     = null
+}
+
 variable "seaweedfs_custodian_member" {
   description = "Optional Google user or group principal for read-only SeaweedFS backup recovery; defaults to omni_operator_member."
   type        = string

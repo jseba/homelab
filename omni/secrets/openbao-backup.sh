@@ -90,7 +90,7 @@ paths=(
   .sops.yaml omni/cluster.yaml omni/bootstrap-secrets.json omni/scripts/cluster.sh
   omni/secrets/README.md omni/secrets/eso-values.yaml
   omni/secrets/google-stores.yaml omni/secrets/bootstrap-external-secrets.yaml
-  omni/secrets/tls-versions.json omni/secrets/openbao-values.yaml
+  omni/secrets/openbao-values.yaml
   omni/secrets/openbao-network.yaml omni/secrets/openbao-identities.yaml
   omni/secrets/openbao-store.yaml omni/secrets/authentik-openbao-store.yaml
   omni/secrets/openbao-ca.pem
@@ -107,7 +107,8 @@ paths=(
   omni/logging/vector-namespace.yaml omni/logging/vector-admission.yaml
   omni/logging/test-vector-admission.sh
   omni/monitoring/README.md omni/monitoring/values.yaml omni/monitoring/namespaces.yaml
-  omni/monitoring/grafana-authentik-pilot-values.yaml omni/monitoring/grafana-victorialogs-values.yaml
+  omni/monitoring/grafana-authentik-pilot-values.yaml omni/monitoring/grafana-oidc-secret.yaml
+  omni/monitoring/grafana-victorialogs-values.yaml
   omni/monitoring/logging/README.md omni/monitoring/logging/kustomization.yaml
   omni/monitoring/logging/kubernetes-logs.json omni/monitoring/logging/logging-pipeline.json
   omni/monitoring/logging/scrapes.yaml omni/monitoring/logging/rules.yaml
@@ -123,6 +124,7 @@ paths=(
   omni/workload-endpoints/https/cert-manager-values.yaml
   omni/workload-endpoints/https/cloud-dns-wif.yaml
   omni/workload-endpoints/https/cloud-dns-policy.yaml
+  omni/workload-endpoints/https/acme-accounts.yaml
   omni/workload-endpoints/https/issuers.yaml omni/workload-endpoints/https/certificate-staging.yaml
   omni/workload-endpoints/https/certificate.yaml omni/workload-endpoints/https/gateway-listener.yaml
   omni/workload-endpoints/https/route.yaml

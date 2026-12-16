@@ -171,71 +171,48 @@ generate its default RSA 2048 account keys.
 
 ### Provision and recover ACME account keys
 
-Restore the original staging and production account keys when rebuilding the
-pilot. Keep each `tls.key` in a separate SOPS/age-encrypted recovery artifact
-outside the repository, with an off-cluster copy and an independently available
-age recovery identity. Verify decryption before relying on the copies. The
-OpenBao backup captures its Raft data and an explicit list of configuration
-files. Record each Issuer's `status.acme.uri` alongside the separate key
-recovery inventory so a restore can verify the same account is in use.
+Both Let's Encrypt account keys (`pilot-lets-encrypt-staging-account` and
+`pilot-lets-encrypt-account` in `workload-gateway`) follow the SOPS →
+OpenTofu write-only (`secret_data_wo`) → GSM `active` alias → ESO pattern:
 
-On the trusted FileVault-protected operator Mac, run the following in Bash
-from the repository root. Set `ACME_KEY_BACKUP_DIR` to an existing protected
-directory outside the repo. Choose `backup` to escrow the two live keys,
-`restore` to recover the original keys, or `provision` for a new pilot or
-confirmed key loss. If only one Secret needs attention, keep only that name
-in the loop. Use the `kubectl_kosmos` function from the controller setup.
+- **Encrypted source of truth:** `tofu/gcp/acme-account-staging.sops.json` and
+  `tofu/gcp/acme-account-prod.sops.json` (SOPS + age via `.sops.yaml`).
+- **Declarative GCP sync:** `just tofu-gcp apply` decrypts each file in memory
+  into an OpenTofu `ephemeral` variable, publishes a write-only version to
+  `kosmos-a-acme-account-staging` / `kosmos-a-acme-account-prod`
+  (`deletion_policy = "ABANDON"`), and updates the `active` alias.
+- **Declarative Kubernetes sync:** [`https/acme-accounts.yaml`](https/acme-accounts.yaml)
+  creates `workload-gateway/eso-gcpsm` and syncs both account Secrets via ESO
+  tracking `version: active` with `creationPolicy: Orphan` and
+  `deletionPolicy: Retain`.
+
+To encrypt or rotate an RSA-3072 ACME account key from a private temporary
+workspace (`umask 077`):
 
 ```bash
-(
-  set +x
-  set -euo pipefail
-  umask 077
-  action=restore
-  work=$(mktemp -d "$HOME/.pilot-acme.XXXXXXXX")
-  trap 'rm -rf "$work"' EXIT
-  for name in pilot-lets-encrypt-staging-account pilot-lets-encrypt-account; do
-    case "$action" in
-      backup)
-        kubectl_kosmos -n workload-gateway get secret "$name" -o jsonpath='{.data.tls\.key}' \
-          | openssl base64 -d -A > "$work/$name.key"
-        ;;
-      restore)
-        sops decrypt --input-type json --output-type binary \
-          "$ACME_KEY_BACKUP_DIR/$name.sops.json" > "$work/$name.key"
-        ;;
-      provision)
-        openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$work/$name.key"
-        ;;
-      *) exit 1 ;;
-    esac
-    openssl rsa -in "$work/$name.key" -check -noout >/dev/null
-    openssl rsa -in "$work/$name.key" -pubout | openssl pkey -pubin -text -noout | awk '
-      /^Public-Key: \(3072 bit\)/ { valid = 1 }
-      END { exit !valid }
-    '
-    if [[ $action != restore ]]; then
-      sops --config .sops.yaml encrypt --filename-override "$name.sops.json" \
-        --input-type binary --output-type json "$work/$name.key" > "$work/$name.sops.json"
-      sops decrypt --input-type json --output-type binary "$work/$name.sops.json" > "$work/$name.check"
-      cmp "$work/$name.key" "$work/$name.check"
-      (set -C; cat "$work/$name.sops.json" > "$ACME_KEY_BACKUP_DIR/$name.sops.json")
-    fi
-    if [[ $action != backup ]]; then
-      kubectl_kosmos -n workload-gateway create secret generic "$name" \
-        --type=Opaque --from-file="tls.key=$work/$name.key"
-    fi
-  done
-)
+# Generate a new 3072-bit RSA key only on initial setup or confirmed key loss:
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$work/acme.key"
+just gcp-encrypt-secret acme-staging "$work/acme-staging.key"
+just gcp-encrypt-secret acme-prod "$work/acme-prod.key"
+just tofu-gcp plan
+just tofu-gcp apply
 ```
 
-The copy step refuses to overwrite a recovery artifact. If replacing a lost
-key, use a fresh recovery directory and retain any earlier artifacts.
-`kubectl create` refuses to replace an existing Secret. After restoring, wait
-for both Issuers to become `Ready` and compare their account URLs to the
-recovery inventory. A new key registers a new account and requires fresh
-validation. Record the new account URL after issuance. Keep both Issuers
-set to `disableAccountKeyGeneration: true`.
+On a fresh cluster (or to adopt existing account Secrets on a live cluster),
+apply [`https/acme-accounts.yaml`](https/acme-accounts.yaml) after `namespaces.yaml`:
+
+```bash
+kubectl_kosmos apply --server-side --dry-run=server -f omni/workload-endpoints/https/acme-accounts.yaml
+kubectl_kosmos apply --server-side -f omni/workload-endpoints/https/acme-accounts.yaml
+kubectl_kosmos -n workload-gateway wait --for=condition=Ready secretstore/eso-gcpsm --timeout=120s
+kubectl_kosmos -n workload-gateway wait --for=condition=Ready \
+  externalsecret/pilot-lets-encrypt-staging-account \
+  externalsecret/pilot-lets-encrypt-account --timeout=120s
+```
+
+After restoring, wait for all Issuers to become `Ready` and compare their
+`status.acme.uri` values to the recovery inventory. Keep all Issuers set to
+`disableAccountKeyGeneration: true`.
 
 ## Publish the pilot record
 

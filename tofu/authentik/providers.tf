@@ -24,3 +24,8 @@ provider "authentik" {
   token    = var.authentik_token
   insecure = false
 }
+
+provider "vault" {
+  skip_child_token = true
+  skip_tls_verify  = false
+}

@@ -47,6 +47,16 @@ resource "authentik_application" "nautobot" {
   protocol_provider  = authentik_provider_oauth2.nautobot.id
 }
 
+resource "vault_kv_secret_v2" "nautobot_oidc" {
+  mount               = "oidc"
+  name                = "nautobot"
+  delete_all_versions = false
+
+  data_json = jsonencode({
+    client_secret = authentik_provider_oauth2.nautobot.client_secret
+  })
+}
+
 output "nautobot_oidc_client_secret" {
   description = "Generated Authentik OIDC client secret for kosmos-a-nautobot-oidc."
   value       = authentik_provider_oauth2.nautobot.client_secret

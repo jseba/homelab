@@ -316,18 +316,13 @@ account has no email. It enables PKCE and verifies ID token signatures.
 [Authentik integration](https://integrations.goauthentik.io/monitoring/grafana/) · [Grafana Generic OAuth](https://grafana.com/docs/grafana/latest/setup-grafana/configure-access/configure-authentication/generic-oauth/)
 
 1. Verify the built-in account through the local login form. The current Grafana data directory is an `emptyDir`. Check for local users, dashboards and other unprovisioned settings added since preflight, and export or preserve them before the rollout if present.
-2. Complete the [staged OpenTofu workflow](../../tofu/authentik/README.md#grafana-oidc-pilot) and verify the discovery document. Create the Kubernetes Secret from the encrypted state output in a private, tracing-disabled session.
+2. Complete the [staged OpenTofu workflow](../../tofu/authentik/README.md#grafana-oidc-pilot) (`just tofu-authentik apply` publishes `grafana_pilot`'s generated `client_secret` directly to OpenBao `oidc/grafana`), verify the discovery document, and apply the OpenBao trust bundle plus declarative ESO manifest:
 
    ```bash
-   (
-     set +x
-     set -euo pipefail
-     client_secret=$(bash tofu/authentik/tofu.sh output -raw grafana_pilot_client_secret)
-     test -n "$client_secret"
-     printf '%s' "$client_secret" |
-       kubectl --context sebalabs-kosmos-a -n monitoring create secret generic grafana-authentik-pilot \
-         --from-file=client-secret=/dev/stdin
-   )
+   kubectl --context sebalabs-kosmos-a apply --server-side -f omni/secrets/openbao-trust.yaml
+   kubectl --context sebalabs-kosmos-a apply --server-side --dry-run=server -f omni/monitoring/grafana-oidc-secret.yaml
+   kubectl --context sebalabs-kosmos-a apply --server-side -f omni/monitoring/grafana-oidc-secret.yaml
+   kubectl --context sebalabs-kosmos-a -n monitoring wait --for=condition=Ready secretstore/openbao-oidc externalsecret/grafana-authentik-pilot --timeout=120s
    ```
 
 3. Verify the pinned chart checksum as in [Preview and deploy](#preview-and-deploy). Preview the upgrade with both `-f omni/monitoring/values.yaml` and `-f omni/monitoring/grafana-authentik-pilot-values.yaml`, using `--dry-run=server --hide-secret`. Apply with `--wait=hookOnly`, then verify the Grafana rollout and check Prometheus and Alertmanager.

@@ -13,14 +13,12 @@ if [[ -f "$versions_file" ]]; then
   default_provider=$(jq -er '.wif_provider_id' "$versions_file")
   default_bucket=$(jq -er '.backup_bucket' "$versions_file")
   default_audience="//iam.googleapis.com/projects/${default_number}/locations/global/workloadIdentityPools/${default_pool}/providers/${default_provider}"
-  default_secret_version=$(jq -r '.secret_key_version // ""' "$versions_file")
-  default_oidc_version=$(jq -r '.oidc_client_secret_version // ""' "$versions_file")
+  default_secret_version=$(jq -r '.secret_key_version // "active"' "$versions_file")
 else
   default_project=""
   default_audience=""
   default_bucket=""
-  default_secret_version=""
-  default_oidc_version=""
+  default_secret_version="active"
 fi
 
 GCP_PROJECT=${GCP_PROJECT:-$default_project}
@@ -33,15 +31,11 @@ NAUTOBOT_BACKUP_BUCKET=${NAUTOBOT_BACKUP_BUCKET:-$default_bucket}
 if [[ -z "${NAUTOBOT_SECRET_VERSION+x}" ]]; then
   NAUTOBOT_SECRET_VERSION=$default_secret_version
 fi
-if [[ -z "${NAUTOBOT_OIDC_SECRET_VERSION+x}" ]]; then
-  NAUTOBOT_OIDC_SECRET_VERSION=$default_oidc_version
-fi
 NAUTOBOT_GAR_READER_EMAIL=${NAUTOBOT_GAR_READER_EMAIL:-"kosmos-nautobot-gar-reader@${GCP_PROJECT}.iam.gserviceaccount.com"}
 
 if [[ ! "$GCP_PROJECT" =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ||
-      ( -n "$NAUTOBOT_SECRET_VERSION" && ! "$NAUTOBOT_SECRET_VERSION" =~ ^[1-9][0-9]*$ ) ||
-      ( -n "$NAUTOBOT_OIDC_SECRET_VERSION" && ! "$NAUTOBOT_OIDC_SECRET_VERSION" =~ ^[1-9][0-9]*$ ) ]]; then
-  echo 'Expected a Google project ID and, when supplied, positive numeric Secret Manager versions.' >&2
+      ( -n "$NAUTOBOT_SECRET_VERSION" && "$NAUTOBOT_SECRET_VERSION" != "active" && ! "$NAUTOBOT_SECRET_VERSION" =~ ^[1-9][0-9]*$ ) ]]; then
+  echo 'Expected a Google project ID and, when supplied, "active" or positive numeric NAUTOBOT_SECRET_VERSION.' >&2
   exit 1
 fi
 if [[ ! "$NAUTOBOT_GAR_READER_EMAIL" =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]@${GCP_PROJECT}\.iam\.gserviceaccount\.com$ ]]; then
@@ -55,7 +49,7 @@ if [[ ! "$WIF_AUDIENCE" =~ ^//iam\.googleapis\.com/projects/([0-9]+)/locations/g
 fi
 
 export GCP_PROJECT WIF_AUDIENCE NAUTOBOT_BACKUP_BUCKET NAUTOBOT_SECRET_VERSION
-export NAUTOBOT_OIDC_SECRET_VERSION NAUTOBOT_GAR_READER_EMAIL
+export NAUTOBOT_GAR_READER_EMAIL
 export NAUTOBOT_ADC_BASE64
 NAUTOBOT_ADC_BASE64=$(jq -cn --arg audience "$WIF_AUDIENCE" '{
   type: "external_account",
@@ -81,10 +75,7 @@ if [[ -n "$NAUTOBOT_SECRET_VERSION" ]]; then
   yq '.spec.data[0].remoteRef.version = strenv(NAUTOBOT_SECRET_VERSION)' \
     "$source_dir/secret-key.yaml" > "$output_dir/secret-key.yaml"
 fi
-if [[ -n "$NAUTOBOT_OIDC_SECRET_VERSION" ]]; then
-  yq '.spec.data[0].remoteRef.version = strenv(NAUTOBOT_OIDC_SECRET_VERSION)' \
-    "$source_dir/oidc-secret.yaml" > "$output_dir/oidc-secret.yaml"
-fi
+cp "$source_dir/oidc-secret.yaml" "$output_dir/oidc-secret.yaml"
 yq '.data."credentials.json" = strenv(NAUTOBOT_ADC_BASE64)' \
   "$source_dir/backup-credentials.yaml" > "$output_dir/backup-adc.yaml"
 yq '.metadata.namespace = "nautobot-restore"' \

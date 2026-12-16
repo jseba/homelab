@@ -66,7 +66,6 @@ class NautobotRenderTests(unittest.TestCase):
         result = self.run_render(
             out,
             NAUTOBOT_SECRET_VERSION="3",
-            NAUTOBOT_OIDC_SECRET_VERSION="2",
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 
@@ -106,16 +105,27 @@ class NautobotRenderTests(unittest.TestCase):
             "kubernetes.io/dockerconfigjson",
         )
 
-        oidc_secret = load_yaml_docs(out / "oidc-secret.yaml")[0]
+        oidc_docs = load_yaml_docs(out / "oidc-secret.yaml")
+        self.assertEqual(len(oidc_docs), 5)
+        oidc_store = next(d for d in oidc_docs if d.get("kind") == "SecretStore")
+        self.assertEqual(oidc_store["metadata"]["name"], "openbao-oidc")
+        self.assertEqual(oidc_store["metadata"]["namespace"], "nautobot")
+        self.assertEqual(oidc_store["spec"]["provider"]["vault"]["path"], "oidc")
+        self.assertEqual(
+            oidc_store["spec"]["provider"]["vault"]["auth"]["kubernetes"]["role"],
+            "eso-openbao-nautobot",
+        )
+        oidc_secret = next(d for d in oidc_docs if d.get("kind") == "ExternalSecret")
         self.assertEqual(oidc_secret["metadata"]["name"], "nautobot-oidc")
         self.assertEqual(oidc_secret["metadata"]["namespace"], "nautobot")
+        self.assertEqual(oidc_secret["spec"]["secretStoreRef"]["name"], "openbao-oidc")
         self.assertEqual(
             oidc_secret["spec"]["data"][0],
             {
                 "secretKey": "NAUTOBOT_OIDC_CLIENT_SECRET",
                 "remoteRef": {
-                    "key": "kosmos-a-nautobot-oidc",
-                    "version": "2",
+                    "key": "nautobot",
+                    "property": "client_secret",
                     "decodingStrategy": "None",
                 },
             },
@@ -219,11 +229,10 @@ class NautobotRenderTests(unittest.TestCase):
         result = self.run_render(
             out,
             NAUTOBOT_SECRET_VERSION="",
-            NAUTOBOT_OIDC_SECRET_VERSION="",
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse((out / "secret-key.yaml").exists())
-        self.assertFalse((out / "oidc-secret.yaml").exists())
+        self.assertTrue((out / "oidc-secret.yaml").exists())
         self.assertTrue((out / "gar-pull-secret.yaml").exists())
         self.assertTrue((out / "backup-smoke.yaml").exists())
 
@@ -233,8 +242,6 @@ class NautobotRenderTests(unittest.TestCase):
             [
                 {"NAUTOBOT_SECRET_VERSION": "latest"},
                 {"NAUTOBOT_SECRET_VERSION": "0"},
-                {"NAUTOBOT_OIDC_SECRET_VERSION": "latest"},
-                {"NAUTOBOT_OIDC_SECRET_VERSION": "0"},
                 {"NAUTOBOT_GAR_READER_EMAIL": "kosmos-nautobot-gar-reader@other-proj.iam.gserviceaccount.com"},
                 {"GCP_PROJECT": "INVALID_UPPERCASE"},
                 {"NAUTOBOT_BACKUP_BUCKET": "kosmos-a-nautobot-backups-999999999999"},
@@ -360,6 +367,8 @@ class NautobotRenderTests(unittest.TestCase):
         )
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertTrue((default_out / "secret-key.yaml").exists())
+        default_secret_key = load_yaml_docs(default_out / "secret-key.yaml")[0]
+        self.assertEqual(default_secret_key["spec"]["data"][0]["remoteRef"]["version"], "active")
         self.assertTrue((default_out / "gar-pull-secret.yaml").exists())
 
         deploy_script = ROOT / "omni" / "nautobot" / "deploy.sh"

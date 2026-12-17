@@ -151,7 +151,7 @@ class AuthentikReprovisioningBoundaryTests(unittest.TestCase):
             res = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True, timeout=5)
             self.assertEqual(res.returncode, 0, res.stderr)
 
-        # 4. openbao-trust.yaml distributes openbao-ca to monitoring and nautobot.
+        # 4. trust-manager Bundle/openbao-ca distributes openbao-ca to labeled monitoring and nautobot namespaces.
         pinned_ca = (ROOT / "omni/secrets/openbao-ca.pem").read_text(encoding="utf-8").strip()
         res_trust = subprocess.run(
             ["yq", "eval-all", "-o=json", "[.]", str(ROOT / "omni/secrets/openbao-trust.yaml")],
@@ -161,12 +161,30 @@ class AuthentikReprovisioningBoundaryTests(unittest.TestCase):
             check=True,
             timeout=5,
         )
-        trust_by_ns = {
-            (d["metadata"]["namespace"], d["metadata"]["name"]): d["data"]["ca.crt"].strip()
-            for d in json.loads(res_trust.stdout)
-        }
-        for ns in ("monitoring", "nautobot"):
-            self.assertEqual(trust_by_ns.get((ns, "openbao-ca")), pinned_ca)
+        trust_docs = json.loads(res_trust.stdout)
+        self.assertEqual(len(trust_docs), 1)
+        bundle = trust_docs[0]
+        self.assertEqual(bundle["kind"], "Bundle")
+        self.assertEqual(bundle["metadata"]["name"], "openbao-ca")
+        self.assertEqual(bundle["spec"]["sources"][0]["inLine"].strip(), pinned_ca)
+        self.assertEqual(
+            bundle["spec"]["target"]["namespaceSelector"]["matchLabels"],
+            {"k8s.jseba.dev/openbao-ca": "true"},
+        )
+        for ns_path, ns_name in (
+            (ROOT / "omni/monitoring/namespaces.yaml", "monitoring"),
+            (ROOT / "omni/nautobot/namespaces.yaml", "nautobot"),
+        ):
+            res_ns = subprocess.run(
+                ["yq", "eval-all", "-o=json", "[.]", str(ns_path)],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=5,
+            )
+            ns_docs = {d["metadata"]["name"]: d for d in json.loads(res_ns.stdout) if d.get("kind") == "Namespace"}
+            self.assertEqual(ns_docs[ns_name]["metadata"]["labels"]["k8s.jseba.dev/openbao-ca"], "true")
 
         # 5. Grafana and Nautobot ESO manifests sync cleanly from OpenBao oidc/ mount.
         for manifest, ns, role, es_name, target_key, remote_key in (

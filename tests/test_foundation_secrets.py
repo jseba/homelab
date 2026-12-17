@@ -149,6 +149,7 @@ class FoundationSecretsTests(unittest.TestCase):
             volumes["google-token"]["projected"]["sources"][0]["serviceAccountToken"]["audience"],
             expected_audience,
         )
+        self.assertEqual(volumes["trust"]["configMap"]["name"], "openbao-ca")
         raft_cfg = openbao_values["server"]["ha"]["raft"]["config"]
         for expected_line in (
             'credentials = "/openbao/wif/credential-configuration.json"',
@@ -172,6 +173,57 @@ class FoundationSecretsTests(unittest.TestCase):
                 wif = gcpsm["auth"]["workloadIdentityFederation"]
                 self.assertEqual(wif["audience"], expected_audience)
                 self.assertEqual(wif["serviceAccountRef"]["audiences"], [expected_audience])
+
+    def test_trust_manager_distributes_openbao_ca_bundle_to_labeled_namespaces(self):
+        tm_values = yq_docs(ROOT / "omni/secrets/trust-manager-values.yaml")[0]
+        self.assertTrue(tm_values["crds"]["enabled"])
+        self.assertTrue(tm_values["crds"]["keep"])
+        self.assertFalse(tm_values["defaultPackage"]["enabled"])
+        self.assertFalse(tm_values["secretTargets"]["enabled"])
+        self.assertEqual(tm_values["app"]["trust"]["namespace"], "trust-manager")
+
+        trust_docs = yq_docs(ROOT / "omni/secrets/openbao-trust.yaml")
+        self.assertEqual(len(trust_docs), 1, "openbao-trust.yaml must define only Bundle/openbao-ca")
+        bundle = trust_docs[0]
+        self.assertEqual(bundle["apiVersion"], "trust.cert-manager.io/v1alpha1")
+        self.assertEqual(bundle["kind"], "Bundle")
+        self.assertEqual(bundle["metadata"]["name"], "openbao-ca")
+        pinned_ca = (ROOT / "omni/secrets/openbao-ca.pem").read_text(encoding="utf-8").strip()
+        self.assertEqual(bundle["spec"]["sources"][0]["inLine"].strip(), pinned_ca)
+        self.assertEqual(bundle["spec"]["target"]["configMap"]["key"], "ca.crt")
+        self.assertEqual(
+            bundle["spec"]["target"]["namespaceSelector"]["matchLabels"],
+            {"k8s.jseba.dev/openbao-ca": "true"},
+        )
+
+        expected_labeled_namespaces = [
+            (ROOT / "omni/secrets/namespaces.yaml", "openbao"),
+            (ROOT / "omni/secrets/openbao-identities.yaml", "cluster-secrets"),
+            (ROOT / "omni/authentik/namespaces.yaml", "authentik"),
+            (ROOT / "omni/seaweedfs/namespace.yaml", "seaweedfs"),
+            (ROOT / "omni/monitoring/namespaces.yaml", "monitoring"),
+            (ROOT / "omni/nautobot/namespaces.yaml", "nautobot"),
+        ]
+        for path, ns_name in expected_labeled_namespaces:
+            ns_docs = {
+                d["metadata"]["name"]: d
+                for d in yq_docs(path)
+                if d.get("kind") == "Namespace"
+            }
+            self.assertIn(ns_name, ns_docs, f"{path} missing Namespace/{ns_name}")
+            self.assertEqual(
+                ns_docs[ns_name]["metadata"]["labels"]["k8s.jseba.dev/openbao-ca"],
+                "true",
+                f"Namespace/{ns_name} in {path} missing k8s.jseba.dev/openbao-ca=true",
+            )
+
+        tm_ns = {
+            d["metadata"]["name"]: d
+            for d in yq_docs(ROOT / "omni/secrets/namespaces.yaml")
+            if d.get("kind") == "Namespace"
+        }["trust-manager"]
+        self.assertEqual(tm_ns["metadata"]["labels"]["pod-security.kubernetes.io/enforce"], "restricted")
+        self.assertNotIn("k8s.jseba.dev/openbao-ca", tm_ns["metadata"]["labels"])
 
     def test_authentik_manifests_are_directly_deployable(self):
         expected_project = "project-1ddac4e9-eb29-4bf1-b5b"

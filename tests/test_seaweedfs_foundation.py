@@ -91,12 +91,16 @@ class SeaweedfsFoundationManifestTests(unittest.TestCase):
             yq('select(.kind == "SecretStore") | .spec.provider.vault.auth.kubernetes.role', sec),
             "eso-openbao-seaweedfs",
         )
-        cm_ca = yq(
-            'select(.kind == "ConfigMap" and .metadata.namespace == "seaweedfs" and .metadata.name == "openbao-ca") | .data["ca.crt"]',
+        bundle_ca = yq(
+            'select(.kind == "Bundle" and .metadata.name == "openbao-ca") | .spec.sources[0].inLine',
             ROOT / "omni/secrets/openbao-trust.yaml",
         )
         pinned_ca = (ROOT / "omni/secrets/openbao-ca.pem").read_text().strip()
-        self.assertEqual(cm_ca, pinned_ca)
+        self.assertEqual(bundle_ca, pinned_ca)
+        self.assertEqual(
+            yq('.metadata.labels["k8s.jseba.dev/openbao-ca"]', SEAWEEDFS_DIR / "namespace.yaml"),
+            "true",
+        )
         tpl = yq('select(.kind == "ExternalSecret") | .spec.target.template.data["s3.json"]', sec)
         for identity in ('"name": "admin"', '"name": "backups"', '"name": "observability"'):
             self.assertIn(identity, tpl)

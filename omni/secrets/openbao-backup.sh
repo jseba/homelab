@@ -107,8 +107,7 @@ paths=(
   omni/logging/vector-namespace.yaml omni/logging/vector-admission.yaml
   omni/logging/test-vector-admission.sh
   omni/monitoring/README.md omni/monitoring/values.yaml omni/monitoring/namespaces.yaml
-  omni/monitoring/grafana-authentik-pilot-values.yaml omni/monitoring/grafana-oidc-secret.yaml
-  omni/monitoring/grafana-victorialogs-values.yaml
+  omni/monitoring/grafana-oidc-secret.yaml
   omni/monitoring/logging/README.md omni/monitoring/logging/kustomization.yaml
   omni/monitoring/logging/kubernetes-logs.json omni/monitoring/logging/logging-pipeline.json
   omni/monitoring/logging/scrapes.yaml omni/monitoring/logging/rules.yaml
@@ -121,7 +120,6 @@ paths=(
   omni/workload-endpoints/README.md omni/workload-endpoints/namespaces.yaml
   omni/workload-endpoints/announce.yaml omni/workload-endpoints/gateway.yaml
   omni/workload-endpoints/pilot.yaml omni/workload-endpoints/vip.yaml
-  omni/workload-endpoints/https/cert-manager-values.yaml
   omni/workload-endpoints/https/cloud-dns-wif.yaml
   omni/workload-endpoints/https/cloud-dns-policy.yaml
   omni/workload-endpoints/https/acme-accounts.yaml

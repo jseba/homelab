@@ -325,7 +325,13 @@ account has no email. It enables PKCE and verifies ID token signatures.
    kubectl --context sebalabs-kosmos-a -n monitoring wait --for=condition=Ready secretstore/openbao-oidc externalsecret/grafana-authentik-pilot --timeout=120s
    ```
 
-3. Verify the pinned chart checksum as in [Preview and deploy](#preview-and-deploy). Preview the upgrade with both `-f omni/monitoring/values.yaml` and `-f omni/monitoring/grafana-authentik-pilot-values.yaml`, using `--dry-run=server --hide-secret`. Apply with `--wait=hookOnly`, then verify the Grafana rollout and check Prometheus and Alertmanager.
+3. All Grafana Authentik OIDC and VictoriaLogs settings are consolidated in
+   [omni/monitoring/values.yaml](values.yaml) (`GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET`
+   uses `optional: true` so Grafana boots cleanly even if installed before ESO
+   syncs `grafana-authentik-pilot`). If `prometheus-stack` was installed before
+   `grafana-authentik-pilot` existed, restart `deployment/prometheus-stack-grafana`
+   after ESO syncs it; otherwise a single `helm upgrade --install` with
+   `-f omni/monitoring/values.yaml` converges the full stack.
 4. Apply the shared [Cloud DNS policies](../workload-endpoints/https/cloud-dns-policy.yaml) and the [Grafana issuers and certificates](grafana-edge/). Wait for the staging certificate before applying the production certificate. After `workload-gateway/grafana-tls` is ready, ensure the consolidated [shared Gateway](../workload-endpoints/gateway.yaml) (which includes `grafana-https`) is applied with server-side apply, then apply `grafana-edge/route.yaml`. Verify the Programmed listener and Accepted route with resolved references. Check TLS from the workstation with `--resolve grafana.apps.jseba.dev:443:172.16.80.17`, then publish the router DNS entries and repeat through normal DNS. The exact router zone forwards the ACME challenge to a public resolver for renewals. [Router DNS inventory](../../ansible/host_vars/router.yml)
 5. From the approved workstation, verify anonymous requests cannot access the authenticated API, an Authentik user without group membership signs in as Viewer, and the built-in administrator can use the local form. Check Grafana Live WebSocket negotiation and record the results in [LAB-14](../../.scratch/authentik/issues/10-operator-pilot-oidc.md).
 

@@ -13,17 +13,17 @@ local files. Before replacing it, check for user-managed data and preserve it.
 The Grafana rollout may require users to sign in again.
 
 Obtain and verify the existing pinned kube-prometheus-stack archive as in
-[Preview and deploy](../README.md#preview-and-deploy). Use all three values
-files to preserve the existing Prometheus stack and Authentik configuration.
+[Preview and deploy](../README.md#preview-and-deploy). The VictoriaLogs plugin,
+datasource, and Authentik OIDC settings are all consolidated in
+[omni/monitoring/values.yaml](../values.yaml), so a single values file
+converges the full stack:
 
 ```sh
 context=sebalabs-kosmos-a
 k() { kubectl --context "$context" "$@"; }
 helm upgrade prometheus-stack "$chart" --kube-context "$context" -n monitoring \
   --skip-crds --dry-run=server --hide-secret \
-  -f omni/monitoring/values.yaml \
-  -f omni/monitoring/grafana-authentik-pilot-values.yaml \
-  -f omni/monitoring/grafana-victorialogs-values.yaml
+  -f omni/monitoring/values.yaml
 k apply --server-side --dry-run=server -k omni/monitoring/logging
 ```
 
@@ -32,9 +32,7 @@ Review the preview. Use the same chart and values for the rollout.
 ```sh
 helm upgrade prometheus-stack "$chart" --kube-context "$context" -n monitoring \
   --skip-crds --wait=hookOnly \
-  -f omni/monitoring/values.yaml \
-  -f omni/monitoring/grafana-authentik-pilot-values.yaml \
-  -f omni/monitoring/grafana-victorialogs-values.yaml
+  -f omni/monitoring/values.yaml
 k -n monitoring rollout status deployment/prometheus-stack-grafana --timeout=5m
 k apply --server-side -k omni/monitoring/logging
 ```
@@ -59,7 +57,8 @@ kube-state-metrics and VictoriaLogs queries.
    account has its Viewer role. The Grafana overlay allows Viewers to use
    Explore and temporarily edit panels in their session.
 
-To withdraw the integration, upgrade with the original two values files
+To withdraw the integration, remove the VictoriaLogs plugin/datasource block
+from [omni/monitoring/values.yaml](../values.yaml), upgrade `prometheus-stack`,
 and remove the `monitoring/kosmos-logging-dashboards` ConfigMap. Verify
 Grafana and Prometheus through the same private endpoint.
 

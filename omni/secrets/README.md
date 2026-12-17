@@ -199,13 +199,17 @@ Review both renders, CRD retention, service account, token audience, projected
 token mount and credential path. After approval install cert-manager first,
 then its issuer. Generate the nonsecret external-account configuration with
 no service-account impersonation; create the namespace only if absent.
-The example uses the shared values for a cold rebuild. When upgrading an
-existing release with workload DNS-01 enabled, include the
-[workload overlay](../workload-endpoints/https/cert-manager-values.yaml) after
-the shared values and check that its WIF ConfigMap and policies are installed.
+`omni/secrets/cert-manager-values.yaml` is the single consolidated values file
+for both Google CAS and workload Cloud DNS WIF (`pilot-acme-wif` is mounted
+`optional: true` so cert-manager starts cleanly even before `cloud-dns-wif.yaml`
+is applied). Apply `omni/workload-endpoints/https/cloud-dns-policy.yaml` and
+`omni/workload-endpoints/https/cloud-dns-wif.yaml` alongside the install so
+ambient Cloud DNS credentials are restricted from first boot:
 
 ```bash
 k get namespace cert-manager >/dev/null 2>&1 || k create namespace cert-manager
+k apply --server-side -f omni/workload-endpoints/https/cloud-dns-policy.yaml \
+  -f omni/workload-endpoints/https/cloud-dns-wif.yaml
 gcloud iam workload-identity-pools create-cred-config "${WIF_AUDIENCE#//iam.googleapis.com/}" \
   --credential-source-file=/var/run/secrets/google/token \
   --output-file="$work/cas-credential-configuration.json" --project="$GCP_PROJECT"

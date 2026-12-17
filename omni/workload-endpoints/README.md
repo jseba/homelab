@@ -121,18 +121,15 @@ generate its default RSA 2048 account keys.
    on `kosmos-workload-apps` only. The
    [federation binding](../../tofu/gcp/federation.tf) authorizes
    the cert-manager service account. Complete the [shared cert-manager and
-   Google CAS bootstrap](../secrets/README.md) first. Apply the Cloud DNS
-   policies and client ConfigMap before upgrading cert-manager with the shared
-   values followed by the workload overlay. Run from the repository root,
-   using the verified v1.21.3 chart downloaded during the shared bootstrap.
+   Google CAS bootstrap](../secrets/README.md) first. The Cloud DNS WIF mount
+   and ambient credential flags are consolidated directly in
+   [omni/secrets/cert-manager-values.yaml](../secrets/cert-manager-values.yaml),
+   so a single `cert-manager` install converges to desired state once
+   `cloud-dns-policy.yaml` and `cloud-dns-wif.yaml` are applied:
 
    ```sh
    kubectl_kosmos apply --server-side -f omni/workload-endpoints/https/cloud-dns-policy.yaml \
      -f omni/workload-endpoints/https/cloud-dns-wif.yaml
-   helm --kube-context sebalabs-kosmos-a upgrade cert-manager \
-     "$work/cert-manager-v1.21.3.tgz" -n cert-manager \
-     -f omni/secrets/cert-manager-values.yaml \
-     -f omni/workload-endpoints/https/cert-manager-values.yaml --wait --timeout 120s
    ```
 
    The policies restrict Cloud DNS solvers to exact issuer and hostname pairs

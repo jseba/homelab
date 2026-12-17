@@ -33,7 +33,6 @@ class FoundationSecretsTests(unittest.TestCase):
             TOFU_GCP / "encrypt-secret.sh",
             ROOT / "tofu/openbao/tofu.sh",
             ROOT / "tofu/authentik/tofu.sh",
-            ROOT / "omni/authentik/render.sh",
             ROOT / "omni/nautobot/render.sh",
             ROOT / "omni/nautobot/deploy.sh",
             ROOT / "omni/secrets/openbao-backup.sh",
@@ -135,40 +134,125 @@ class FoundationSecretsTests(unittest.TestCase):
         naut_versions = json.loads((ROOT / "omni/nautobot/secret-versions.json").read_text(encoding="utf-8"))
         self.assertNotIn("secret_key_version", naut_versions)
 
-    def test_authentik_render_defaults_to_active_and_rejects_latest(self):
-        with tempfile.TemporaryDirectory(dir="/tmp") as tmpdir:
-            tmp = Path(tmpdir)
-            base_env = dict(
-                os.environ,
-                GCP_PROJECT="project-1ddac4e9-eb29-4bf1-b5b",
-                WIF_AUDIENCE="//iam.googleapis.com/projects/194267936710/locations/global/workloadIdentityPools/kosmos-a/providers/kubernetes",
-                AUTHENTIK_BACKUP_BUCKET="kosmos-a-authentik-backups-194267936710",
-            )
-            base_env.pop("AUTHENTIK_SECRET_VERSION", None)
+    def test_openbao_and_google_stores_are_directly_deployable(self):
+        expected_project = "project-1ddac4e9-eb29-4bf1-b5b"
+        expected_audience = (
+            "//iam.googleapis.com/projects/194267936710/"
+            "locations/global/workloadIdentityPools/kosmos-a/providers/kubernetes"
+        )
 
-            out = tmp / "default"
-            res = subprocess.run(
-                ["bash", str(ROOT / "omni/authentik/render.sh"), str(out)],
-                cwd=ROOT,
-                env=base_env,
-                capture_output=True,
-                text=True,
-                timeout=10,
-            )
-            self.assertEqual(res.returncode, 0, res.stderr)
-            doc = yq_docs(out / "signing-key.yaml")[0]
-            self.assertEqual(doc["spec"]["data"][0]["remoteRef"]["version"], "active")
+        openbao_text = (ROOT / "omni/secrets/openbao-values.yaml").read_text(encoding="utf-8")
+        self.assertNotIn("RENDER_REQUIRED", openbao_text)
+        openbao_values = yq_docs(ROOT / "omni/secrets/openbao-values.yaml")[0]
+        volumes = {v["name"]: v for v in openbao_values["server"]["volumes"]}
+        self.assertEqual(
+            volumes["google-token"]["projected"]["sources"][0]["serviceAccountToken"]["audience"],
+            expected_audience,
+        )
+        raft_cfg = openbao_values["server"]["ha"]["raft"]["config"]
+        for expected_line in (
+            'credentials = "/openbao/wif/credential-configuration.json"',
+            f'project = "{expected_project}"',
+            'region = "global"',
+            'key_ring = "kosmos-a-secrets"',
+            'crypto_key = "openbao-seal"',
+        ):
+            self.assertIn(expected_line, raft_cfg)
 
-            bad_env = dict(base_env, AUTHENTIK_SECRET_VERSION="latest")
-            res_bad = subprocess.run(
-                ["bash", str(ROOT / "omni/authentik/render.sh"), str(tmp / "bad")],
-                cwd=ROOT,
-                env=bad_env,
-                capture_output=True,
-                text=True,
-                timeout=10,
+        store_expectations = [
+            (ROOT / "omni/secrets/google-stores.yaml", {"openbao", "piraeus-datastore"}),
+            (ROOT / "omni/secrets/authentik-store.yaml", {"authentik"}),
+        ]
+        for path, expected_namespaces in store_expectations:
+            stores = [d for d in yq_docs(path) if d.get("kind") == "SecretStore"]
+            self.assertEqual({s["metadata"]["namespace"] for s in stores}, expected_namespaces)
+            for store in stores:
+                gcpsm = store["spec"]["provider"]["gcpsm"]
+                self.assertEqual(gcpsm["projectID"], expected_project)
+                wif = gcpsm["auth"]["workloadIdentityFederation"]
+                self.assertEqual(wif["audience"], expected_audience)
+                self.assertEqual(wif["serviceAccountRef"]["audiences"], [expected_audience])
+
+    def test_authentik_manifests_are_directly_deployable(self):
+        expected_project = "project-1ddac4e9-eb29-4bf1-b5b"
+        expected_bucket = "kosmos-a-authentik-backups-194267936710"
+        expected_audience = (
+            "//iam.googleapis.com/projects/194267936710/"
+            "locations/global/workloadIdentityPools/kosmos-a/providers/kubernetes"
+        )
+
+        for removed in (
+            "omni/authentik/render.sh",
+            "omni/authentik/cnpg-backup-patch.yaml",
+            "omni/authentik/cnpg-restore-patch.yaml",
+        ):
+            self.assertFalse((ROOT / removed).exists(), f"{removed} should be removed")
+
+        creds_docs = yq_docs(ROOT / "omni/authentik/backup-credentials.yaml")
+        self.assertEqual({d["metadata"]["namespace"] for d in creds_docs}, {"authentik", "authentik-restore"})
+        for doc in creds_docs:
+            self.assertEqual(doc["kind"], "Secret")
+            self.assertEqual(doc["metadata"]["name"], "authentik-backup-adc")
+            self.assertNotIn("data", doc)
+            payload = json.loads(doc["stringData"]["credentials.json"])
+            self.assertEqual(payload["type"], "external_account")
+            self.assertEqual(payload["audience"], expected_audience)
+            self.assertEqual(payload["credential_source"]["file"], "/projected/google-wif/token")
+
+        backup_docs = yq_docs(ROOT / "omni/authentik/backup.yaml")
+        stores = {
+            d["metadata"]["namespace"]: d
+            for d in backup_docs
+            if d.get("kind") == "ObjectStore"
+        }
+        self.assertEqual(set(stores.keys()), {"authentik", "authentik-restore"})
+        for ns, store in stores.items():
+            self.assertEqual(
+                store["spec"]["configuration"]["destinationPath"],
+                f"gs://{expected_bucket}/postgres",
             )
-            self.assertNotEqual(res_bad.returncode, 0)
+            env = {e["name"]: e["value"] for e in store["spec"]["instanceSidecarConfiguration"]["env"]}
+            self.assertEqual(env["GOOGLE_CLOUD_PROJECT"], expected_project)
+        self.assertEqual(stores["authentik"]["spec"].get("retentionPolicy"), "30d")
+        self.assertNotIn("retentionPolicy", stores["authentik-restore"]["spec"])
+        scheduled = [d for d in backup_docs if d.get("kind") == "ScheduledBackup"]
+        self.assertEqual(len(scheduled), 1)
+        self.assertEqual(scheduled[0]["metadata"]["name"], "authentik-daily")
+
+        pg = yq_docs(ROOT / "omni/authentik/postgres.yaml")[0]
+        self.assertEqual(
+            pg["spec"]["projectedVolumeTemplate"]["sources"][0]["serviceAccountToken"]["audience"],
+            expected_audience,
+        )
+        self.assertEqual(pg["spec"]["plugins"][0]["name"], "barman-cloud.cloudnative-pg.io")
+        self.assertTrue(pg["spec"]["plugins"][0]["isWALArchiver"])
+        self.assertEqual(pg["spec"]["postgresql"]["parameters"]["archive_timeout"], "5min")
+
+        pg_restore = yq_docs(ROOT / "omni/authentik/postgres-restore.yaml")[0]
+        self.assertEqual(
+            pg_restore["spec"]["projectedVolumeTemplate"]["sources"][0]["serviceAccountToken"]["audience"],
+            expected_audience,
+        )
+        self.assertEqual(pg_restore["spec"]["bootstrap"]["recovery"]["source"], "authentik-db")
+        self.assertEqual(
+            pg_restore["spec"]["externalClusters"][0]["plugin"]["name"],
+            "barman-cloud.cloudnative-pg.io",
+        )
+
+        smoke = yq_docs(ROOT / "omni/authentik/backup-smoke.yaml")[0]
+        pod_spec = smoke["spec"]["template"]["spec"]
+        smoke_env = {e["name"]: e.get("value") for e in pod_spec["containers"][0]["env"]}
+        self.assertEqual(smoke_env["GOOGLE_CLOUD_PROJECT"], expected_project)
+        self.assertEqual(smoke_env["BACKUP_BUCKET"], expected_bucket)
+        self.assertEqual(
+            pod_spec["volumes"][0]["projected"]["sources"][0]["serviceAccountToken"]["audience"],
+            expected_audience,
+        )
+
+        for readme in ("omni/secrets/README.md", "omni/authentik/README.md"):
+            text = (ROOT / readme).read_text(encoding="utf-8")
+            for stale in ("render.sh", "cnpg-backup-patch", "cnpg-restore-patch", "RENDER_REQUIRED"):
+                self.assertNotIn(stale, text, f"stale reference {stale} in {readme}")
 
     def test_encrypt_secret_helper_validates_inputs_and_encrypts_with_sops(self):
         with tempfile.TemporaryDirectory(dir="/tmp") as tmpdir:

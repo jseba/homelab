@@ -196,8 +196,9 @@ helm template trust-manager "$work/trust-manager-0.26.0.tgz" -n trust-manager \
 
 Review both renders, CRD retention, service account, token audience, projected
 token mount and credential path. After approval install cert-manager first,
-then its issuer. Generate the nonsecret external-account configuration with
-no service-account impersonation; create the namespace only if absent.
+then its issuer. `omni/secrets/google-cas-issuer-wif.yaml` supplies the
+nonsecret external-account configuration with no service-account impersonation;
+create the `cert-manager` namespace only if absent.
 `omni/secrets/cert-manager-values.yaml` is the single consolidated values file
 for both Google CAS and workload Cloud DNS WIF (`pilot-acme-wif` is mounted
 `optional: true` so cert-manager starts cleanly even before `cloud-dns-wif.yaml`
@@ -209,15 +210,9 @@ ambient Cloud DNS credentials are restricted from first boot:
 k get namespace cert-manager >/dev/null 2>&1 || k create namespace cert-manager
 k apply --server-side -f omni/workload-endpoints/https/cloud-dns-policy.yaml \
   -f omni/workload-endpoints/https/cloud-dns-wif.yaml
-gcloud iam workload-identity-pools create-cred-config "${WIF_AUDIENCE#//iam.googleapis.com/}" \
-  --credential-source-file=/var/run/secrets/google/token \
-  --output-file="$work/cas-credential-configuration.json" --project="$GCP_PROJECT"
-k -n cert-manager create configmap google-cas-issuer-wif \
-  --from-file=credential-configuration.json="$work/cas-credential-configuration.json" \
-  --dry-run=client -o yaml > "$work/google-cas-issuer-wif.yaml"
-k apply --server-side --dry-run=server -f "$work/google-cas-issuer-wif.yaml"
+k apply --server-side --dry-run=server -f omni/secrets/google-cas-issuer-wif.yaml
 # Review ownership and dry run before applying.
-k apply --server-side -f "$work/google-cas-issuer-wif.yaml"
+k apply --server-side -f omni/secrets/google-cas-issuer-wif.yaml
 helm --kube-context sebalabs-kosmos-a upgrade --install cert-manager \
   "$work/cert-manager-v1.21.3.tgz" -n cert-manager \
   -f omni/secrets/cert-manager-values.yaml --wait --timeout 120s
@@ -338,25 +333,19 @@ resources; do not replace unrelated ownership. Confirm the KMS seal key and
 its WIF binding exist, and `certificate/openbao-cas` is Ready with its
 `openbao-cas-tls` Secret and trust bundles installed as described above.
 
-`omni/secrets/openbao-values.yaml` is directly deployable with the Kosmos GCP
-KMS seal block and WIF audience already populated. Generate Google's
-external-account ConfigMap without service account impersonation and preview
-the chart render:
+`omni/secrets/openbao-values.yaml` and `omni/secrets/openbao-gcp-wif.yaml` are
+directly deployable with the Kosmos GCP KMS seal block and external-account WIF
+configuration (no service-account impersonation) already populated. Preview the
+chart render and manifests:
 
 ```bash
-gcloud iam workload-identity-pools create-cred-config "${WIF_AUDIENCE#//iam.googleapis.com/}" \
-  --credential-source-file=/var/run/secrets/google/token \
-  --output-file="$work/credential-configuration.json" --project="$GCP_PROJECT"
-k -n openbao create configmap openbao-gcp-wif \
-  --from-file=credential-configuration.json="$work/credential-configuration.json" \
-  --dry-run=client -o yaml > "$work/openbao-gcp-wif.yaml"
 curl --fail --silent --show-error --location \
   https://github.com/openbao/openbao-helm/releases/download/openbao-0.30.8/openbao-0.30.8.tgz \
   --output "$work/openbao-0.30.8.tgz"
 echo "a1a202d6300de36b3be9d924d52ba7dd24c6a1c7cd5b660b9bbda975f725f02b  $work/openbao-0.30.8.tgz" | shasum -a 256 -c
 helm template openbao "$work/openbao-0.30.8.tgz" -n openbao \
   -f omni/secrets/openbao-values.yaml > "$work/openbao-rendered.yaml"
-k apply --server-side --dry-run=server -f "$work/openbao-gcp-wif.yaml"
+k apply --server-side --dry-run=server -f omni/secrets/openbao-gcp-wif.yaml
 k apply --server-side --dry-run=server -f omni/secrets/openbao-network.yaml
 ```
 
@@ -373,7 +362,7 @@ After approval apply the ConfigMap and policy, then install without `--wait`:
 uninitialized OpenBao cannot become Ready.
 
 ```bash
-k apply --server-side -f "$work/openbao-gcp-wif.yaml"
+k apply --server-side -f omni/secrets/openbao-gcp-wif.yaml
 k apply --server-side -f omni/secrets/openbao-network.yaml
 k -n openbao wait --for=condition=Ready certificate/openbao-cas --timeout=120s
 k -n openbao get secret openbao-cas-tls >/dev/null

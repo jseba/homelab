@@ -95,6 +95,7 @@ paths=(
   omni/secrets/openbao-store.yaml omni/secrets/authentik-openbao-store.yaml
   omni/secrets/openbao-ca.pem
   omni/secrets/namespaces.yaml omni/secrets/trust-manager-values.yaml
+  omni/secrets/google-cas-issuer-wif.yaml omni/secrets/openbao-gcp-wif.yaml
   omni/secrets/openbao-trust.yaml omni/secrets/openbao-cas.yaml
   omni/secrets/openbao-recover.py omni/secrets/openbao-backup.sh
   omni/secrets/cert-manager-values.yaml omni/secrets/google-cas-issuer-values.yaml

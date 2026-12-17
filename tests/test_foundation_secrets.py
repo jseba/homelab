@@ -174,6 +174,27 @@ class FoundationSecretsTests(unittest.TestCase):
                 self.assertEqual(wif["audience"], expected_audience)
                 self.assertEqual(wif["serviceAccountRef"]["audiences"], [expected_audience])
 
+        for path, ns, name in (
+            (ROOT / "omni/secrets/google-cas-issuer-wif.yaml", "cert-manager", "google-cas-issuer-wif"),
+            (ROOT / "omni/secrets/openbao-gcp-wif.yaml", "openbao", "openbao-gcp-wif"),
+        ):
+            docs = yq_docs(path)
+            self.assertEqual(len(docs), 1)
+            cm = docs[0]
+            self.assertEqual(cm["kind"], "ConfigMap")
+            self.assertEqual(cm["metadata"]["namespace"], ns)
+            self.assertEqual(cm["metadata"]["name"], name)
+            cred_cfg = json.loads(cm["data"]["credential-configuration.json"])
+            self.assertEqual(cred_cfg["type"], "external_account")
+            self.assertEqual(cred_cfg["audience"], expected_audience)
+            self.assertEqual(cred_cfg["credential_source"]["file"], "/var/run/secrets/google/token")
+            self.assertNotIn("service_account_impersonation_url", cred_cfg)
+
+        self.assertNotIn(
+            "create-cred-config",
+            (ROOT / "omni/secrets/README.md").read_text(encoding="utf-8"),
+        )
+
     def test_trust_manager_distributes_openbao_ca_bundle_to_labeled_namespaces(self):
         tm_values = yq_docs(ROOT / "omni/secrets/trust-manager-values.yaml")[0]
         self.assertTrue(tm_values["crds"]["enabled"])

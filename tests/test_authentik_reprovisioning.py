@@ -26,8 +26,8 @@ def yq_json(expr: str, path: Path):
 
 
 def parse_blueprint_yaml(raw_yaml: str):
-    # Replace Authentik YAML tags (!KeyOf, !File) with plain strings so yq can parse them.
-    sanitized = re.sub(r"!(?:KeyOf|File)\s+", "", raw_yaml)
+    # Replace Authentik YAML tags (!KeyOf, !File, !Condition, !Find) so yq can parse them.
+    sanitized = re.sub(r"!(?:KeyOf|File|Condition|Find)\s+", "", raw_yaml)
     res = subprocess.run(
         ["yq", "-o=json", "."],
         input=sanitized,
@@ -82,6 +82,14 @@ class AuthentikReprovisioningBoundaryTests(unittest.TestCase):
         )
         self.assertEqual(list(josh_entry["attrs"].keys()), ["roles"])
         self.assertEqual(josh_entry["attrs"]["roles"], ["oidc-operator-pilot-role"])
+        self.assertEqual(
+            josh_entry.get("conditions"),
+            [["AND", ["authentik_core.user", ["username", "josh_admin"]]]],
+        )
+        self.assertIn(
+            "!Condition [AND, !Find [authentik_core.user, [username, josh_admin]]]",
+            raw,
+        )
 
         absent_entries = [e for e in entries if e.get("state") == "absent"]
         absent_targets = {

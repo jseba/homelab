@@ -19,9 +19,14 @@ data:
           permissions:
             - authentik_rbac.access_admin_interface
 
-      # Reconciles only the role assignment on josh_admin (password, email,
-      # groups, and MFA devices remain managed out-of-band by the operator).
+      # Reconciles only the role assignment on josh_admin once that user exists
+      # (password, email, groups, and MFA devices remain managed out-of-band by
+      # the operator). Guarded with !Find so an empty DB does not fail User
+      # serializer validation (missing required `name`) or block creation of
+      # OIDC Operator Pilot before initial operator setup.
       - model: authentik_core.user
+        conditions:
+          - !Condition [AND, !Find [authentik_core.user, [username, josh_admin]]]
         identifiers:
           username: josh_admin
         attrs:

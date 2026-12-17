@@ -36,6 +36,7 @@ class FoundationSecretsTests(unittest.TestCase):
             ROOT / "omni/nautobot/render.sh",
             ROOT / "omni/nautobot/deploy.sh",
             ROOT / "omni/secrets/openbao-backup.sh",
+            ROOT / "omni/secrets/google-cas-issuer-post-render/post-render.sh",
         ):
             res = subprocess.run(
                 ["bash", "-n", str(script)],
@@ -194,6 +195,65 @@ class FoundationSecretsTests(unittest.TestCase):
             "create-cred-config",
             (ROOT / "omni/secrets/README.md").read_text(encoding="utf-8"),
         )
+
+        # google-cas-issuer post-renderer defaults WIF_AUDIENCE when unset and fails closed on mismatch.
+        post_renderer = ROOT / "omni/secrets/google-cas-issuer-post-render/post-render.sh"
+        sample_deploy = """apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: google-cas-issuer
+  namespace: cert-manager
+spec:
+  template:
+    spec:
+      serviceAccountName: google-cas-issuer
+      containers:
+        - name: google-cas-issuer
+"""
+        clean_env = {k: v for k, v in os.environ.items() if k != "WIF_AUDIENCE"}
+        clean_env["TMPDIR"] = "/tmp"
+        res_default = subprocess.run(
+            ["bash", str(post_renderer)],
+            input=sample_deploy,
+            cwd=ROOT,
+            env=clean_env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(res_default.returncode, 0, res_default.stderr)
+        rendered = json.loads(
+            subprocess.run(
+                ["yq", "-o=json", "."],
+                input=res_default.stdout,
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=5,
+            ).stdout
+        )
+        pod_spec = rendered["spec"]["template"]["spec"]
+        vols = {v["name"]: v for v in pod_spec["volumes"]}
+        self.assertEqual(vols["google-cas-issuer-wif"]["configMap"]["name"], "google-cas-issuer-wif")
+        self.assertEqual(
+            vols["google-token"]["projected"]["sources"][0]["serviceAccountToken"]["audience"],
+            expected_audience,
+        )
+        self.assertEqual(
+            pod_spec["containers"][0]["env"],
+            [{"name": "GOOGLE_APPLICATION_CREDENTIALS", "value": "/var/run/google-cas-issuer/wif/credential-configuration.json"}],
+        )
+
+        res_bad = subprocess.run(
+            ["bash", str(post_renderer)],
+            input=sample_deploy,
+            cwd=ROOT,
+            env=dict(clean_env, WIF_AUDIENCE="//iam.googleapis.com/projects/999/locations/global/workloadIdentityPools/other/providers/kubernetes"),
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertNotEqual(res_bad.returncode, 0)
 
     def test_trust_manager_distributes_openbao_ca_bundle_to_labeled_namespaces(self):
         tm_values = yq_docs(ROOT / "omni/secrets/trust-manager-values.yaml")[0]

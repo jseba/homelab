@@ -35,6 +35,7 @@ class SeaweedfsFoundationManifestTests(unittest.TestCase):
         self.assertIn("hostnossl all all all reject", yq(".spec.postgresql.pg_hba[0]", pg))
         self.assertEqual(yq(".spec.plugins[0].name", pg), "barman-cloud.cloudnative-pg.io")
         self.assertEqual(yq(".spec.plugins[0].parameters.barmanObjectName", pg), "seaweedfs-backups")
+        self.assertEqual(yq(".spec.plugins[0].parameters.serverName", pg), "seaweedfs-db-g1")
         self.assertIn("@sha256:", yq(".spec.plugins[0].parameters.sidecarImage", pg))
 
     def test_postgres_backup_and_network_manifests(self):

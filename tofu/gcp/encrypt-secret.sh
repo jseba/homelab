@@ -14,6 +14,7 @@ Usage:
   bash tofu/gcp/encrypt-secret.sh nautobot-secret-key <KEY_PATH>
   bash tofu/gcp/encrypt-secret.sh export-live [KUBE_CONTEXT] [GCP_PROJECT]
   bash tofu/gcp/encrypt-secret.sh export-tfvars [GCP_PROJECT] [KUBE_CONTEXT]
+  bash tofu/gcp/encrypt-secret.sh refresh-jwks [KUBE_CONTEXT]
 
 Set SKIP_DECRYPT_VERIFY=1 to skip round-trip sops --decrypt verification
 (for example when encrypting with public age recipients without a hardware key attached).
@@ -244,6 +245,52 @@ case "$kind" in
       }' > "$work/tfvars.plain.json"
 
     encrypt_json_file "$work/tfvars.plain.json" "tfvars.sops.json"
+    ;;
+  refresh-jwks)
+    [[ $# -le 1 ]] || usage
+    kube_context=${1:-${KUBE_CONTEXT:-sebalabs-kosmos-a}}
+    tfvars_file=${GCP_TOFU_TFVARS_FILE:-"$script_dir/tfvars.sops.json"}
+    [[ -f "$tfvars_file" ]] || { echo "Missing tfvars SOPS file: $tfvars_file" >&2; exit 1; }
+
+    live_issuer=$(kubectl --context "$kube_context" get --raw /.well-known/openid-configuration |
+      jq -er '.issuer | select(type == "string" and length > 0)')
+    live_jwks=$(kubectl --context "$kube_context" get --raw /openid/v1/jwks |
+      jq -ec 'select((.keys | type == "array") and (.keys | length > 0) and all(.keys[]; type == "object" and (.kty | type == "string" and length > 0) and (.kid | type == "string" and length > 0)))')
+
+    sops --decrypt --input-type json --output-type json "$tfvars_file" > "$work/tfvars.current.json"
+    jq -e 'type == "object"' "$work/tfvars.current.json" >/dev/null || {
+      echo "ERROR: decrypted tfvars payload must be a JSON object: $tfvars_file" >&2
+      exit 1
+    }
+
+    current_issuer=$(jq -r '.kubernetes_issuer // ""' "$work/tfvars.current.json")
+    current_jwks=$(jq -r '.kubernetes_jwks_json // ""' "$work/tfvars.current.json")
+
+    jwks_canon_filter='{keys: (.keys | sort_by(.kid, .kty, .n, .x))}'
+    live_jwks_canon=$(printf '%s' "$live_jwks" | jq -Sc "$jwks_canon_filter")
+    current_jwks_canon=""
+    if [[ -n "$current_jwks" ]]; then
+      current_jwks_canon=$(printf '%s' "$current_jwks" | jq -Sc "$jwks_canon_filter" 2>/dev/null || true)
+    fi
+
+    if [[ "$current_issuer" == "$live_issuer" && "$current_jwks_canon" == "$live_jwks_canon" ]]; then
+      live_kids=$(printf '%s' "$live_jwks" | jq -rc '[.keys[].kid] | sort')
+      echo "tfvars.sops.json already matches live cluster OIDC issuer ($live_issuer) and JWKS kids $live_kids on $kube_context; no changes made."
+      exit 0
+    fi
+
+    old_kids="[]"
+    if [[ -n "$current_jwks_canon" ]]; then
+      old_kids=$(printf '%s' "$current_jwks_canon" | jq -rc '[.keys[].kid]')
+    fi
+    new_kids=$(printf '%s' "$live_jwks_canon" | jq -rc '[.keys[].kid]')
+
+    jq --arg issuer "$live_issuer" --arg jwks "$live_jwks" \
+      '.kubernetes_issuer = $issuer | .kubernetes_jwks_json = $jwks' \
+      "$work/tfvars.current.json" > "$work/tfvars.updated.json"
+
+    encrypt_json_file "$work/tfvars.updated.json" "$(basename -- "$tfvars_file")"
+    echo "Updated OIDC issuer/JWKS from $kube_context: issuer '${current_issuer:-<unset>}' -> '$live_issuer', JWKS kids $old_kids -> $new_kids"
     ;;
   *)
     usage

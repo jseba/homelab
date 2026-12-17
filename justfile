@@ -62,6 +62,10 @@ argocd-encrypt-repo-secret app-id installation-id pem-path:
 gcp-encrypt-secret *args:
     @bash tofu/gcp/encrypt-secret.sh "$@"
 
+# Refresh kubernetes_issuer and kubernetes_jwks_json in tofu/gcp/tfvars.sops.json from the live cluster.
+gcp-refresh-jwks context="sebalabs-kosmos-a":
+    @bash tofu/gcp/encrypt-secret.sh refresh-jwks "$@"
+
 # Create or edit encrypted files with the same age identity command.
 sops *args:
     @sops "$@"

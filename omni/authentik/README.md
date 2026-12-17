@@ -65,8 +65,7 @@ If Cloud Storage rejects a new custom IAM role immediately after creation, confi
   `kosmos-a-authentik-signing-key` (`deletion_policy = "ABANDON"`), and updates
   the `active` alias.
 - **Declarative Kubernetes sync:** [`omni/secrets/authentik-signing-key.yaml`](../secrets/authentik-signing-key.yaml)
-  tracks `version: active` directly (`render.sh` defaults `AUTHENTIK_SECRET_VERSION`
-  to `active`).
+  tracks `version: active` directly.
 
 For initial activation or rotation from a private workspace (`umask 077`):
 
@@ -86,14 +85,13 @@ before OpenBao is restored.
 ## Confirm signing-key delivery
 
 ```bash
-bash omni/authentik/render.sh "$work/rendered"
 k apply --server-side --dry-run=server -f omni/authentik/namespaces.yaml
 k apply --server-side -f omni/authentik/namespaces.yaml
 k -n authentik get secret authentik-signing-key --ignore-not-found -o name
 # If a target already exists, verify its ownership and key before proceeding.
-k apply --server-side --dry-run=server -f "$work/rendered/secret-store.yaml" \
-  -f "$work/rendered/signing-key.yaml"
-k apply --server-side -f "$work/rendered/secret-store.yaml" -f "$work/rendered/signing-key.yaml"
+k apply --server-side --dry-run=server -f omni/secrets/authentik-store.yaml \
+  -f omni/secrets/authentik-signing-key.yaml
+k apply --server-side -f omni/secrets/authentik-store.yaml -f omni/secrets/authentik-signing-key.yaml
 for account in eso-gcpsm authentik-db; do
   jq -n --arg account "$account" '{
     apiVersion: "authorization.k8s.io/v1",
@@ -119,26 +117,28 @@ Review each namespace and the rendered, nonsecret references before applying. Th
 
 ## Prove bucket access before installing PostgreSQL
 
-The rendered `*-adc.yaml` files contain only public external-account configuration. The actual JWT is a rotating projected token. The Barman API uses a Kubernetes Secret to reference that configuration. No service-account key or project-wide storage role is needed.
-
-The bucket checks can run before key publication. Render into a fresh directory with `AUTHENTIK_SECRET_VERSION` unset and apply the two reviewed namespaces. The renderer omits the signing-key ExternalSecret until it receives a numeric version.
+[`backup-credentials.yaml`](backup-credentials.yaml) contains only public external-account configuration for `authentik` and `authentik-restore`. The actual JWT is a rotating projected token. The Barman API uses a Kubernetes Secret to reference that configuration. No service-account key or project-wide storage role is needed.
 
 ```bash
-k apply --server-side --dry-run=server -f "$work/rendered/backup-adc.yaml" -f "$work/rendered/restore-adc.yaml"
-k apply --server-side -f "$work/rendered/backup-adc.yaml" -f "$work/rendered/restore-adc.yaml"
+k apply --server-side --dry-run=server -f omni/authentik/backup-credentials.yaml
+k apply --server-side -f omni/authentik/backup-credentials.yaml
 
 # Create temporary service accounts before CNPG owns these names.
 k -n authentik create serviceaccount authentik-db
 k -n authentik-restore create serviceaccount authentik-db-restore
-k -n authentik create --dry-run=server -f "$work/rendered/backup-smoke.yaml"
-backup_job=$(k -n authentik create -f "$work/rendered/backup-smoke.yaml" -o name)
+k -n authentik create --dry-run=server -f omni/authentik/backup-smoke.yaml
+backup_job=$(k -n authentik create -f omni/authentik/backup-smoke.yaml -o name)
 k -n authentik wait --for=condition=Complete "$backup_job" --timeout=150s
 SMOKE_OBJECT=$(k -n authentik logs "$backup_job")
 [[ "$SMOKE_OBJECT" =~ ^smoke/[0-9a-f-]{36}\.txt$ ]]
 export SMOKE_OBJECT
 
-yq '(.spec.template.spec.containers[0].env[] | select(.name == "SMOKE_OBJECT").value) = strenv(SMOKE_OBJECT)' \
-  "$work/rendered/restore-smoke.yaml" > "$work/restore-smoke-run.yaml"
+yq '.metadata.namespace = "authentik-restore" |
+  .metadata.generateName = "authentik-restore-smoke-" |
+  .spec.template.spec.serviceAccountName = "authentik-db-restore" |
+  (.spec.template.spec.containers[0].env[] | select(.name == "SMOKE_MODE").value) = "restore" |
+  (.spec.template.spec.containers[0].env[] | select(.name == "SMOKE_OBJECT").value) = strenv(SMOKE_OBJECT)' \
+  omni/authentik/backup-smoke.yaml > "$work/restore-smoke-run.yaml"
 k -n authentik-restore create --dry-run=server -f "$work/restore-smoke-run.yaml"
 restore_job=$(k -n authentik-restore create -f "$work/restore-smoke-run.yaml" -o name)
 k -n authentik-restore wait --for=condition=Complete "$restore_job" --timeout=150s
@@ -165,15 +165,10 @@ k() { kubectl --context sebalabs-kosmos-a "$@"; }
 apply() { k apply --server-side --field-manager=kosmos-authentik "$@"; }
 bash omni/authentik/install-operators.sh
 
-# Render with the GCP_PROJECT, WIF_AUDIENCE and AUTHENTIK_BACKUP_BUCKET from LAB-7.
-bash omni/authentik/render.sh "$work/database"
-yq eval-all 'select(fileIndex == 0) * select(fileIndex == 1)' \
-  omni/authentik/postgres.yaml "$work/database/cnpg-backup-patch.yaml" > "$work/postgres.yaml"
-
-apply --dry-run=server -f omni/authentik/postgres-network.yaml -f "$work/database/object-store.yaml"
-apply -f omni/authentik/postgres-network.yaml -f "$work/database/object-store.yaml"
-apply --dry-run=server -f "$work/postgres.yaml"
-apply -f "$work/postgres.yaml"
+apply --dry-run=server -f omni/authentik/postgres-network.yaml -f omni/authentik/backup-credentials.yaml -f omni/authentik/backup.yaml
+apply -f omni/authentik/postgres-network.yaml -f omni/authentik/backup-credentials.yaml -f omni/authentik/backup.yaml
+apply --dry-run=server -f omni/authentik/postgres.yaml
+apply -f omni/authentik/postgres.yaml
 k -n authentik wait --for=condition=Ready cluster/authentik-db --timeout=360s
 k -n authentik get pod,pvc -l cnpg.io/cluster=authentik-db -o wide
 job=$(k -n authentik create -f omni/authentik/postgres-check.yaml -o name)
@@ -182,10 +177,8 @@ k -n authentik logs "$job"
 k -n authentik delete "$job"
 
 k -n authentik wait --for=condition=ContinuousArchiving cluster/authentik-db --timeout=180s
-apply --dry-run=server -f "$work/database/scheduled-backup.yaml"
-apply -f "$work/database/scheduled-backup.yaml"
 k -n authentik get backup
-gcloud storage ls "gs://$AUTHENTIK_BACKUP_BUCKET/postgres/authentik-db/**"
+gcloud storage ls "gs://kosmos-a-authentik-backups-194267936710/postgres/authentik-db/**"
 ```
 
 Expect three Ready instances, three Bound `local-path-ssd` claims, and three distinct eligible SSD workers. The connection Job should report the `authentik` database and role, `UTF8`, a TLS connection, and a non-superuser session on the primary. The schedule requests an immediate base backup and daily backups at 03:20 in the operator's time zone. A healthy backup reaches `completed`. Confirm the base backup and WAL objects exist under `postgres/authentik-db/`.
@@ -231,15 +224,12 @@ Choose a completed Barman backup ID and an archived named PostgreSQL restore poi
 
 ```bash
 export BACKUP_ID RESTORE_POINT
-yq eval-all '
-  (select(fileIndex == 0) * select(fileIndex == 1)) |
-  .spec.bootstrap.recovery.recoveryTarget = {
+yq '.spec.bootstrap.recovery.recoveryTarget = {
     "backupID": strenv(BACKUP_ID), "targetName": strenv(RESTORE_POINT)
-  }
-' omni/authentik/postgres-restore.yaml "$work/database/cnpg-restore-patch.yaml" > "$work/restore.yaml"
+  }' omni/authentik/postgres-restore.yaml > "$work/restore.yaml"
 
-apply --dry-run=server -f "$work/database/restore-object-store.yaml"
-apply -f "$work/database/restore-object-store.yaml"
+apply --dry-run=server -f omni/authentik/backup-credentials.yaml -f omni/authentik/backup.yaml
+apply -f omni/authentik/backup-credentials.yaml -f omni/authentik/backup.yaml
 apply --dry-run=server -f "$work/restore.yaml"
 apply -f "$work/restore.yaml"
 k -n authentik-restore wait --for=condition=Ready cluster/authentik-db-restore --timeout=360s

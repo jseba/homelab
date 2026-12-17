@@ -7,7 +7,7 @@ This directory defines the Kubernetes prerequisites for SeaweedFS (`LAB-81` and 
 - [`backup.yaml`](backup.yaml): Public WIF external-account ADC Secret (`seaweedfs-backup-adc`), `ObjectStore/seaweedfs-backups` (`gs://kosmos-a-seaweedfs-backups-194267936710/postgres`, 30d retention), and daily `ScheduledBackup/seaweedfs-daily` (`03:50 UTC`).
 - [`postgres-network.yaml`](postgres-network.yaml): NetworkPolicies limiting port `5432` to CNPG replication, SeaweedFS Filer pods, and disposable check jobs; port `8000` to `cnpg-system`; port `9187` to `monitoring/prometheus-stack-prometheus`, plus the `seaweedfs-postgres` `PodMonitor`.
 - [`tls.yaml`](tls.yaml): Dedicated `cert-manager` internal CA (`seaweedfs-ca`, RSA-4096) and auto-renewed leaf serving certificate (`seaweedfs-s3-tls`, 90d duration / 30d renewal) for `seaweedfs-s3.seaweedfs.svc(.cluster.local)`.
-- [`secrets.yaml`](secrets.yaml): OpenBao `SecretStore` (`role: eso-openbao-seaweedfs`, trusting `openbao-ca` from [`omni/secrets/openbao-trust.yaml`](../secrets/openbao-trust.yaml)) and `ExternalSecret/seaweedfs-s3-config` rendering SeaweedFS `s3.json` for `admin`, `backups`, and `observability` identities from `kv/services/seaweedfs/s3`.
+- [`secrets.yaml`](secrets.yaml): OpenBao `SecretStore` (`role: eso-openbao-seaweedfs`, trusting `openbao-ca` distributed automatically by `trust-manager` via [`Bundle/openbao-ca`](../secrets/openbao-trust.yaml) because [`namespace.yaml`](namespace.yaml) carries `k8s.jseba.dev/openbao-ca: "true"`) and `ExternalSecret/seaweedfs-s3-config` rendering SeaweedFS `s3.json` for `admin`, `backups`, and `observability` identities from `kv/services/seaweedfs/s3`.
 
 ## Prerequisites (OpenTofu)
 
@@ -22,7 +22,7 @@ Apply `Secret/seaweedfs-backup-adc` and `ObjectStore/seaweedfs-backups` before `
 k() { kubectl --context sebalabs-kosmos-a "$@"; }
 
 k apply --server-side -f omni/seaweedfs/namespace.yaml
-k apply --server-side -f omni/secrets/openbao-trust.yaml -f omni/seaweedfs/secrets.yaml
+k apply --server-side -f omni/seaweedfs/secrets.yaml
 yq 'select(.kind != "ScheduledBackup")' omni/seaweedfs/backup.yaml | k apply --server-side -f -
 k apply --server-side \
   -f omni/seaweedfs/postgres.yaml \

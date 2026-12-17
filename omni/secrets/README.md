@@ -179,8 +179,10 @@ The script deliberately fails closed if the chart pod shape changes.
 ```bash
 helm pull oci://quay.io/jetstack/charts/cert-manager --version v1.21.3 --destination "$work"
 helm pull oci://quay.io/jetstack/charts/cert-manager-google-cas-issuer --version v0.15.0 --destination "$work"
+helm pull oci://quay.io/jetstack/charts/trust-manager --version 0.26.0 --destination "$work"
 echo "9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17  $work/cert-manager-v1.21.3.tgz" | shasum -a 256 -c
 echo "3d574d48643b493eb4240f9cbd04b9c2b285b1600c83e9dbc84ddc1474d32ce2  $work/cert-manager-google-cas-issuer-v0.15.0.tgz" | shasum -a 256 -c
+echo "9230abdfe42580c7dd2996432d1bf6a2521b659a7f38e26c3b9a91e8033ea5b6  $work/trust-manager-0.26.0.tgz" | shasum -a 256 -c
 export HELM_DATA_HOME="$work/helm-data" HELM_PLUGINS="$work/helm-data/plugins"
 helm plugin install "$(pwd)/omni/secrets/google-cas-issuer-post-render"
 helm template cert-manager "$work/cert-manager-v1.21.3.tgz" -n cert-manager \
@@ -188,6 +190,8 @@ helm template cert-manager "$work/cert-manager-v1.21.3.tgz" -n cert-manager \
 helm template google-cas-issuer "$work/cert-manager-google-cas-issuer-v0.15.0.tgz" -n cert-manager \
   -f omni/secrets/google-cas-issuer-values.yaml \
   --post-renderer google-cas-issuer-post-render > "$work/google-cas-issuer-rendered.yaml"
+helm template trust-manager "$work/trust-manager-0.26.0.tgz" -n trust-manager \
+  -f omni/secrets/trust-manager-values.yaml > "$work/trust-manager-rendered.yaml"
 ```
 
 Review both renders, CRD retention, service account, token audience, projected
@@ -221,16 +225,19 @@ helm --kube-context sebalabs-kosmos-a upgrade --install google-cas-issuer \
   "$work/cert-manager-google-cas-issuer-v0.15.0.tgz" -n cert-manager \
   -f omni/secrets/google-cas-issuer-values.yaml \
   --post-renderer google-cas-issuer-post-render --wait --timeout 120s
+k apply --server-side -f omni/secrets/namespaces.yaml
+helm --kube-context sebalabs-kosmos-a upgrade --install trust-manager \
+  "$work/trust-manager-0.26.0.tgz" -n trust-manager \
+  -f omni/secrets/trust-manager-values.yaml --wait --timeout 120s
 ```
 
 Apply the reviewed `omni/secrets/openbao-cas.yaml` namespaced
 `GoogleCASIssuer/openbao-cas` and `Certificate/openbao-cas` after the CRDs are established:
 
 ```bash
-for crd in certificates.cert-manager.io googlecasissuers.cas-issuer.jetstack.io; do
+for crd in certificates.cert-manager.io googlecasissuers.cas-issuer.jetstack.io bundles.trust.cert-manager.io; do
   k wait --for=condition=Established "crd/$crd" --timeout=120s
 done
-k get namespace openbao >/dev/null 2>&1 || k create namespace openbao
 k apply --server-side --dry-run=server -f omni/secrets/openbao-cas.yaml
 # Review before applying.
 k apply --server-side -f omni/secrets/openbao-cas.yaml
@@ -256,25 +263,28 @@ current certificate expires.
 
 ### Overlap and cutover
 
-The checked-in `omni/secrets/openbao-trust.yaml` holds the same CAS public
-root in the `openbao` and `cluster-secrets` ConfigMaps. The workstation
-`omni/secrets/openbao-ca.pem` is the same root. Verify it against the CAS API
-before applying; never put a private CA key in a trust ConfigMap.
+The checked-in `omni/secrets/openbao-trust.yaml` defines a single `trust-manager`
+`Bundle/openbao-ca` containing the CAS public root. `trust-manager` (running in
+the dedicated `trust-manager` namespace with `secretTargets.enabled: false`)
+automatically reconciles `ConfigMap/openbao-ca` (`ca.crt`) into every namespace
+labeled `k8s.jseba.dev/openbao-ca: "true"` as those namespaces are created, so
+applying `openbao-trust.yaml` during OpenBao bootstrap does not depend on
+application namespaces existing yet. The workstation `omni/secrets/openbao-ca.pem`
+is the same root. Verify it against the CAS API before applying; never put a
+private CA key in a trust Bundle.
 
 ```bash
 gcloud privateca roots describe kosmos-a-openbao --pool=kosmos-a-openbao \
   --location=us-central1 --project="$GCP_PROJECT" --format=json |
   jq -ej '.pemCaCertificates[0]' > "$work/cas-root.pem"
 cmp -s omni/secrets/openbao-ca.pem "$work/cas-root.pem"
-k apply --server-side -f omni/secrets/openbao-identities.yaml
-for ns in openbao cluster-secrets; do
-  yq -o=json -I=0 "select(.metadata.namespace == \"$ns\")" omni/secrets/openbao-trust.yaml |
-    jq -j '.data["ca.crt"]' > "$work/$ns-trust.pem"
-  cmp -s "$work/cas-root.pem" "$work/$ns-trust.pem"
-done
+yq -o=json -I=0 '.spec.sources[0].inLine' omni/secrets/openbao-trust.yaml | jq -rj '.' > "$work/bundle-trust.pem"
+cmp -s "$work/cas-root.pem" "$work/bundle-trust.pem"
+k apply --server-side -f omni/secrets/namespaces.yaml -f omni/secrets/openbao-identities.yaml
 k apply --server-side --dry-run=server -f omni/secrets/openbao-trust.yaml
 # Review ownership, root fingerprint and dry run before applying.
 k apply --server-side -f omni/secrets/openbao-trust.yaml
+k wait --for=condition=Synced bundle/openbao-ca --timeout=120s
 k -n openbao wait --for=condition=Ready certificate/openbao-cas --timeout=120s
 k -n openbao get secret openbao-cas-tls -o json | jq -er '.data["tls.crt"]' | base64 -d > "$work/cas-leaf.pem"
 k -n openbao get secret openbao-cas-tls -o json | jq -er '.data["tls.key"]' | base64 -d > "$work/cas-leaf.key"

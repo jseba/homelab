@@ -316,10 +316,10 @@ account has no email. It enables PKCE and verifies ID token signatures.
 [Authentik integration](https://integrations.goauthentik.io/monitoring/grafana/) · [Grafana Generic OAuth](https://grafana.com/docs/grafana/latest/setup-grafana/configure-access/configure-authentication/generic-oauth/)
 
 1. Verify the built-in account through the local login form. The current Grafana data directory is an `emptyDir`. Check for local users, dashboards and other unprovisioned settings added since preflight, and export or preserve them before the rollout if present.
-2. Complete the [staged OpenTofu workflow](../../tofu/authentik/README.md#grafana-oidc-pilot) (`just tofu-authentik apply` publishes `grafana_pilot`'s generated `client_secret` directly to OpenBao `oidc/grafana`), verify the discovery document, and apply the OpenBao trust bundle plus declarative ESO manifest:
+2. Complete the [staged OpenTofu workflow](../../tofu/authentik/README.md#grafana-oidc-pilot) (`just tofu-authentik apply` publishes `grafana_pilot`'s generated `client_secret` directly to OpenBao `oidc/grafana`), verify the discovery document, and apply the labeled namespace (so `trust-manager` syncs `monitoring/openbao-ca` from `Bundle/openbao-ca`) plus the declarative ESO manifest:
 
    ```bash
-   kubectl --context sebalabs-kosmos-a apply --server-side -f omni/secrets/openbao-trust.yaml
+   kubectl --context sebalabs-kosmos-a apply --server-side -f omni/monitoring/namespaces.yaml
    kubectl --context sebalabs-kosmos-a apply --server-side --dry-run=server -f omni/monitoring/grafana-oidc-secret.yaml
    kubectl --context sebalabs-kosmos-a apply --server-side -f omni/monitoring/grafana-oidc-secret.yaml
    kubectl --context sebalabs-kosmos-a -n monitoring wait --for=condition=Ready secretstore/openbao-oidc externalsecret/grafana-authentik-pilot --timeout=120s

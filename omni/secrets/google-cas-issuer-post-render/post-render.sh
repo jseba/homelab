@@ -2,7 +2,7 @@
 # Helm post-renderer for google-cas-issuer chart v0.15.0 only.
 set -euo pipefail
 
-: "${WIF_AUDIENCE:?WIF_AUDIENCE is required}"
+WIF_AUDIENCE=${WIF_AUDIENCE:-//iam.googleapis.com/projects/194267936710/locations/global/workloadIdentityPools/kosmos-a/providers/kubernetes}
 if [[ "$WIF_AUDIENCE" != '//iam.googleapis.com/projects/194267936710/locations/global/workloadIdentityPools/kosmos-a/providers/kubernetes' ]]; then
   echo 'Unexpected WIF_AUDIENCE' >&2
   exit 1

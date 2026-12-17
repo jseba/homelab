@@ -382,8 +382,8 @@ class NautobotRenderTests(unittest.TestCase):
         )
         self.assertEqual(ok_validate.returncode, 0, ok_validate.stderr)
 
-        # Recovery mode without a distinct NAUTOBOT_ARCHIVE_SERVER_NAME must fail closed.
-        for bad_server in ("", "nautobot-db"):
+        # Recovery mode without a distinct generation-suffixed NAUTOBOT_ARCHIVE_SERVER_NAME must fail closed.
+        for bad_server in ("", "nautobot-db", "nautobot-db-g1"):
             bad_env = dict(
                 clean_env,
                 NAUTOBOT_DB_BOOTSTRAP="recovery",
@@ -402,7 +402,7 @@ class NautobotRenderTests(unittest.TestCase):
         rec_env = dict(
             clean_env,
             NAUTOBOT_DB_BOOTSTRAP="recovery",
-            NAUTOBOT_ARCHIVE_SERVER_NAME="nautobot-db-r2",
+            NAUTOBOT_ARCHIVE_SERVER_NAME="nautobot-db-g2",
         )
         ok_rec = subprocess.run(
             ["bash", str(deploy_script), "validate"],
@@ -413,6 +413,37 @@ class NautobotRenderTests(unittest.TestCase):
             timeout=15,
         )
         self.assertEqual(ok_rec.returncode, 0, ok_rec.stderr)
+
+        # Clean-slate initdb mode accepts a fresh generation suffix and rejects legacy un-suffixed nautobot-db.
+        bad_initdb_env = dict(
+            clean_env,
+            NAUTOBOT_DB_BOOTSTRAP="initdb",
+            NAUTOBOT_ARCHIVE_SERVER_NAME="nautobot-db",
+        )
+        bad_initdb = subprocess.run(
+            ["bash", str(deploy_script), "validate"],
+            cwd=ROOT,
+            env=bad_initdb_env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertNotEqual(bad_initdb.returncode, 0)
+
+        ok_initdb_env = dict(
+            clean_env,
+            NAUTOBOT_DB_BOOTSTRAP="initdb",
+            NAUTOBOT_ARCHIVE_SERVER_NAME="nautobot-db-g2",
+        )
+        ok_initdb = subprocess.run(
+            ["bash", str(deploy_script), "validate"],
+            cwd=ROOT,
+            env=ok_initdb_env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(ok_initdb.returncode, 0, ok_initdb.stderr)
 
     def test_postgres_cluster_manifests_merge_cleanly_with_rendered_patches(self):
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -450,6 +481,10 @@ class NautobotRenderTests(unittest.TestCase):
             prod["spec"]["plugins"][0]["parameters"]["barmanObjectName"],
             "nautobot-backups",
         )
+        self.assertEqual(
+            prod["spec"]["plugins"][0]["parameters"]["serverName"],
+            "nautobot-db-g1",
+        )
 
         env = dict(os.environ, BACKUP_ID="20261211T040000", RESTORE_POINT="nautobot_pitr_drill")
         merged_restore_raw = subprocess.run(
@@ -486,7 +521,7 @@ class NautobotRenderTests(unittest.TestCase):
         )
         self.assertEqual(
             restore["spec"]["externalClusters"][0]["plugin"]["parameters"]["serverName"],
-            "nautobot-db",
+            "nautobot-db-g1",
         )
 
         net_docs = load_yaml_docs(ROOT / "omni" / "nautobot" / "postgres-network.yaml")

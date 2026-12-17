@@ -178,10 +178,12 @@ k -n authentik delete "$job"
 
 k -n authentik wait --for=condition=ContinuousArchiving cluster/authentik-db --timeout=180s
 k -n authentik get backup
-gcloud storage ls "gs://kosmos-a-authentik-backups-194267936710/postgres/authentik-db/**"
+gcloud storage ls "gs://kosmos-a-authentik-backups-194267936710/postgres/authentik-db-g1/**"
 ```
 
-Expect three Ready instances, three Bound `local-path-ssd` claims, and three distinct eligible SSD workers. The connection Job should report the `authentik` database and role, `UTF8`, a TLS connection, and a non-superuser session on the primary. The schedule requests an immediate base backup and daily backups at 03:20 in the operator's time zone. A healthy backup reaches `completed`. Confirm the base backup and WAL objects exist under `postgres/authentik-db/`.
+Expect three Ready instances, three Bound `local-path-ssd` claims, and three distinct eligible SSD workers. The connection Job should report the `authentik` database and role, `UTF8`, a TLS connection, and a non-superuser session on the primary. The schedule requests an immediate base backup and daily backups at 03:20 in the operator's time zone. A healthy backup reaches `completed`. Confirm the base backup and WAL objects exist under `postgres/authentik-db-g1/`.
+
+Because `kosmos-a-authentik-backups-194267936710` has `prevent_destroy = true` and a 7-day retention policy, retained timeline-1 WAL segments cannot be deleted early. Before any clean-slate `initdb` rebuild (or recovery into a new archive timeline), increment `spec.plugins[0].parameters.serverName` in [postgres.yaml](postgres.yaml) (for example `authentik-db-g1` → `authentik-db-g2`) and update `serverName` in [postgres-restore.yaml](postgres-restore.yaml) once the new generation is active so Barman never collides with prior retained WALs.
 
 Use these references for the Authentik server and worker. [Authentik PostgreSQL configuration](https://docs.goauthentik.io/install-config/configuration/#postgresql-settings)
 

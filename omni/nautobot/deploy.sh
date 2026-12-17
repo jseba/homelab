@@ -48,18 +48,29 @@ build_postgres_manifest() {
     "$source_dir/postgres.yaml" "$work/rendered/cnpg-backup-patch.yaml" > "$work/postgres-initdb.yaml"
 
   if [[ "$mode" == "initdb" ]]; then
-    cp "$work/postgres-initdb.yaml" "$out"
+    local archive_server=${NAUTOBOT_ARCHIVE_SERVER_NAME:-}
+    if [[ -n "$archive_server" ]]; then
+      if [[ ! "$archive_server" =~ ^[a-z0-9][a-z0-9-]{1,46}[a-z0-9]$ || "$archive_server" == "nautobot-db" ]]; then
+        echo "NAUTOBOT_ARCHIVE_SERVER_NAME='$archive_server' must be a generation-suffixed RFC-1123 name distinct from legacy 'nautobot-db' (for example nautobot-db-g2)." >&2
+        exit 1
+      fi
+      ARCHIVE_SERVER="$archive_server" yq \
+        '.spec.plugins[0].parameters.serverName = strenv(ARCHIVE_SERVER)' \
+        "$work/postgres-initdb.yaml" > "$out"
+    else
+      cp "$work/postgres-initdb.yaml" "$out"
+    fi
     return 0
   fi
 
   if [[ "$mode" == "recovery" ]]; then
     local archive_server=${NAUTOBOT_ARCHIVE_SERVER_NAME:-}
-    local source_server=${NAUTOBOT_RESTORE_SOURCE_SERVER:-nautobot-db}
+    local source_server=${NAUTOBOT_RESTORE_SOURCE_SERVER:-nautobot-db-g1}
     local backup_id=${NAUTOBOT_RESTORE_BACKUP_ID:-}
     local target_name=${NAUTOBOT_RESTORE_TARGET_NAME:-}
     local target_time=${NAUTOBOT_RESTORE_TARGET_TIME:-}
-    if [[ -z "$archive_server" || ! "$archive_server" =~ ^[a-z0-9][a-z0-9-]{1,46}[a-z0-9]$ || "$archive_server" == "$source_server" ]]; then
-      echo "Recovery mode requires NAUTOBOT_ARCHIVE_SERVER_NAME set to a distinct archive server name (for example nautobot-db-r2) so the recovered timeline never overwrites '$source_server'." >&2
+    if [[ -z "$archive_server" || ! "$archive_server" =~ ^[a-z0-9][a-z0-9-]{1,46}[a-z0-9]$ || "$archive_server" == "$source_server" || "$archive_server" == "nautobot-db" ]]; then
+      echo "Recovery mode requires NAUTOBOT_ARCHIVE_SERVER_NAME set to a distinct generation-suffixed archive server name (for example nautobot-db-g2) so the recovered timeline never overwrites '$source_server' or legacy 'nautobot-db'." >&2
       exit 1
     fi
     if [[ -n "$target_name" && -n "$target_time" ]]; then
@@ -185,7 +196,7 @@ if k -n nautobot get cluster nautobot-db -o json > "$work/live-db.json" 2>/dev/n
   mv "$work/postgres-reconcile.yaml" "$work/postgres.yaml"
 elif [[ "$NAUTOBOT_DB_BOOTSTRAP" == "auto" && "$action" == "apply" ]]; then
   echo "Cluster nautobot/nautobot-db does not exist on $KUBE_CONTEXT." >&2
-  echo "Specify NAUTOBOT_DB_BOOTSTRAP=recovery NAUTOBOT_ARCHIVE_SERVER_NAME=nautobot-db-<suffix> to restore from GCS, or NAUTOBOT_DB_BOOTSTRAP=initdb for an empty database." >&2
+  echo "Specify NAUTOBOT_DB_BOOTSTRAP=recovery NAUTOBOT_ARCHIVE_SERVER_NAME=nautobot-db-g<N> to restore from GCS, or NAUTOBOT_DB_BOOTSTRAP=initdb NAUTOBOT_ARCHIVE_SERVER_NAME=nautobot-db-g<N> for a clean-slate database with an unused generation suffix." >&2
   exit 1
 fi
 
@@ -218,7 +229,7 @@ if [[ "$action" == "preview" ]]; then
   fi
 
   if (( db_exists == 0 )) && [[ "$NAUTOBOT_DB_BOOTSTRAP" == "auto" ]]; then
-    echo "NOTE: nautobot/nautobot-db is absent. Set NAUTOBOT_DB_BOOTSTRAP=recovery (with NAUTOBOT_ARCHIVE_SERVER_NAME) or NAUTOBOT_DB_BOOTSTRAP=initdb when running apply."
+    echo "NOTE: nautobot/nautobot-db is absent. Set NAUTOBOT_DB_BOOTSTRAP=recovery or NAUTOBOT_DB_BOOTSTRAP=initdb with an unused NAUTOBOT_ARCHIVE_SERVER_NAME (for example nautobot-db-g2) when running apply."
   fi
   echo "Preview succeeded against $KUBE_CONTEXT."
   exit 0

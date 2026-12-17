@@ -12,5 +12,5 @@ spec:
         name: barman-cloud.cloudnative-pg.io
         parameters:
           barmanObjectName: nautobot-backups
-          serverName: nautobot-db
+          serverName: nautobot-db-g1
           sidecarImage: ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar@sha256:c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0

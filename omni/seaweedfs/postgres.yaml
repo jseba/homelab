@@ -36,6 +36,9 @@ spec:
       isWALArchiver: true
       parameters:
         barmanObjectName: seaweedfs-backups
+        # Increment generation suffix (-g1 -> -g2) before any clean-slate initdb
+        # so fresh timeline-1 WALs never collide with retained objects in GCS.
+        serverName: seaweedfs-db-g1
         sidecarImage: ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar@sha256:c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0
   resources:
     requests:

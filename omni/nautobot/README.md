@@ -226,10 +226,10 @@ k -n nautobot wait --for=condition=ContinuousArchiving cluster/nautobot-db --tim
 apply --dry-run=server -f "$work/database/scheduled-backup.yaml"
 apply -f "$work/database/scheduled-backup.yaml"
 k -n nautobot get backup
-gcloud storage ls "gs://$NAUTOBOT_BACKUP_BUCKET/postgres/nautobot-db/**"
+gcloud storage ls "gs://$NAUTOBOT_BACKUP_BUCKET/postgres/nautobot-db-g1/**"
 ```
 
-Expect three `Ready` instances, three `Bound` `local-path-ssd` claims on three distinct eligible SSD workers, and `nautobot|nautobot|UTF8|t|TLSv1.3|f|f` from `postgres-check.yaml` (`nautobot` database and role, `UTF8`, TLS `verify-full` with `ca.crt` from `nautobot/nautobot-db-ca`, non-superuser, primary). `ScheduledBackup/nautobot-daily` triggers an immediate initial base backup (`immediate: true`) and daily backups at `03:40` (staggered 20 minutes after `authentik-daily`), archiving base backups and WAL segments under `gs://$NAUTOBOT_BACKUP_BUCKET/postgres/nautobot-db/`.
+Expect three `Ready` instances, three `Bound` `local-path-ssd` claims on three distinct eligible SSD workers, and `nautobot|nautobot|UTF8|t|TLSv1.3|f|f` from `postgres-check.yaml` (`nautobot` database and role, `UTF8`, TLS `verify-full` with `ca.crt` from `nautobot/nautobot-db-ca`, non-superuser, primary). `ScheduledBackup/nautobot-daily` triggers an immediate initial base backup (`immediate: true`) and daily backups at `03:40` (staggered 20 minutes after `authentik-daily`), archiving base backups and WAL segments under `gs://$NAUTOBOT_BACKUP_BUCKET/postgres/nautobot-db-g1/`. Because the bucket enforces a 7-day retention policy (`prevent_destroy = true`), increment `serverName` (`nautobot-db-g1` → `nautobot-db-g2`, or pass `NAUTOBOT_ARCHIVE_SERVER_NAME=nautobot-db-g2` to `deploy.sh`) before any clean-slate `initdb` rebuild so fresh timeline-1 WAL segments never collide with retained objects.
 
 Use these connection references in `LAB-68` for Nautobot web, Celery worker, and Celery beat pods:
 
@@ -264,7 +264,7 @@ k -n nautobot get "$backup" -o jsonpath='{.status.backupId}{"\n"}'
 
 ### Restore to an isolated database (`nautobot-restore`)
 
-Select a completed Barman `backupId` and an archived named PostgreSQL restore point. For a PITR drill, commit a marker row on the primary after the base backup completes, create a named restore point via `SELECT pg_walfile_name(pg_create_restore_point('nautobot_pitr_drill'))`, switch WAL with `SELECT pg_switch_wal()`, and confirm the WAL segment is present in `gs://$NAUTOBOT_BACKUP_BUCKET/postgres/nautobot-db/wals/` before restoring:
+Select a completed Barman `backupId` and an archived named PostgreSQL restore point. For a PITR drill, commit a marker row on the primary after the base backup completes, create a named restore point via `SELECT pg_walfile_name(pg_create_restore_point('nautobot_pitr_drill'))`, switch WAL with `SELECT pg_switch_wal()`, and confirm the WAL segment is present in `gs://$NAUTOBOT_BACKUP_BUCKET/postgres/nautobot-db-g1/wals/` before restoring:
 
 ```bash
 export BACKUP_ID RESTORE_POINT
@@ -387,9 +387,9 @@ Non-secret WIF metadata and pinned Google Secret Manager version integers live i
   - Verifies the SHA-256 of `nautobot-3.2.0.tgz` against [chart.lock](chart.lock), runs `helm lint`, reconciles namespaces and WIF/ESO secrets (preserving live CNPG `spec.bootstrap`), creates `Secret/nautobot-redis` only if absent, upgrades the pinned Helm release, reconciles the Gateway HTTPS listener/certificates/route, and applies [monitoring/](monitoring/kustomization.yaml).
 - **Cold-cluster rebuild from off-cluster GCS backups** (after re-applying `tofu/gcp` with the new cluster's OIDC JWKS and ensuring `cnpg-system` is installed via [omni/authentik/install-operators.sh](../authentik/install-operators.sh)):
   ```bash
-  NAUTOBOT_DB_BOOTSTRAP=recovery NAUTOBOT_ARCHIVE_SERVER_NAME=nautobot-db-r2 just nautobot apply
+  NAUTOBOT_DB_BOOTSTRAP=recovery NAUTOBOT_ARCHIVE_SERVER_NAME=nautobot-db-g2 just nautobot apply
   ```
-  Restoring `nautobot-db` from `gs://kosmos-a-nautobot-backups-194267936710/postgres/nautobot-db` alongside the escrowed `NAUTOBOT_SECRET_KEY` and `kosmos-a-nautobot-oidc` versions in [secret-versions.json](secret-versions.json) recovers the full database, local break-glass superuser, and OIDC associations while writing new WAL segments to a distinct Barman `serverName` (`nautobot-db-r2`) so the recovered timeline never overwrites the prior archive. (Use `NAUTOBOT_DB_BOOTSTRAP=initdb` only when intentionally initializing an empty database.)
+  Restoring `nautobot-db` from `gs://kosmos-a-nautobot-backups-194267936710/postgres/nautobot-db-g1` alongside the escrowed `NAUTOBOT_SECRET_KEY` and `kosmos-a-nautobot-oidc` versions in [secret-versions.json](secret-versions.json) recovers the full database, local break-glass superuser, and OIDC associations while writing new WAL segments to a distinct Barman `serverName` (`nautobot-db-g2`) so the recovered timeline never overwrites the prior archive. (For an intentional clean-slate empty database, pass `NAUTOBOT_DB_BOOTSTRAP=initdb NAUTOBOT_ARCHIVE_SERVER_NAME=nautobot-db-g2` — and bump `serverName` in [cnpg-backup-patch.yaml](cnpg-backup-patch.yaml) / [cnpg-restore-patch.yaml](cnpg-restore-patch.yaml) — so fresh timeline-1 WAL segments never collide with retained WALs under the bucket's 7-day retention policy.)
 
 ### 1. Build and push the digest-pinned Nautobot 3.3.0 container image
 

@@ -226,6 +226,7 @@ class FoundationSecretsTests(unittest.TestCase):
         )
         self.assertEqual(pg["spec"]["plugins"][0]["name"], "barman-cloud.cloudnative-pg.io")
         self.assertTrue(pg["spec"]["plugins"][0]["isWALArchiver"])
+        self.assertEqual(pg["spec"]["plugins"][0]["parameters"]["serverName"], "authentik-db-g1")
         self.assertEqual(pg["spec"]["postgresql"]["parameters"]["archive_timeout"], "5min")
 
         pg_restore = yq_docs(ROOT / "omni/authentik/postgres-restore.yaml")[0]
@@ -237,6 +238,10 @@ class FoundationSecretsTests(unittest.TestCase):
         self.assertEqual(
             pg_restore["spec"]["externalClusters"][0]["plugin"]["name"],
             "barman-cloud.cloudnative-pg.io",
+        )
+        self.assertEqual(
+            pg_restore["spec"]["externalClusters"][0]["plugin"]["parameters"]["serverName"],
+            "authentik-db-g1",
         )
 
         smoke = yq_docs(ROOT / "omni/authentik/backup-smoke.yaml")[0]
@@ -253,6 +258,22 @@ class FoundationSecretsTests(unittest.TestCase):
             text = (ROOT / readme).read_text(encoding="utf-8")
             for stale in ("render.sh", "cnpg-backup-patch", "cnpg-restore-patch", "RENDER_REQUIRED"):
                 self.assertNotIn(stale, text, f"stale reference {stale} in {readme}")
+
+    def test_cnpg_clusters_use_generation_suffixed_barman_server_names(self):
+        cases = [
+            (ROOT / "omni/authentik/postgres.yaml", "authentik-db", "authentik-db-g1"),
+            (ROOT / "omni/nautobot/cnpg-backup-patch.yaml", "nautobot-db", "nautobot-db-g1"),
+            (ROOT / "omni/seaweedfs/postgres.yaml", "seaweedfs-db", "seaweedfs-db-g1"),
+        ]
+        for path, cluster_name, expected_server in cases:
+            doc = yq_docs(path)[0]
+            server_name = doc["spec"]["plugins"][0]["parameters"].get("serverName")
+            self.assertEqual(server_name, expected_server, f"{path} unexpected serverName")
+            self.assertRegex(
+                server_name,
+                rf"^{re.escape(cluster_name)}-g[1-9][0-9]*$",
+                f"{path} serverName must carry a generation suffix distinct from {cluster_name}",
+            )
 
     def test_encrypt_secret_helper_validates_inputs_and_encrypts_with_sops(self):
         with tempfile.TemporaryDirectory(dir="/tmp") as tmpdir:

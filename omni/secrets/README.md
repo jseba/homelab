@@ -64,9 +64,8 @@ done
 
 Ensure namespaces `openbao`, `piraeus-datastore`, and `cluster-secrets` exist;
 create only missing namespaces after review. Do not replace existing namespace
-resources. Render the two stores with Mike Farah `yq`; only the two nonsecret
-Google inputs are substituted. Review the output and server-side dry run before
-applying it.
+resources. `omni/secrets/google-stores.yaml` is directly deployable — review
+the server-side dry run before applying it.
 
 ```bash
 for ns in openbao piraeus-datastore cluster-secrets; do
@@ -74,13 +73,9 @@ for ns in openbao piraeus-datastore cluster-secrets; do
     k create namespace "$ns"
   fi
 done
-yq '(. | select(.kind == "SecretStore") | .spec.provider.gcpsm.projectID) = strenv(GCP_PROJECT) |
-  (. | select(.kind == "SecretStore") | .spec.provider.gcpsm.auth.workloadIdentityFederation.audience) = strenv(WIF_AUDIENCE) |
-  (. | select(.kind == "SecretStore") | .spec.provider.gcpsm.auth.workloadIdentityFederation.serviceAccountRef.audiences[0]) = strenv(WIF_AUDIENCE)' \
-  omni/secrets/google-stores.yaml > "$work/google-stores.yaml"
-k apply --server-side --dry-run=server -f "$work/google-stores.yaml"
+k apply --server-side --dry-run=server -f omni/secrets/google-stores.yaml
 # After reviewing the dry run:
-k apply --server-side -f "$work/google-stores.yaml"
+k apply --server-side -f omni/secrets/google-stores.yaml
 for ns in openbao piraeus-datastore; do
   k -n "$ns" wait --for=condition=Ready secretstore/eso-gcpsm --timeout=120s
 done
@@ -333,20 +328,12 @@ resources; do not replace unrelated ownership. Confirm the KMS seal key and
 its WIF binding exist, and `certificate/openbao-cas` is Ready with its
 `openbao-cas-tls` Secret and trust bundles installed as described above.
 
-The chart values are intentionally unusable until rendered. Validate the
-nonsecret inputs and insert them with Mike Farah `yq`. The strictly validated
-project ID is the only input interpolated into HCL; the audience is inserted as
-a YAML string. Generate Google's external-account configuration without service
-account impersonation:
+`omni/secrets/openbao-values.yaml` is directly deployable with the Kosmos GCP
+KMS seal block and WIF audience already populated. Generate Google's
+external-account ConfigMap without service account impersonation and preview
+the chart render:
 
 ```bash
-[[ "$GCP_PROJECT" =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]]
-[[ "$WIF_AUDIENCE" =~ ^//iam\.googleapis\.com/projects/[0-9]+/locations/global/workloadIdentityPools/kosmos-a/providers/kubernetes$ ]]
-export OPENBAO_SEAL_CONFIG
-OPENBAO_SEAL_CONFIG=$(printf 'seal "gcpckms" {\n  credentials = "/openbao/wif/credential-configuration.json"\n  project = "%s"\n  region = "global"\n  key_ring = "kosmos-a-secrets"\n  crypto_key = "openbao-seal"\n}' "$GCP_PROJECT")
-yq '(.server.volumes[] | select(.name == "google-token") | .projected.sources[0].serviceAccountToken.audience) = strenv(WIF_AUDIENCE) |
-  .server.ha.raft.config |= sub("RENDER_REQUIRED"; strenv(OPENBAO_SEAL_CONFIG))' \
-  omni/secrets/openbao-values.yaml > "$work/openbao-values.yaml"
 gcloud iam workload-identity-pools create-cred-config "${WIF_AUDIENCE#//iam.googleapis.com/}" \
   --credential-source-file=/var/run/secrets/google/token \
   --output-file="$work/credential-configuration.json" --project="$GCP_PROJECT"
@@ -358,7 +345,7 @@ curl --fail --silent --show-error --location \
   --output "$work/openbao-0.30.8.tgz"
 echo "a1a202d6300de36b3be9d924d52ba7dd24c6a1c7cd5b660b9bbda975f725f02b  $work/openbao-0.30.8.tgz" | shasum -a 256 -c
 helm template openbao "$work/openbao-0.30.8.tgz" -n openbao \
-  -f "$work/openbao-values.yaml" > "$work/openbao-rendered.yaml"
+  -f omni/secrets/openbao-values.yaml > "$work/openbao-rendered.yaml"
 k apply --server-side --dry-run=server -f "$work/openbao-gcp-wif.yaml"
 k apply --server-side --dry-run=server -f omni/secrets/openbao-network.yaml
 ```
@@ -381,7 +368,7 @@ k apply --server-side -f omni/secrets/openbao-network.yaml
 k -n openbao wait --for=condition=Ready certificate/openbao-cas --timeout=120s
 k -n openbao get secret openbao-cas-tls >/dev/null
 helm --kube-context sebalabs-kosmos-a upgrade --install openbao \
-  "$work/openbao-0.30.8.tgz" -n openbao -f "$work/openbao-values.yaml"
+  "$work/openbao-0.30.8.tgz" -n openbao -f omni/secrets/openbao-values.yaml
 ```
 
 Use the matching [OpenBao CLI v2.7.3](https://github.com/openbao/openbao/releases/tag/v2.7.3),

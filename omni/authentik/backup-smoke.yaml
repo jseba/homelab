@@ -56,11 +56,11 @@ spec:
                   print(blob.name)
           env:
             - name: GOOGLE_CLOUD_PROJECT
-              value: ""
+              value: project-1ddac4e9-eb29-4bf1-b5b
             - name: GOOGLE_APPLICATION_CREDENTIALS
               value: /projected/google-wif/credentials.json
             - name: BACKUP_BUCKET
-              value: ""
+              value: kosmos-a-authentik-backups-194267936710
             - name: SMOKE_OBJECT
               value: ""
             - name: SMOKE_MODE
@@ -89,7 +89,7 @@ spec:
           projected:
             sources:
               - serviceAccountToken:
-                  audience: ""
+                  audience: //iam.googleapis.com/projects/194267936710/locations/global/workloadIdentityPools/kosmos-a/providers/kubernetes
                   expirationSeconds: 3600
                   path: token
               - secret:

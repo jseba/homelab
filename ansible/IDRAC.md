@@ -19,7 +19,7 @@ dedicated inventory explicitly; the default inventory is the router inventory.
 | `idrac.yml` | Accounts through `idrac_user`; separate initial read-only baseline capture | `idrac_users` (normal run), `idrac_baseline` (explicit only) |
 | `idrac-settings.yml` | Reviewed Manager settings on all iDRACs; BIOS and persistent order for `idrac_boot_settings` | `idrac_manager`, `idrac_bios`, `idrac_boot_order` |
 | `idrac-boot.yml` | Boot inspection for `idrac_boot_settings`; one-time HTTP boot for `idrac_talos_enrollment`; BIOS Setup operations for R640s | `idrac_boot_action` |
-| `idrac-storage.yml` | Explicit R640 RAID0 inspection/create-only policy, initially three hosts | `idrac_storage_action=inspect` (default) or `apply` |
+| `idrac-storage.yml` | Explicit R640 RAID0 inspection/create-only profiles (`converged_3ssd`, `elastic_1ssd`) | `idrac_storage_action=inspect` (default) or `apply` |
 | `idrac-r740xd-inspect.yml` | Read-only hardware discovery for `idrac-8ZP4N83` | That host only; no apply action |
 
 Entrypoints are isolated: settings, boot and storage do **not** reconcile
@@ -107,6 +107,12 @@ explicitly rotating it. Existing ordinary passwords are omitted unless the
 username is listed in `idrac_rotate_user_passwords`; deletion targets only the
 named account. Pass lists/booleans as JSON extra vars, not string-valued
 `key=value` booleans.
+
+In `idrac-inventory.yml`, the least-privilege `autoscaler` account
+(`privilege: Operator`, `state: present`, `enabled: true`) is declared strictly
+on `k8s_worker_elastic` (`U11`, `U13`, `U15`) for downstream
+`cluster-autoscaler` Redfish power management. Never grant `autoscaler` access
+on `k8s_cp` or the R740xd storage groups.
 
 ## Manager baselines: capture once, then review desired changes
 
@@ -559,45 +565,60 @@ pools are on the same host and cannot provide a second diskful replica.
 ## Explicit R640 RAID0 storage
 
 Storage is **not** part of enrollment or ordinary settings apply. The separate
-`idrac-storage.yml` entrypoint preserves the RAID0 policy introduced on `main`;
-no arrays were created or changed while porting that policy.
+`idrac-storage.yml` entrypoint enforces the inventory-selected R640 H740P
+profile (`idrac_storage_profile`) without destructive resets or clearing.
 
-Targets come from the canonical R640 group, minus
+Targets come from `idrac_r640` (`k8s_cp` + `k8s_worker_elastic`), minus
 `idrac_storage_excluded_hosts` (currently empty). R740XDs are never selected.
 Removing an exclusion does not bypass disk, controller, pending-settings or
 job validation. Inspect each newly included host before explicitly applying.
 
-The exact policy is:
+The exact profile policies share common controller and cache invariants:
 
 - Controller `RAID.Integrated.1-1`, PERC H740P Mini in RAID mode.
-- Exactly bays 0 and 1:
-  `Disk.Bay.0:Enclosure.Internal.0-1:RAID.Integrated.1-1` and
-  `Disk.Bay.1:Enclosure.Internal.0-1:RAID.Integrated.1-1`.
-  Stable IDs select the drives; discovered names must be nonempty and unique.
-  Optional serial/model labels are not selectors.
-- Both disks must be identified as 800GB-class SATA SSDs before creation.
-- Exactly one full-capacity `r640-raid0`, RAID0, both exact members,
-  1,500,000,000,000 through 1,599,070,011,392 bytes.
+- Stable bay IDs (`Disk.Bay.<n>:Enclosure.Internal.0-1:RAID.Integrated.1-1`)
+  select the drives; discovered names must be nonempty and unique. Optional
+  serial/model labels are not selectors.
+- Every selected disk must be identified as an 800GB-class SATA SSD
+  (`790,000,000,000`–`810,000,000,000` bytes) before creation.
+- Two explicit profiles selected by role group:
+  - `converged_3ssd` (`k8s_cp`: `idrac-7BM0G73` `U12` / `kcp01`, `idrac-C0VTH63`
+    `U14` / `kcp02`, `idrac-1VNN543` `U16` / `kcp03`): requires exactly Bays
+    `0`, `1`, and `2` (`3×800 GB` SATA SSDs) and converges two RAID0 virtual
+    disks sequentially:
+    1. `r640-os` on `Disk.Bay.0` (`750,000,000,000`–`810,000,000,000` bytes;
+       OS + `etcd`)
+    2. `r640-linstor` on `Disk.Bay.1` + `Disk.Bay.2`
+       (`1,500,000,000,000`–`1,599,070,011,392` bytes; `1.6 TB` LINSTOR
+       `lvmThin`)
+  - `elastic_1ssd` (`k8s_worker_elastic`: `idrac-2F4CVD3` `U11` / `kew01`,
+    `idrac-B6JKZC3` `U13` / `kew02`, `idrac-8WFD9T2` `U15` / `kew03`): requires
+    exactly Bay `0` (`1×800 GB` SATA SSD) and converges one RAID0 virtual disk:
+    1. `r640-os` on `Disk.Bay.0` (`750,000,000,000`–`810,000,000,000` bytes;
+       OS + cache/scratch)
 - Encryption off, read cache Off, write cache WriteThrough, disk cache Disabled.
-- Advertised `Immediate` creation only. No `OnReset` fallback, host power,
-  automatic reboot, disk initialization, deletion, foreign import/clear,
-  controller reset or unrelated-job cancellation.
+- Advertised `Immediate` creation only, executed sequentially one verified
+  `RealTimeNoRebootConfiguration` job at a time (never stacking controller
+  jobs). No `OnReset` fallback, host power, automatic reboot, disk
+  initialization, deletion, foreign import/clear, controller reset or
+  unrelated-job cancellation.
 
 ### Operator preparation and preservation
 
 1. Back up data and identify ownership before any destructive preparation.
    Power-on and POST/inventory completion, if necessary, are separate operator
    actions; the storage play never powers on a host.
-2. Inspect the H740P, both exact drives, all existing virtual volumes and
-   foreign state. Missing capacity/media/protocol requires physical
+2. Inspect the H740P, all profile-selected drives, all existing virtual volumes
+   and foreign state. Missing capacity/media/protocol requires physical
    identification; conflicting type/capacity stops the cutover. Require
    `Immediate` in the Volumes collection's advertised apply-time support.
-3. Preserve an existing exact matching volume, whether previously tracked or
-   unmanaged. Name alone is insufficient: verify actual RAID0, both exact
-   members, full capacity, encryption and all cache policies. Ansible needs no
-   Tofu import and performs no write when that complete policy already matches.
-   Legacy `VolumeType=NonRedundant` is accepted only when `RAIDType` is absent,
-   never when `RAIDType` conflicts.
+3. Preserve existing exact matching profile volumes, whether previously tracked
+   or unmanaged (`0-of-2`, `1-of-2`, or `2-of-2` on `converged_3ssd`; `0-of-1`
+   or `1-of-1` on `elastic_1ssd`). Name alone is insufficient: verify actual
+   RAID0, exact bay members, expected capacity bounds, encryption and all cache
+   policies. Ansible needs no Tofu import and performs no write for any volume
+   whose complete policy already matches. Legacy `VolumeType=NonRedundant` is
+   accepted only when `RAIDType` is absent, never when `RAIDType` conflicts.
 4. Any other layout or topology drift stops the play. Classify legacy ownership
    using the newest private encrypted records before considering deletion;
    never clear a controller around a volume selected for preservation.
@@ -654,13 +675,14 @@ bay IDs and fresh drive documents establish identity; do not synthesize a
 `Storage/Drives/...` URL when firmware advertises controller-scoped paths.
 
 Creation rechecks current identity, controller, drives, volumes, apply-time
-capability and pending work immediately before POSTing to the advertised
-Volumes collection. Only an empty controller with both selected disks
-Ready/nonforeign is eligible. The [Dell pre-17G request][dell-volume-create]
-uses top-level `Drives` only. The OpenManage volume module added an empty
-`Links.Drives` alongside that list, so the play now sends the exact R640 JSON
-body directly. It requires HTTP 202 with a new Dell job ID and verifies that job
-as realtime/no-reboot.
+capability and pending work immediately before each single-volume POST to the
+advertised Volumes collection. Present profile volumes must have `Online`
+member disks while missing profile volumes must have `Ready`/nonforeign disks.
+The [Dell pre-17G request][dell-volume-create] uses top-level `Drives` only.
+The OpenManage volume module added an empty `Links.Drives` alongside that list,
+so the play sends each exact R640 JSON body directly, sequentially waiting for
+each HTTP 202 Dell job ID as a `RealTimeNoRebootConfiguration` job and freshly
+rediscovering before advancing to the next volume.
 
 There is no automatic retry, deletion or replacement branch. A failed or
 timed-out request requires inspection of the actual topology and jobs before

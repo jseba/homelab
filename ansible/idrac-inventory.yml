@@ -17,34 +17,12 @@ all:
           idrac_boot_nic: NIC.Integrated.1-1-1
           idrac_boot_allow_diskless: true
           idrac_system_uuid: 4c4c4544-0047-3010-805a-b4c04f4a3933
-        idrac-1VNN543:
-          ansible_host: 172.16.6.36
-          idrac_mac: f4:02:70:db:3e:44
-          idrac_model: R640
-          idrac_validate_certs: false
-          idrac_boot_mac: ec:0d:9a:9f:de:70
-          idrac_system_uuid: 4c4c4544-0056-4e10-804e-b1c04f353433
-        idrac-B6JKZC3:
-          ansible_host: 172.16.8.227
-          idrac_mac: 70:b5:e8:eb:e1:1e
-          idrac_model: R640
-          idrac_validate_certs: false
-          idrac_boot_mac: ec:0d:9a:a4:97:2a
-          idrac_system_uuid: 4c4c4544-0036-4a10-804b-c2c04f5a4333
-        idrac-7BM0G73:
-          ansible_host: 172.16.1.74
-          idrac_mac: 70:b5:e8:e2:3a:f4
-          idrac_model: R640
-          idrac_validate_certs: false
-          idrac_boot_mac: ec:0d:9a:9f:f8:a0
-          idrac_system_uuid: 4c4c4544-0042-4d10-8030-b7c04f473733
-        idrac-C0VTH63:
-          ansible_host: 172.16.12.52
-          idrac_mac: 2c:ea:7f:f3:db:c8
-          idrac_model: R640
-          idrac_validate_certs: false
-          idrac_boot_mac: ec:0d:9a:9f:de:38
-          idrac_system_uuid: 4c4c4544-0030-5610-8054-c3c04f483633
+          rack_u: 9
+          rack_height_u: 2
+          k8s_hostname: khdd01
+          k8s_mgmt_ipv4: 172.16.80.9
+          k8s_storage_vlan_ipv4: 192.168.240.8
+          k8s_arista_port: Ethernet26
         idrac-2F4CVD3:
           ansible_host: 172.16.7.138
           idrac_mac: cc:48:3a:04:d2:1e
@@ -52,6 +30,51 @@ all:
           idrac_validate_certs: false
           idrac_boot_mac: ec:0d:9a:9f:f8:60
           idrac_system_uuid: 4c4c4544-0046-3410-8043-b2c04f564433
+          rack_u: 11
+          rack_height_u: 1
+          k8s_hostname: kew01
+          k8s_mgmt_ipv4: 172.16.80.4
+          k8s_storage_vlan_ipv4: 192.168.240.13
+          k8s_arista_port: Ethernet22
+        idrac-7BM0G73:
+          ansible_host: 172.16.1.74
+          idrac_mac: 70:b5:e8:e2:3a:f4
+          idrac_model: R640
+          idrac_validate_certs: false
+          idrac_boot_mac: ec:0d:9a:9f:f8:a0
+          idrac_system_uuid: 4c4c4544-0042-4d10-8030-b7c04f473733
+          rack_u: 12
+          rack_height_u: 1
+          k8s_hostname: kcp01
+          k8s_mgmt_ipv4: 172.16.80.1
+          k8s_storage_vlan_ipv4: 192.168.240.9
+          k8s_arista_port: Ethernet27
+        idrac-B6JKZC3:
+          ansible_host: 172.16.8.227
+          idrac_mac: 70:b5:e8:eb:e1:1e
+          idrac_model: R640
+          idrac_validate_certs: false
+          idrac_boot_mac: ec:0d:9a:a4:97:2a
+          idrac_system_uuid: 4c4c4544-0036-4a10-804b-c2c04f5a4333
+          rack_u: 13
+          rack_height_u: 1
+          k8s_hostname: kew02
+          k8s_mgmt_ipv4: 172.16.80.5
+          k8s_storage_vlan_ipv4: 192.168.240.11
+          k8s_arista_port: Ethernet25
+        idrac-C0VTH63:
+          ansible_host: 172.16.12.52
+          idrac_mac: 2c:ea:7f:f3:db:c8
+          idrac_model: R640
+          idrac_validate_certs: false
+          idrac_boot_mac: ec:0d:9a:9f:de:38
+          idrac_system_uuid: 4c4c4544-0030-5610-8054-c3c04f483633
+          rack_u: 14
+          rack_height_u: 1
+          k8s_hostname: kcp02
+          k8s_mgmt_ipv4: 172.16.80.2
+          k8s_storage_vlan_ipv4: 192.168.240.12
+          k8s_arista_port: Ethernet23
         idrac-8WFD9T2:
           ansible_host: 172.16.14.142
           idrac_mac: 4c:d9:8f:24:da:50
@@ -59,6 +82,25 @@ all:
           idrac_validate_certs: false
           idrac_boot_mac: 98:03:9b:08:4c:7c
           idrac_system_uuid: 4c4c4544-0057-4610-8044-b8c04f395432
+          rack_u: 15
+          rack_height_u: 1
+          k8s_hostname: kew03
+          k8s_mgmt_ipv4: 172.16.80.6
+          k8s_storage_vlan_ipv4: 192.168.240.14
+          k8s_arista_port: Ethernet24
+        idrac-1VNN543:
+          ansible_host: 172.16.6.36
+          idrac_mac: f4:02:70:db:3e:44
+          idrac_model: R640
+          idrac_validate_certs: false
+          idrac_boot_mac: ec:0d:9a:9f:de:70
+          idrac_system_uuid: 4c4c4544-0056-4e10-804e-b1c04f353433
+          rack_u: 16
+          rack_height_u: 1
+          k8s_hostname: kcp03
+          k8s_mgmt_ipv4: 172.16.80.3
+          k8s_storage_vlan_ipv4: 192.168.240.7
+          k8s_arista_port: Ethernet28
         idrac-8ZP4N83:
           ansible_host: 172.16.13.204
           idrac_mac: 1c:72:1d:fe:32:80
@@ -68,27 +110,54 @@ all:
           idrac_boot_nic: NIC.Integrated.1-1-1
           idrac_boot_allow_diskless: true
           idrac_system_uuid: 4c4c4544-005a-5010-8034-b8c04f4e3833
+          rack_u: 17
+          rack_height_u: 2
+          k8s_hostname: kssd01
+          k8s_mgmt_ipv4: 172.16.80.8
+          k8s_storage_vlan_ipv4: 192.168.240.10
+          k8s_arista_port: Ethernet21
       children:
+        k8s_cp:
+          vars:
+            idrac_storage_profile: converged_3ssd
+          hosts:
+            idrac-7BM0G73: {}
+            idrac-C0VTH63: {}
+            idrac-1VNN543: {}
+        k8s_worker_elastic:
+          vars:
+            idrac_storage_profile: elastic_1ssd
+            # Scoped power-only BMC account for cluster-autoscaler Redfish control;
+            # never provisioned on converged control planes or storage R740xds.
+            idrac_users:
+              autoscaler:
+                state: present
+                privilege: Operator
+                enabled: true
+          hosts:
+            idrac-2F4CVD3: {}
+            idrac-B6JKZC3: {}
+            idrac-8WFD9T2: {}
+        k8s_storage_ssd:
+          hosts:
+            idrac-8ZP4N83: {}
+        k8s_storage_hdd:
+          hosts:
+            idrac-4G0ZJ93: {}
         idrac_r640:
           vars:
             idrac_boot_nic: NIC.Integrated.1-1-1
             idrac_boot_allow_diskless: true
-          hosts:
-            idrac-1VNN543: {}
-            idrac-B6JKZC3: {}
-            idrac-7BM0G73: {}
-            idrac-C0VTH63: {}
-            idrac-8WFD9T2: {}
-            idrac-2F4CVD3: {}
+          children:
+            k8s_cp: {}
+            k8s_worker_elastic: {}
         idrac_boot_settings:
           children:
             idrac_r640: {}
-          hosts:
-            idrac-8ZP4N83: {}
-            idrac-4G0ZJ93: {}
+            k8s_storage_ssd: {}
+            k8s_storage_hdd: {}
         idrac_talos_enrollment:
           children:
             idrac_r640: {}
-          hosts:
-            idrac-8ZP4N83: {}
-            idrac-4G0ZJ93: {}
+            k8s_storage_ssd: {}
+            k8s_storage_hdd: {}

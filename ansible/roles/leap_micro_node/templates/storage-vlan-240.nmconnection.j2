@@ -1,0 +1,24 @@
+# Managed by Ansible (roles/leap_micro_node).
+[connection]
+id=storage-vlan-{{ leap_micro_storage_vlan_id }}
+type=vlan
+interface-name={{ storage_vlan_interface }}
+autoconnect=true
+
+[vlan]
+flags=1
+id={{ leap_micro_storage_vlan_id }}
+parent={{ uplink_interface }}
+
+[ethernet]
+mtu={{ leap_micro_storage_vlan_mtu }}
+
+[ipv4]
+method=manual
+address1={{ storage_vlan_ipv4 }}/{{ leap_micro_storage_vlan_prefix }}
+never-default=true
+ignore-auto-dns=true
+may-fail=false
+
+[ipv6]
+method=disabled

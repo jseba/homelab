@@ -1,0 +1,8 @@
+# Managed by Ansible (roles/leap_micro_node).
+[Match]
+Driver=mlx5_core
+Path={{ leap_micro_r640_mlx5_pci_paths | join(' ') }}
+MACAddress={{ boot_mac | lower }}
+
+[Link]
+Name={{ uplink_interface }}

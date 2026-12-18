@@ -1,0 +1,117 @@
+---
+- name: Configure Kubernetes kernel module autoloading
+  ansible.builtin.template:
+    src: modules-k8s.conf.j2
+    dest: /etc/modules-load.d/k8s.conf
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Configure Kubernetes networking sysctl baseline
+  ansible.builtin.template:
+    src: 99-k8s-sysctl.conf.j2
+    dest: /etc/sysctl.d/99-k8s.conf
+    owner: root
+    group: root
+    mode: "0644"
+  register: leap_micro_k8s_sysctl
+
+- name: Apply sysctl settings when changed
+  ansible.builtin.command:
+    argv: [sysctl, --system]
+  when:
+    - not ansible_check_mode
+    - leap_micro_k8s_sysctl.changed
+  changed_when: true
+
+- name: Enforce SELinux Enforcing mode persistently in /etc/selinux/config
+  ansible.builtin.lineinfile:
+    path: /etc/selinux/config
+    regexp: '^SELINUX='
+    line: 'SELINUX=enforcing'
+    create: true
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Ensure BPF filesystem mount unit is enabled and active for Cilium
+  ansible.builtin.systemd_service:
+    name: sys-fs-bpf.mount
+    enabled: true
+    state: started
+
+- name: Ensure /etc/containerd directory exists
+  ansible.builtin.file:
+    path: /etc/containerd
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Configure containerd 1.7 with SystemdCgroup, SELinux, and overlayfs snapshotter
+  ansible.builtin.template:
+    src: containerd-config.toml.j2
+    dest: /etc/containerd/config.toml
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart containerd
+
+- name: Ensure containerd service is enabled
+  ansible.builtin.systemd_service:
+    name: containerd.service
+    enabled: true
+
+- name: Pre-create Btrfs nodatacow host directories for etcd and Vector logs
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop: "{{ leap_micro_nocow_dirs }}"
+
+- name: Inspect Btrfs NOCOW (+C) attribute on host state directories
+  ansible.builtin.command:
+    argv: [lsattr, -d, "{{ item.path }}"]
+  register: leap_micro_lsattr
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  loop: "{{ leap_micro_nocow_dirs }}"
+
+- name: Set Btrfs nodatacow (+C) attribute on host state directories
+  ansible.builtin.command:
+    argv: [chattr, +C, "{{ item.item.path }}"]
+  when:
+    - item.rc == 0
+    - "'C' not in (item.stdout.split()[0] | default(''))"
+  changed_when: true
+  loop: "{{ leap_micro_lsattr.results }}"
+
+- name: Inspect persistent SELinux container_file_t file-context rules
+  ansible.builtin.command:
+    argv: [semanage, fcontext, -l, -C]
+  register: leap_micro_semanage_local
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Register persistent SELinux container_file_t rules for host state directories
+  ansible.builtin.command:
+    argv: [semanage, fcontext, -a, -t, container_file_t, "{{ item.path }}(/.*)?"]
+  when:
+    - leap_micro_semanage_local.rc == 0
+    - (item.path ~ '(/.*)?') not in leap_micro_semanage_local.stdout
+  register: leap_micro_semanage_added
+  changed_when: true
+  loop: "{{ leap_micro_nocow_dirs }}"
+
+- name: Apply SELinux file contexts to host state directories
+  ansible.builtin.command:
+    argv: [restorecon, -RF, "{{ item.path }}"]
+  when:
+    - not ansible_check_mode
+    - leap_micro_semanage_local.rc == 0
+  changed_when: false
+  loop: "{{ leap_micro_nocow_dirs }}"

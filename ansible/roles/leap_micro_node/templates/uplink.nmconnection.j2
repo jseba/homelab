@@ -1,0 +1,18 @@
+# Managed by Ansible (roles/leap_micro_node).
+[connection]
+id=uplink
+type=ethernet
+interface-name={{ uplink_interface }}
+autoconnect=true
+
+[ethernet]
+mac-address={{ boot_mac | upper }}
+
+[ipv4]
+method=auto
+dhcp-client-id=mac
+route-metric=1024
+may-fail=false
+
+[ipv6]
+method=disabled

@@ -1,0 +1,114 @@
+---
+- name: Set persistent static hostname
+  ansible.builtin.hostname:
+    name: "{{ inventory_hostname }}"
+
+- name: Ensure systemd network link directory exists on R640 nodes
+  ansible.builtin.file:
+    path: /etc/systemd/network
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: uplink_interface == 'r640-uplink'
+
+- name: Install deterministic mlx5_core uplink link rule on R640 nodes
+  ansible.builtin.template:
+    src: 10-r640-uplink.link.j2
+    dest: /etc/systemd/network/10-r640-uplink.link
+    owner: root
+    group: root
+    mode: "0644"
+  when: uplink_interface == 'r640-uplink'
+
+- name: Ensure NetworkManager conf.d and system-connections directories exist
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: /etc/NetworkManager/conf.d, mode: "0755" }
+    - { path: /etc/NetworkManager/system-connections, mode: "0700" }
+
+- name: Configure NetworkManager to leave Cilium datapath interfaces unmanaged
+  ansible.builtin.template:
+    src: 99-cilium.conf.j2
+    dest: /etc/NetworkManager/conf.d/99-cilium.conf
+    owner: root
+    group: root
+    mode: "0644"
+  register: leap_micro_nm_cilium_conf
+
+- name: Configure primary DHCPv4 uplink NetworkManager keyfile
+  ansible.builtin.template:
+    src: uplink.nmconnection.j2
+    dest: /etc/NetworkManager/system-connections/uplink.nmconnection
+    owner: root
+    group: root
+    mode: "0600"
+  register: leap_micro_nm_uplink
+
+- name: Configure isolated static VLAN 240 storage NetworkManager keyfile
+  ansible.builtin.template:
+    src: storage-vlan-240.nmconnection.j2
+    dest: /etc/NetworkManager/system-connections/storage-vlan-240.nmconnection
+    owner: root
+    group: root
+    mode: "0600"
+  register: leap_micro_nm_vlan240
+
+- name: Reload NetworkManager after configuration changes
+  ansible.builtin.command:
+    argv: [nmcli, general, reload]
+  when:
+    - not ansible_check_mode
+    - leap_micro_nm_cilium_conf.changed or leap_micro_nm_uplink.changed or leap_micro_nm_vlan240.changed
+  changed_when: true
+
+- name: Activate isolated VLAN 240 storage connection when updated
+  ansible.builtin.command:
+    argv: [nmcli, connection, up, storage-vlan-240]
+  when:
+    - not ansible_check_mode
+    - leap_micro_nm_vlan240.changed
+  changed_when: true
+
+- name: Ensure NetworkManager-wait-online.service is enabled
+  ansible.builtin.systemd_service:
+    name: NetworkManager-wait-online.service
+    enabled: true
+
+- name: Ensure kubelet.service systemd drop-in directory exists
+  ansible.builtin.file:
+    path: /etc/systemd/system/kubelet.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Order kubelet after NetworkManager-wait-online so VLAN 240 exists before Cilium starts
+  ansible.builtin.template:
+    src: kubelet-network-ordering.conf.j2
+    dest: /etc/systemd/system/kubelet.service.d/10-network-ordering.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd daemon
+
+- name: Check whether firewalld unit exists on host
+  ansible.builtin.command:
+    argv: [systemctl, list-unit-files, firewalld.service, --no-legend]
+  register: leap_micro_firewalld_unit
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Disable and mask firewalld so Cilium eBPF is the sole packet filter
+  ansible.builtin.systemd_service:
+    name: firewalld.service
+    state: stopped
+    enabled: false
+    masked: true
+  when: "'firewalld.service' in leap_micro_firewalld_unit.stdout"

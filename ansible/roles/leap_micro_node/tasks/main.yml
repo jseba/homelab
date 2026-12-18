@@ -1,0 +1,20 @@
+---
+- name: Validate Leap Micro 6.2 node inventory contracts
+  ansible.builtin.include_tasks: validate.yml
+  tags: [always]
+
+- name: Configure deterministic networking, VLAN 240, Cilium unmanaged devices, and kubelet ordering
+  ansible.builtin.include_tasks: network.yml
+  tags: [leap_micro_network]
+
+- name: Configure containerd, BPF mount, Btrfs nodatacow directories, and SELinux Enforcing contexts
+  ansible.builtin.include_tasks: runtime_selinux.yml
+  tags: [leap_micro_runtime]
+
+- name: Configure kured transactional updates, dual-ESP sync, and health-checker rollback plugin
+  ansible.builtin.include_tasks: updates_and_health.yml
+  tags: [leap_micro_health]
+
+- name: Manage transactional packages, DRBD 9.1 module policy, and Kubernetes zypper locks
+  ansible.builtin.include_tasks: packages_and_modules.yml
+  tags: [leap_micro_packages]

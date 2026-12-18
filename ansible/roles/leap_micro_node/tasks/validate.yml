@@ -1,0 +1,16 @@
+---
+- name: Validate Leap Micro host networking, storage VLAN, and policy contracts
+  ansible.builtin.assert:
+    that:
+      - inventory_hostname is match('^[a-z0-9][a-z0-9-]{0,62}\\Z')
+      - boot_mac is match('^[0-9A-Fa-f][02468aAcCeE](:[0-9A-Fa-f]{2}){5}\\Z')
+      - uplink_interface is match('^[a-z0-9][a-z0-9_-]{0,14}\\Z')
+      - storage_vlan_interface in ['eno1np0.240', 'ens6f1np1.240']
+      - storage_vlan_ipv4 is match('^192\\.168\\.240\\.(?:[1-9]|1[0-4])\\Z')
+      - leap_micro_storage_vlan_id == 240
+      - leap_micro_storage_vlan_prefix == 28
+      - leap_micro_storage_vlan_mtu == 1500
+      - leap_micro_reboot_method == 'kured'
+      - leap_micro_drbd_usermode_helper == 'disabled'
+      - leap_micro_k8s_minor_version is match('^[0-9]+\\.[0-9]+\\Z')
+    fail_msg: "Host {{ inventory_hostname }} failed leap_micro_node contract validation."

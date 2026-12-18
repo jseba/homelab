@@ -1,0 +1,25 @@
+#!/bin/bash
+# Managed by Ansible (roles/leap_micro_node).
+# Keep the secondary independent FAT32 ESP synchronized with /boot/efi on R740xd mirrors.
+set -euo pipefail
+
+SRC_EFI="${EFI_SYNC_SRC:-/boot/efi}"
+DST_EFI="${EFI_SYNC_DST:-/boot/efi-backup}"
+
+if ! mountpoint -q "${SRC_EFI}"; then
+  echo "[efi-backup-sync] ERROR: primary ESP ${SRC_EFI} is not mounted" >&2
+  exit 1
+fi
+
+if ! mountpoint -q "${DST_EFI}"; then
+  echo "[efi-backup-sync] WARNING: backup ESP ${DST_EFI} is not mounted; skipping sync (degraded mirror)" >&2
+  exit 0
+fi
+
+if command -v rsync >/dev/null 2>&1; then
+  rsync -rlt --delete --no-owner --no-group --no-perms "${SRC_EFI}/" "${DST_EFI}/"
+else
+  find "${DST_EFI}" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+  cp -r --no-preserve=mode,ownership "${SRC_EFI}/." "${DST_EFI}/"
+fi
+sync

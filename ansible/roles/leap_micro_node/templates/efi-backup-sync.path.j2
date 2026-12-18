@@ -1,0 +1,10 @@
+# Managed by Ansible (roles/leap_micro_node).
+[Unit]
+Description=Watch /boot/efi for bootloader updates to mirror into /boot/efi-backup
+
+[Path]
+PathChanged=/boot/efi/EFI
+Unit=efi-backup-sync.service
+
+[Install]
+WantedBy=multi-user.target

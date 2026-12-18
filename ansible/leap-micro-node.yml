@@ -1,0 +1,10 @@
+---
+- name: Converge openSUSE Leap Micro 6.2 Day-2 OS baseline across Kubernetes nodes
+  hosts: k8s_nodes
+  become: true
+  gather_facts: true
+  serial: 1
+  any_errors_fatal: true
+  roles:
+    - role: leap_micro_node
+      tags: [leap_micro_node]

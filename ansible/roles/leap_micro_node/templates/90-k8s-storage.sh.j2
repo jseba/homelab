@@ -1,0 +1,89 @@
+#!/bin/bash
+# Managed by Ansible (roles/leap_micro_node).
+# openSUSE health-checker plugin validating DRBD 9.1, VLAN 240, and OpenZFS pool health on boot.
+set -euo pipefail
+
+SYSFS_ROOT="${HEALTH_CHECKER_SYSFS_ROOT:-/sys}"
+ZPOOL_CACHE="${HEALTH_CHECKER_ZPOOL_CACHE:-/etc/zfs/zpool.cache}"
+VLAN_IFACE="{{ storage_vlan_interface }}"
+VLAN_CIDR="{{ storage_vlan_ipv4 }}/{{ leap_micro_storage_vlan_prefix }}"
+EXPECTED_HELPER="{{ leap_micro_drbd_usermode_helper }}"
+ZFS_POOLS=({% for pool in leap_micro_health_checker_zfs_pools %}"{{ pool }}"{% if not loop.last %} {% endif %}{% endfor %})
+
+check_drbd() {
+  local helper_path="${SYSFS_ROOT}/module/drbd/parameters/usermode_helper"
+  local tcp_mod="${SYSFS_ROOT}/module/drbd_transport_tcp"
+
+  if [ ! -r "${helper_path}" ]; then
+    echo "[90-k8s-storage] ERROR: drbd kernel module not loaded (${helper_path} missing)" >&2
+    return 1
+  fi
+  local actual_helper
+  actual_helper="$(tr -d '[:space:]' < "${helper_path}")"
+  if [ "${actual_helper}" != "${EXPECTED_HELPER}" ]; then
+    echo "[90-k8s-storage] ERROR: drbd usermode_helper=${actual_helper}, expected ${EXPECTED_HELPER}" >&2
+    return 1
+  fi
+  if [ ! -d "${tcp_mod}" ]; then
+    echo "[90-k8s-storage] ERROR: drbd_transport_tcp kernel module not loaded (${tcp_mod} missing)" >&2
+    return 1
+  fi
+}
+
+check_vlan() {
+  if ! ip -4 -o addr show dev "${VLAN_IFACE}" 2>/dev/null | grep -Fq " ${VLAN_CIDR}"; then
+    echo "[90-k8s-storage] ERROR: VLAN 240 interface ${VLAN_IFACE} missing expected address ${VLAN_CIDR}" >&2
+    return 1
+  fi
+}
+
+check_zfs() {
+  if [ "{% raw %}${#ZFS_POOLS[@]}{% endraw %}" -eq 0 ]; then
+    return 0
+  fi
+  # Before zfs_storage initializes pools on initial bring-up, skip ZFS checks cleanly.
+  if [ ! -f "${ZPOOL_CACHE}" ]; then
+    return 0
+  fi
+  if [ ! -d "${SYSFS_ROOT}/module/zfs" ]; then
+    echo "[90-k8s-storage] ERROR: zfs kernel module failed to load while ${ZPOOL_CACHE} is present" >&2
+    return 1
+  fi
+  local pool health
+  for pool in "${ZFS_POOLS[@]}"; do
+    health="$(zpool list -H -o health "${pool}" 2>/dev/null || true)"
+    case "${health}" in
+      ONLINE|DEGRADED)
+        ;;
+      *)
+        echo "[90-k8s-storage] ERROR: ZFS pool ${pool} unhealthy or missing (health=${health:-missing})" >&2
+        return 1
+        ;;
+    esac
+  done
+}
+
+run_checks() {
+  check_drbd
+  check_vlan
+  check_zfs
+}
+
+stop_services() {
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl stop kubelet.service 2>/dev/null || true
+  fi
+}
+
+case "${1:-}" in
+  check)
+    run_checks
+    ;;
+  stop)
+    stop_services
+    ;;
+  *)
+    echo "Usage: $0 {check|stop}" >&2
+    exit 1
+    ;;
+esac

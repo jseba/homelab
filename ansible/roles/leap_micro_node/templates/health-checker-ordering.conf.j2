@@ -1,0 +1,4 @@
+# Managed by Ansible (roles/leap_micro_node).
+[Unit]
+After=systemd-modules-load.service NetworkManager-wait-online.service{% if (leap_micro_health_checker_zfs_pools | length) > 0 %} zfs-import-cache.service zfs-mount.service{% endif %}
+

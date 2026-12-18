@@ -1,0 +1,75 @@
+---
+- name: Configure official upstream Kubernetes RPM repository (pkgs.k8s.io)
+  ansible.builtin.template:
+    src: kubernetes.repo.j2
+    dest: /etc/zypp/repos.d/kubernetes.repo
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Configure DRBD 9.1 kernel module parameter (usermode_helper=disabled)
+  ansible.builtin.template:
+    src: modprobe-drbd.conf.j2
+    dest: /etc/modprobe.d/drbd.conf
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Configure DRBD 9.1 and drbd_transport_tcp boot-time module autoloading
+  ansible.builtin.template:
+    src: modules-drbd.conf.j2
+    dest: /etc/modules-load.d/drbd.conf
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Inspect installed required Leap Micro and Kubernetes RPMs
+  ansible.builtin.command:
+    argv: [rpm, -q, "{{ item }}"]
+  register: leap_micro_rpm_check
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  loop: "{{ leap_micro_base_packages + leap_micro_k8s_packages }}"
+
+- name: Compute list of missing transactional RPMs
+  ansible.builtin.set_fact:
+    leap_micro_missing_packages: >-
+      {{ leap_micro_rpm_check.results
+         | selectattr('rc', 'ne', 0)
+         | map(attribute='item')
+         | list }}
+
+- name: Install missing Leap Micro and Kubernetes RPMs in one transactional-update snapshot
+  ansible.builtin.command:
+    argv: >-
+      {{ ['transactional-update', '--non-interactive', '--continue', 'run',
+          'zypper', '--non-interactive', '--gpg-auto-import-keys', 'install']
+         + leap_micro_missing_packages }}
+  when: leap_micro_missing_packages | length > 0
+  changed_when: true
+
+- name: Inspect active zypper package locks
+  ansible.builtin.command:
+    argv: [zypper, --non-interactive, locks]
+  register: leap_micro_zypper_locks
+  changed_when: false
+  check_mode: false
+
+- name: Lock Kubernetes RPMs against unintended OS patch upgrades
+  ansible.builtin.command:
+    argv: [zypper, --non-interactive, addlock, "{{ item }}"]
+  when:
+    - not (leap_micro_k8s_allow_upgrade | bool)
+    - item not in leap_micro_zypper_locks.stdout
+  changed_when: true
+  loop: "{{ leap_micro_k8s_packages }}"
+
+- name: Unlock Kubernetes RPMs only during explicit upgrade runs
+  ansible.builtin.command:
+    argv: [zypper, --non-interactive, removelock, "{{ item }}"]
+  when:
+    - leap_micro_k8s_allow_upgrade | bool
+    - item in leap_micro_zypper_locks.stdout
+  changed_when: true
+  loop: "{{ leap_micro_k8s_packages }}"

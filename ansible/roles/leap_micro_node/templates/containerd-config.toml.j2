@@ -1,0 +1,15 @@
+# Managed by Ansible (roles/leap_micro_node).
+# containerd 1.7.x (openSUSE Leap Micro 6.2) CRI baseline for upstream kubeadm.
+version = 2
+
+[plugins."io.containerd.grpc.v1.cri"]
+  enable_selinux = true
+
+[plugins."io.containerd.grpc.v1.cri".containerd]
+  snapshotter = "overlayfs"
+
+[plugins."io.containerd.grpc.v1.cri".containerd.runtimes.runc]
+  runtime_type = "io.containerd.runc.v2"
+
+[plugins."io.containerd.grpc.v1.cri".containerd.runtimes.runc.options]
+  SystemdCgroup = true

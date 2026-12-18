@@ -1,0 +1,55 @@
+---
+- name: Render MAC-dispatched Leap Micro iPXE boot script
+  ansible.builtin.template:
+    src: boot.ipxe.j2
+    dest: "{{ leap_micro_http_root }}/boot.ipxe"
+    owner: root
+    group: wheel
+    mode: "0644"
+
+- name: Create per-UUID host directories under Leap Micro HTTP root
+  ansible.builtin.file:
+    path: "{{ leap_micro_hosts_dir }}/{{ hostvars[item].idrac_system_uuid | lower }}"
+    state: directory
+    owner: root
+    group: wheel
+    mode: "0755"
+  loop: "{{ groups[leap_micro_host_group] }}"
+
+- name: Render per-UUID Ignition JSON configurations
+  ansible.builtin.template:
+    src: ignition.json.j2
+    dest: "{{ leap_micro_hosts_dir }}/{{ hostvars[item].idrac_system_uuid | lower }}/config.ign"
+    owner: root
+    group: wheel
+    mode: "0644"
+  vars:
+    leap_micro_target_inventory_host: "{{ item }}"
+    leap_micro_target_host: "{{ hostvars[item] }}"
+  loop: "{{ groups[leap_micro_host_group] }}"
+
+- name: Render per-UUID Combustion first-boot scripts
+  ansible.builtin.template:
+    src: combustion.sh.j2
+    dest: "{{ leap_micro_hosts_dir }}/{{ hostvars[item].idrac_system_uuid | lower }}/combustion.sh"
+    owner: root
+    group: wheel
+    mode: "0644"
+  vars:
+    leap_micro_target_inventory_host: "{{ item }}"
+    leap_micro_target_host: "{{ hostvars[item] }}"
+  loop: "{{ groups[leap_micro_host_group] }}"
+
+- name: Discover existing per-UUID host directories for stale cleanup
+  ansible.builtin.find:
+    paths: "{{ leap_micro_hosts_dir }}"
+    file_type: directory
+    depth: 1
+  register: leap_micro_existing_host_dirs
+
+- name: Remove stale host directories not present in inventory
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: absent
+  loop: "{{ leap_micro_existing_host_dirs.files }}"
+  when: (item.path | basename) not in (groups[leap_micro_host_group] | map('extract', hostvars, 'idrac_system_uuid') | map('lower') | list)

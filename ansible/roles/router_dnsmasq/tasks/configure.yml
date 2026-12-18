@@ -97,6 +97,11 @@
         group: wheel
         mode: "0644"
 
+    - name: Stage Leap Micro 6.2 local HTTP boot media and per-UUID profiles when enabled
+      ansible.builtin.include_role:
+        name: router_leap_micro_boot
+      when: router_services_leap_micro_boot_enabled | default(false) | bool
+
     - name: Render dedicated HTTP loader server
       ansible.builtin.template:
         src: httpboot-nginx.conf.j2
@@ -132,6 +137,19 @@
         router_services_pxe_http_probe.status | default(0) != 200 or
         router_services_pxe_http_probe.content_type | default('') != 'application/octet-stream' or
         router_services_pxe_http_probe.content_length | default(0) | int <= 0
+
+    - name: Prove local Leap Micro iPXE script availability before advertising boot
+      ansible.builtin.uri:
+        url: "http://{{ router_jail_dnsmasq_ipv4 }}{{ leap_micro_http_prefix }}/boot.ipxe"
+        method: HEAD
+        follow_redirects: none
+        use_proxy: false
+        status_code: 200
+      register: router_services_leap_micro_http_probe
+      failed_when: >-
+        router_services_leap_micro_http_probe.status | default(0) != 200 or
+        router_services_leap_micro_http_probe.content_length | default(0) | int <= 0
+      when: router_services_leap_micro_boot_enabled | default(false) | bool
 
 - name: Render dnsmasq configuration into jail
   ansible.builtin.template:

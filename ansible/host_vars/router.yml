@@ -21,10 +21,13 @@ router_services_dhcp_domain: int.jseba.dev
 # Keep disabled until working IPv6 routes and the advertised router are verified.
 router_services_ipv6_ra_enabled: false
 
-# Only allowlisted host NICs receive the shared Talos boot image.
+# Only allowlisted host NICs receive UEFI HTTP -> iPXE boot advertisements.
+# Keep router_services_leap_micro_boot_enabled false until Milestone 3 cutover.
 router_services_pxe_enabled: true
+router_services_leap_micro_boot_enabled: false
 router_services_pxe_client_macs: "{{ groups.get('idrac_talos_enrollment', []) | map('extract', hostvars, 'idrac_boot_mac') | list }}"
-router_services_pxe_ipxe_boot_url: https://pxe.factory.talos.dev/pxe/043f551f3cfc66b6751965f1639c940ddee5c63ea1b067f242e441d1d7d0508b/1.14.6/metal-amd64
+router_services_pxe_talos_ipxe_boot_url: https://pxe.factory.talos.dev/pxe/043f551f3cfc66b6751965f1639c940ddee5c63ea1b067f242e441d1d7d0508b/1.14.6/metal-amd64
+router_services_pxe_ipxe_boot_url: "{{ (router_services_leap_micro_boot_enabled | bool) | ternary('http://' ~ router_jail_dnsmasq_ipv4 ~ '/leap-micro/boot.ipxe', router_services_pxe_talos_ipxe_boot_url) }}"
 
 # Router self identity (source noregrecords=0 registered the router's own
 # hostname; A + AAAA + PTR via dnsmasq host-record).

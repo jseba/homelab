@@ -1,0 +1,27 @@
+---
+# Opt-in Leap Micro 6.2 local IPv4 HTTP boot staging inside the dnsmasq jail.
+# Keep false until Milestone 3 cutover so active Talos enrollment stays intact.
+router_services_leap_micro_boot_enabled: false
+
+leap_micro_version: "6.2"
+leap_micro_image_flavor: "Default-SelfInstall"
+leap_micro_build: "Build12.9"
+leap_micro_install_tar_name: >-
+  openSUSE-Leap-Micro.x86_64-{{ leap_micro_version }}-{{ leap_micro_image_flavor }}-{{ leap_micro_build }}.install.tar
+leap_micro_install_tar_url: >-
+  https://download.opensuse.org/distribution/leap-micro/{{ leap_micro_version }}/appliances/{{ leap_micro_install_tar_name }}
+leap_micro_install_tar_checksum: "sha256:e7075e87d1690b4c2a5dc1b359adddb571c410a67f3e143fa3da30d1f8ac7fde"
+
+leap_micro_http_prefix: /leap-micro
+leap_micro_cache_dir: /var/cache/leap-micro
+leap_micro_host_group: idrac_talos_enrollment
+
+leap_micro_ssh_user: ansible
+leap_micro_ssh_public_key_path: "{{ bootstrap_private_key_path | default(lookup('ansible.builtin.env', 'HOME') ~ '/.ssh/ansible@ops.jseba.dev') }}.pub"
+leap_micro_ssh_public_key: ""
+
+leap_micro_r640_mlx5_pci_paths:
+  - pci-0000:19:00.0*
+  - pci-0000:1a:00.0*
+
+leap_micro_console_args: "console=tty0 console=ttyS0,115200n8"

@@ -1,0 +1,61 @@
+{% set h = leap_micro_target_host %}
+{% set hostname_content = h.k8s_hostname ~ '\n' %}
+{% set sudoers_content = leap_micro_ssh_user ~ ' ALL=(ALL) NOPASSWD: ALL\n' %}
+{% set link_content = '[Match]\nDriver=mlx5_core\nPath=' ~ (leap_micro_r640_mlx5_pci_paths | join(' ')) ~ '\nMACAddress=' ~ (h.idrac_boot_mac | lower) ~ '\n\n[Link]\nName=' ~ h.k8s_boot_uplink_interface ~ '\n' %}
+{% set nm_content = '[connection]\nid=uplink\ntype=ethernet\ninterface-name=' ~ h.k8s_boot_uplink_interface ~ '\nautoconnect=true\n\n[ethernet]\nmac-address=' ~ (h.idrac_boot_mac | upper) ~ '\n\n[ipv4]\nmethod=auto\ndhcp-client-id=mac\nroute-metric=1024\nmay-fail=false\n\n[ipv6]\nmethod=disabled\n' %}
+{% set files = [
+  {
+    'path': '/etc/hostname',
+    'mode': 420,
+    'overwrite': true,
+    'contents': {
+      'source': 'data:text/plain;charset=utf-8;base64,' ~ (hostname_content | b64encode)
+    }
+  },
+  {
+    'path': '/etc/sudoers.d/' ~ leap_micro_ssh_user,
+    'mode': 288,
+    'overwrite': true,
+    'contents': {
+      'source': 'data:text/plain;charset=utf-8;base64,' ~ (sudoers_content | b64encode)
+    }
+  },
+  {
+    'path': '/etc/NetworkManager/system-connections/uplink.nmconnection',
+    'mode': 384,
+    'overwrite': true,
+    'contents': {
+      'source': 'data:text/plain;charset=utf-8;base64,' ~ (nm_content | b64encode)
+    }
+  }
+] %}
+{% if h.k8s_boot_uplink_interface == 'r640-uplink' %}
+{% set files = files + [
+  {
+    'path': '/etc/systemd/network/10-r640-uplink.link',
+    'mode': 420,
+    'overwrite': true,
+    'contents': {
+      'source': 'data:text/plain;charset=utf-8;base64,' ~ (link_content | b64encode)
+    }
+  }
+] %}
+{% endif %}
+{% set config = {
+  'ignition': {
+    'version': '3.4.0'
+  },
+  'passwd': {
+    'users': [
+      {
+        'name': leap_micro_ssh_user,
+        'groups': ['wheel'],
+        'sshAuthorizedKeys': [leap_micro_resolved_ssh_pubkey]
+      }
+    ]
+  },
+  'storage': {
+    'files': files
+  }
+} %}
+{{ config | to_nice_json(indent=2) }}

@@ -1,4 +1,4 @@
-# Managed by Ansible (roles/router_dnsmasq). Loader only; no join material.
+# Managed by Ansible (roles/router_dnsmasq). Read-only HTTP boot delivery; no secrets.
 user www;
 worker_processes 1;
 pid /var/run/nginx.pid;
@@ -24,6 +24,25 @@ http {
             if ($request_method !~ ^(GET|HEAD)$) { return 405; }
             try_files /ipxe.efi =404;
         }
+{% if router_services_leap_micro_boot_enabled | default(false) | bool %}
+
+        location = {{ leap_micro_http_prefix }}/boot.ipxe {
+            if ($request_method !~ ^(GET|HEAD)$) { return 405; }
+            default_type text/plain;
+            try_files {{ leap_micro_http_prefix }}/boot.ipxe =404;
+        }
+
+        location ~ ^{{ leap_micro_http_prefix }}/images/(vmlinuz|initrd|image\.xz|image\.md5)$ {
+            if ($request_method !~ ^(GET|HEAD)$) { return 405; }
+            try_files $uri =404;
+        }
+
+        location ~ ^{{ leap_micro_http_prefix }}/hosts/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/(config\.ign|combustion\.sh)$ {
+            if ($request_method !~ ^(GET|HEAD)$) { return 405; }
+            default_type text/plain;
+            try_files $uri =404;
+        }
+{% endif %}
 
         location / {
             return 404;

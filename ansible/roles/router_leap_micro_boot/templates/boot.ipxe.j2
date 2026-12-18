@@ -1,0 +1,38 @@
+#!ipxe
+# Managed by Ansible (roles/router_leap_micro_boot).
+# Fail-closed MAC-dispatched openSUSE Leap Micro {{ leap_micro_version }} ({{ leap_micro_image_flavor }} {{ leap_micro_build }}) netboot.
+
+set base http://{{ router_jail_dnsmasq_ipv4 }}{{ leap_micro_http_prefix }}
+
+echo Matching permanent boot NIC MAC ${mac} against allowlisted Kubernetes hosts...
+{% for inv_host in groups[leap_micro_host_group] | sort %}
+{% set h = hostvars[inv_host] %}
+iseq ${mac} {{ h.idrac_boot_mac | lower }} && goto host_{{ h.k8s_hostname }} ||
+{% endfor %}
+
+echo ERROR: Unrecognized boot NIC MAC ${mac}; refusing to wipe any local disk.
+exit 1
+
+{% for inv_host in groups[leap_micro_host_group] | sort %}
+{% set h = hostvars[inv_host] %}
+:host_{{ h.k8s_hostname }}
+echo Matched {{ h.k8s_hostname }} ({{ inv_host }}, U{{ h.rack_u }}, UUID {{ h.idrac_system_uuid | lower }})
+set host_uuid {{ h.idrac_system_uuid | lower }}
+{% if h.k8s_boot_disk_mode == 'btrfs_raid1' %}
+set disk_opts rd.kiwi.oem.installdevice={{ h.k8s_boot_disk_primary }}
+{% elif h.k8s_boot_disk_device is defined and (h.k8s_boot_disk_device | length > 0) %}
+set disk_opts rd.kiwi.oem.installdevice={{ h.k8s_boot_disk_device }}
+{% else %}
+set disk_opts rd.kiwi.oem.maxdisk={{ h.k8s_boot_disk_max_size }} rd.kiwi.oem.unattended=1
+{% endif %}
+goto boot_leap_micro
+
+{% endfor %}
+:boot_leap_micro
+initrd --name initrd ${base}/images/initrd || goto failed
+kernel ${base}/images/vmlinuz initrd=initrd rd.kiwi.install.pxe rd.kiwi.install.image=${base}/images/image.xz ${disk_opts} rd.kiwi.install.pass.bootparam rd.neednet=1 ip=dhcp ignition.config.url=${base}/hosts/${host_uuid}/config.ign combustion.url=${base}/hosts/${host_uuid}/combustion.sh {{ leap_micro_console_args }} || goto failed
+boot || goto failed
+
+:failed
+echo ERROR: Leap Micro {{ leap_micro_version }} boot failed for MAC ${mac}.
+exit 1

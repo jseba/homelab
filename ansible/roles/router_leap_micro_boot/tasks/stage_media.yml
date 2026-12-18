@@ -1,0 +1,93 @@
+---
+- name: Derive jail filesystem paths for Leap Micro boot assets
+  ansible.builtin.set_fact:
+    leap_micro_jail_root: "{{ router_bastille_root }}/jails/dnsmasq/root"
+    leap_micro_http_root: "{{ router_bastille_root }}/jails/dnsmasq/root{{ router_services_pxe_http_root }}{{ leap_micro_http_prefix }}"
+    leap_micro_images_dir: "{{ router_bastille_root }}/jails/dnsmasq/root{{ router_services_pxe_http_root }}{{ leap_micro_http_prefix }}/images"
+    leap_micro_hosts_dir: "{{ router_bastille_root }}/jails/dnsmasq/root{{ router_services_pxe_http_root }}{{ leap_micro_http_prefix }}/hosts"
+    leap_micro_cache_root: "{{ router_bastille_root }}/jails/dnsmasq/root{{ leap_micro_cache_dir }}"
+
+- name: Create Leap Micro cache and HTTP asset directories inside dnsmasq jail
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: wheel
+    mode: "0755"
+  loop:
+    - "{{ leap_micro_cache_root }}"
+    - "{{ leap_micro_http_root }}"
+    - "{{ leap_micro_images_dir }}"
+    - "{{ leap_micro_hosts_dir }}"
+
+- name: Download and SHA-256 verify pinned Leap Micro 6.2 Default-SelfInstall install.tar
+  ansible.builtin.get_url:
+    url: "{{ leap_micro_install_tar_url }}"
+    dest: "{{ leap_micro_cache_root }}/{{ leap_micro_install_tar_name }}"
+    checksum: "{{ leap_micro_install_tar_checksum }}"
+    validate_certs: true
+    owner: root
+    group: wheel
+    mode: "0644"
+
+- name: Check whether extracted Leap Micro media matches the pinned SHA-256 stamp
+  ansible.builtin.slurp:
+    src: "{{ leap_micro_images_dir }}/.verified-checksum"
+  register: leap_micro_stamp
+  failed_when: false
+
+- name: Unpack verified install.tar and publish normalized boot image filenames
+  when: (leap_micro_stamp.content | default('') | b64decode | trim) != leap_micro_install_tar_checksum
+  block:
+    - name: Reset staging directory for fresh extraction
+      ansible.builtin.file:
+        path: "{{ leap_micro_cache_root }}/extracted"
+        state: absent
+
+    - name: Create clean extraction staging directory
+      ansible.builtin.file:
+        path: "{{ leap_micro_cache_root }}/extracted"
+        state: directory
+        owner: root
+        group: wheel
+        mode: "0755"
+
+    - name: Extract verified Leap Micro install.tar
+      ansible.builtin.command:
+        argv:
+          - tar
+          - -xf
+          - "{{ leap_micro_cache_root }}/{{ leap_micro_install_tar_name }}"
+          - -C
+          - "{{ leap_micro_cache_root }}/extracted"
+      changed_when: true
+
+    - name: Verify extracted kernel, initrd, image.xz, and KIWI md5 sidecar
+      ansible.builtin.shell: |
+        set -eu
+        stage="{{ leap_micro_cache_root }}/extracted"
+        dest="{{ leap_micro_images_dir }}"
+        kernel=$(find "$stage" -type f -name '*.kernel')
+        initrd=$(find "$stage" -type f -name '*.initrd')
+        image=$(find "$stage" -type f -name '*.xz')
+        md5file=$(find "$stage" -type f -name '*.md5')
+        for var in "$kernel" "$initrd" "$image" "$md5file"; do
+          [ "$(printf '%s\n' "$var" | grep -c .)" -eq 1 ]
+        done
+        expected_md5=$(awk '{print $1}' "$md5file")
+        actual_md5=$(md5 -q "$image")
+        [ "$expected_md5" = "$actual_md5" ]
+        install -m 0644 -o root -g wheel "$kernel" "$dest/vmlinuz"
+        install -m 0644 -o root -g wheel "$initrd" "$dest/initrd"
+        install -m 0644 -o root -g wheel "$image" "$dest/image.xz"
+        printf '%s  image.xz\n' "$expected_md5" > "$dest/image.md5"
+        chmod 0644 "$dest/image.md5"
+      changed_when: true
+
+    - name: Record verified SHA-256 stamp after publishing extracted boot media
+      ansible.builtin.copy:
+        content: "{{ leap_micro_install_tar_checksum }}\n"
+        dest: "{{ leap_micro_images_dir }}/.verified-checksum"
+        owner: root
+        group: wheel
+        mode: "0644"

@@ -1,6 +1,6 @@
-# Kosmos
+# Glossary
 
-Kosmos manages infrastructure, including router configuration and Dell iDRAC settings.
+This repository manages homelab infrastructure, including FreeBSD router configuration, Arista switches, Dell iDRAC settings, and the bare-metal Kubernetes platform.
 
 ## Language
 
@@ -11,3 +11,20 @@ An iDRAC configuration job attributable to the current BIOS or persistent boot-o
 
 **Settings convergence**:
 The reviewed BIOS or persistent boot-order settings are active on the device, and no pending settings work remains, as shown by fresh observations. A successful job report alone does not prove convergence.
+
+### Cluster topology and GitOps
+
+**Converged control plane**:
+An always-on Dell PowerEdge R640 (`kcp01..03` at `U12`, `U14`, `U16`) running upstream `kubeadm` control-plane static pods (`kube-apiserver`, `etcd`, `kube-controller-manager`, `kube-scheduler`, `kube-vip` advertising `k8s.int.jseba.dev`) alongside general workloads and a physically separate `2×800 GB` RAID0 LINSTOR `lvmThin` pool, hardened by SELinux Enforcing, Pod Security Admission, and `hostPath` admission policies.
+
+**Elastic standby worker**:
+A pre-installed, pre-joined Dell PowerEdge R640 (`kew01..03` at `U11`, `U13`, `U15`) with a single `800 GB` OS/cache SSD and stateless `diskless` DRBD VLAN 240 connectivity, powered on and off via iDRAC9 Redfish by upstream `cluster-autoscaler` (`externalgrpc`) and pruned from Kubernetes `Node` inventory while powered `Off`.
+
+**Thermal buffer slot**:
+A powered-off 1U elastic standby worker interleaved vertically between always-on servers (`U11`, `U13`, `U15`) to prevent chassis-to-chassis heat conduction; `U11` (`kew01`) carries the lowest autoscaler wake priority to keep a cold 1U air gap directly above `U9–10`'s spinning HDDs (`khdd01`, pool `k8s-hdd-01`).
+
+**Layer-0 bootstrap**:
+The `k8s/bootstrap/` manifest tree permanently reconciled by Flux (`source-controller` + `kustomize-controller`) from the `kosmos-gitops` GCP Artifact Registry OCI artifact via keyless GCP Workload Identity Federation, sequencing cluster foundations (External Secrets, TLS issuers, Piraeus, OpenBao, LAN Gateway, `kured`, CloudNativePG operators, and Argo CD itself) so Argo CD never circularly self-manages its own dependencies.
+
+**Layer-1 workloads**:
+The `k8s/apps/` manifest tree reconciled by Argo CD from the `kosmos-gitops` OCI artifact once Layer-0 bootstrap is healthy, covering platform observability, CNPG database clusters, Authentik, Nautobot, SeaweedFS, `cluster-autoscaler`, and user applications, with `AppProject` boundaries denying write access to Layer-0 namespaces.

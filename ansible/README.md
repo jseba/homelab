@@ -70,19 +70,19 @@ password or serial login. Add future management roles after the baseline in
 `switch.yml`. The explicitly scoped bootstrap and recovery rotation entrypoints
 remain separate and reuse the relevant baseline checks.
 
-### Storage VLAN on workers
+### Storage VLAN on cluster nodes
 
 The opt-in `switch_vlans` role uses `switch_storage_vlan` from
 `switch-inventory.yml`. VLAN 240 (`DRBD_STORAGE`) on `arista-7050s`
-carries DRBD over TCP for all seven worker nodes: Ethernet21
-(`talos-yl7-iyo`), Ethernet22 (`talos-87f-5l9`), Ethernet23
-(`talos-h5q-d7w`), Ethernet24 (`talos-ckb-axc`), Ethernet25
-(`talos-x9q-80x`), Ethernet26 (`talos-ng8-g89`), and Ethernet27
-(`talos-nr3-a2u`). The `talos-rkz-x08`
-control plane stays off VLAN 240. The trunks retain untagged native VLAN 1
-and accept only VLANs 1 and 240. An EOS trunk group confines VLAN 240 to
-those ports, excluding inter-switch trunks even if they allow all VLANs.
-The role does not change the 7010T or add an SVI.
+carries DRBD over TCP across all eight Kubernetes bare-metal nodes:
+Ethernet21 (`kssd01`, `U17-18`), Ethernet22 (`kew01`, `U11`),
+Ethernet23 (`kcp02`, `U14`), Ethernet24 (`kew03`, `U15`),
+Ethernet25 (`kew02`, `U13`), Ethernet26 (`khdd01`, `U9-10`),
+Ethernet27 (`kcp01`, `U12`), and Ethernet28 (`kcp03`, `U16`).
+The trunks retain untagged native VLAN 1 and accept only VLANs 1 and 240.
+An EOS trunk group confines VLAN 240 to those ports, excluding inter-switch
+trunks even if they allow all VLANs. The role does not change the 7010T or
+add an SVI.
 
 Install the pinned collections beside the playbook so they take precedence
 over user-wide versions. Older `ansible.netcommon` imports

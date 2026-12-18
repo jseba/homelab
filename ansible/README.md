@@ -215,10 +215,17 @@ to `172.16.48.6` to fix a collision with `access`.
 
 ## Architecture
 
-### Kosmos workload Gateway address reservation
+### Kubernetes cluster and workload Gateway address reservation
+
+Within `172.16.80.0/24` on the `172.16.0.0/16` LAN, `172.16.80.1` through
+`172.16.80.6`, `172.16.80.8`, and `172.16.80.9` are staged as static DHCP/DNS
+reservations for the eight Kubernetes bare-metal nodes (`kcp01..03`,
+`kew01..03`, `kssd01`, `khdd01`), and `172.16.80.16` is staged as the static
+DNS `A` record (`k8s.int.jseba.dev`) for the `:6443` `kube-vip` control-plane
+VIP.
 
 Reserve `172.16.80.17` through `172.16.80.24` on the existing
-`172.16.0.0/16` LAN for Kosmos workload load balancers. The shared LAN
+`172.16.0.0/16` LAN for Kubernetes workload load balancers. The shared LAN
 Gateway uses `172.16.80.17`. Hold the other seven addresses for growth.
 Keep this range out of DHCP and other static assignments. The LAN mask
 remains `/16`.

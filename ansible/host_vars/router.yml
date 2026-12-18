@@ -53,9 +53,11 @@ router_services_active_ra_prefix: "{{ router_lan_ipv6 | regex_replace('::1$', ':
 # dnsmasq does not delegate downstream prefixes.
 
 # Source static DHCP reservations (parsed from OPNsense config.xml dhcpd/lan/
-# staticmap — 29 source entries), plus Dell iDRAC9 reservations. Applied in BOTH modes: production mode pins the
-# source IP; staging mode registers MAC+hostname only (name resolves from the
-# dynamically assigned lease, no production addresses on the stage LAN).
+# staticmap — 29 source entries), plus Dell iDRAC9 and Kubernetes bare-metal
+# host NIC reservations (172.16.80.1..6, .8, .9). Applied in BOTH modes:
+# production mode pins the source IP; staging mode registers MAC+hostname only
+# (name resolves from the dynamically assigned lease, no production addresses
+# on the stage LAN).
 # Approved fix applied: ldap moved 172.16.48.5 -> 172.16.48.6 (collision with access).
 router_services_dhcp_static_maps:
   - mac: 78:a6:e1:01:eb:7c
@@ -206,6 +208,38 @@ router_services_dhcp_static_maps:
     hostname: idrac-8ZP4N83
     ipaddr: 172.16.13.204
     description: Dell R740XD iDRAC9
+  - mac: ec:0d:9a:9f:f8:a0
+    hostname: kcp01
+    ipaddr: 172.16.80.1
+    description: 'Kubernetes Converged Control Plane 1 [Dell R640 U12, 7BM0G73]'
+  - mac: ec:0d:9a:9f:de:38
+    hostname: kcp02
+    ipaddr: 172.16.80.2
+    description: 'Kubernetes Converged Control Plane 2 [Dell R640 U14, C0VTH63]'
+  - mac: ec:0d:9a:9f:de:70
+    hostname: kcp03
+    ipaddr: 172.16.80.3
+    description: 'Kubernetes Converged Control Plane 3 [Dell R640 U16, 1VNN543]'
+  - mac: ec:0d:9a:9f:f8:60
+    hostname: kew01
+    ipaddr: 172.16.80.4
+    description: 'Kubernetes Elastic Worker 1 [Dell R640 U11, 2F4CVD3]'
+  - mac: ec:0d:9a:a4:97:2a
+    hostname: kew02
+    ipaddr: 172.16.80.5
+    description: 'Kubernetes Elastic Worker 2 [Dell R640 U13, B6JKZC3]'
+  - mac: 98:03:9b:08:4c:7c
+    hostname: kew03
+    ipaddr: 172.16.80.6
+    description: 'Kubernetes Elastic Worker 3 [Dell R640 U15, 8WFD9T2]'
+  - mac: 78:ac:44:10:4a:86
+    hostname: kssd01
+    ipaddr: 172.16.80.8
+    description: 'Kubernetes SSD Storage Node 1 [Dell R740XD U17-18, 8ZP4N83]'
+  - mac: ec:0d:9a:a4:a3:92
+    hostname: khdd01
+    ipaddr: 172.16.80.9
+    description: 'Kubernetes HDD Storage Node 1 [Dell R740XD U9-10, 4G0ZJ93]'
 
 # ---------------------------------------------------------------------------
 # DNS static host overrides — enabled unbound overrides parsed from
@@ -244,6 +278,11 @@ router_services_dns_static_hosts:
     domain: jseba-auth.dev
     rr: A
     server: 10.0.0.12
+  - hostname: k8s
+    domain: int.jseba.dev
+    rr: A
+    server: 172.16.80.16
+    production_only: true
   - hostname: sso
     domain: jseba-auth.dev
     rr: A

@@ -13,7 +13,9 @@
   ansible.builtin.set_fact:
     idrac_storage_evaluation: >-
       {{ idrac_storage_state | idrac_storage_plan_diagnostics(
-         idrac_storage_plan_action | default(idrac_storage_action), ansible_check_mode) }}
+         idrac_storage_plan_action | default(idrac_storage_action),
+         ansible_check_mode,
+         idrac_storage_profile) }}
 
 - name: Reject storage snapshot outside policy
   ansible.builtin.assert:

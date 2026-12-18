@@ -1,4 +1,4 @@
-"""Create-only H740P policy. Pure consumers; network access stays in tasks."""
+"""Create-only H740P policies (converged_3ssd and elastic_1ssd). Pure consumers; network access stays in tasks."""
 import re
 from collections.abc import Mapping
 
@@ -7,10 +7,38 @@ from ansible.errors import AnsibleFilterError
 
 CONTROLLER = "RAID.Integrated.1-1"
 STORAGE = "/redfish/v1/Systems/System.Embedded.1/Storage/"
-DRIVES = tuple(f"Disk.Bay.{bay}:Enclosure.Internal.0-1:{CONTROLLER}" for bay in (0, 1))
-VOLUME_NAME = "r640-raid0"
+DRIVE_MIN_BYTES = 790_000_000_000
+DRIVE_MAX_BYTES = 810_000_000_000
+SINGLE_VD_MIN_BYTES = 750_000_000_000
+SINGLE_VD_MAX_BYTES = 810_000_000_000
+DUAL_VD_MIN_BYTES = 1_500_000_000_000
+DUAL_VD_MAX_BYTES = 1_599_070_011_392
+
+PROFILES = {
+    "converged_3ssd": {
+        "bays": (0, 1, 2),
+        "volumes": (
+            {"name": "r640-os", "bays": (0,),
+             "min_bytes": SINGLE_VD_MIN_BYTES, "max_bytes": SINGLE_VD_MAX_BYTES},
+            {"name": "r640-linstor", "bays": (1, 2),
+             "min_bytes": DUAL_VD_MIN_BYTES, "max_bytes": DUAL_VD_MAX_BYTES},
+        ),
+    },
+    "elastic_1ssd": {
+        "bays": (0,),
+        "volumes": (
+            {"name": "r640-os", "bays": (0,),
+             "min_bytes": SINGLE_VD_MIN_BYTES, "max_bytes": SINGLE_VD_MAX_BYTES},
+        ),
+    },
+}
+
 TERMINAL = {"Completed", "CompletedWithErrors", "Failed", "Cancelled", "RebootCompleted"}
 METADATA = {"Id", "Name", "Description", "Actions", "AttributeRegistry"}
+
+
+def drive_id(bay):
+    return f"Disk.Bay.{bay}:Enclosure.Internal.0-1:{CONTROLLER}"
 
 
 class StoragePlanError(AnsibleFilterError):
@@ -329,10 +357,14 @@ def healthy(body):
     no_foreign(body)
 
 
-def _plan(state, action, check_mode):
-    """Return a fixed create request or exact convergence; never repair topology."""
+def _plan(state, action, check_mode, profile):
+    """Return fixed create requests or exact convergence; never repair topology."""
     require(action in {"inspect", "apply"} and type(check_mode) is bool,
             "Storage action must be inspect or apply with a boolean check mode")
+    require(isinstance(profile, str) and profile in PROFILES,
+            "Unknown R640 H740P storage profile")
+    spec = PROFILES[profile]
+    expected_drive_ids = tuple(drive_id(bay) for bay in spec["bays"])
     previous_ids = pending_clean(state)
     require(state["system"].get("Id") == "System.Embedded.1"
             and state["system"].get("Model") == "PowerEdge R640",
@@ -352,17 +384,20 @@ def _plan(state, action, check_mode):
     require("RAID0" in embedded[0].get("SupportedRAIDTypes", []), "Controller must advertise RAID0")
     drive_refs = drive_links(controller)
     expected_uris = set(drive_refs)
-    require(len(drive_refs) == 2 and len(expected_uris) == 2,
-            "Expected exactly the two stable H740P bay 0/1 drive IDs")
+    require(len(drive_refs) == len(expected_drive_ids) and len(expected_uris) == len(expected_drive_ids),
+            "H740P drive count does not match the selected storage profile")
     drives = [body for body in state["drives"] if uri(body) in expected_uris]
-    require(len(drives) == 2 and {body.get("Id") for body in drives} == set(DRIVES)
+    require(len(drives) == len(expected_drive_ids)
+            and {body.get("Id") for body in drives} == set(expected_drive_ids)
             and {uri(body) for body in drives} == expected_uris,
-            "H740P drive members must be the expected bay 0 and bay 1 IDs")
-    names = [body.get("Name") for body in drives]
+            "H740P drive members do not match the selected storage profile bays")
+    ordered_drives = sorted(drives, key=lambda body: expected_drive_ids.index(body["Id"]))
+    drive_by_bay = dict(zip(spec["bays"], ordered_drives))
+    names = [body.get("Name") for body in ordered_drives]
     require(all(isinstance(name, str) and name.strip() for name in names)
-            and len({name.strip().casefold() for name in names}) == 2,
-            "Drives must have two unique nonempty discovered names")
-    for drive in drives:
+            and len({name.strip().casefold() for name in names}) == len(expected_drive_ids),
+            "Drives must have unique nonempty discovered names")
+    for drive in ordered_drives:
         require(uri(drive) in {
             STORAGE + "Drives/" + drive["Id"],
             uri(controller) + "/Drives/" + drive["Id"]},
@@ -372,7 +407,7 @@ def _plan(state, action, check_mode):
                 "Expected 800GB-class SATA SSDs")
         size = drive.get("CapacityBytes")
         require(isinstance(size, int) and not isinstance(size, bool)
-                and 790_000_000_000 <= size <= 810_000_000_000,
+                and DRIVE_MIN_BYTES <= size <= DRIVE_MAX_BYTES,
                 "Expected 800GB-class SATA SSD capacity")
     collection_uri = uri(controller.get("Volumes"))
     require(collection_uri == STORAGE + CONTROLLER + "/Volumes",
@@ -386,20 +421,26 @@ def _plan(state, action, check_mode):
     volumes = [body for body in state["volumes"] if uri(body) in volume_links]
     require(len(volumes) == len(volume_links) and {uri(body) for body in volumes} == set(volume_links),
             "H740P volume links do not match discovered volume resources")
-    require(len(volumes) <= 1, "Conflicting existing volume topology; no automatic deletion")
-    for drive in drives:
-        raid_status = drive.get("Oem", {}).get("Dell", {}).get("DellPhysicalDisk", {}).get("RaidStatus")
-        require(raid_status == ("Online" if volumes else "Ready"),
-                "Expected nonforeign Ready disks for creation, Online members for convergence")
-    if volumes:
-        volume = volumes[0]
+    require(len(volumes) <= len(spec["volumes"]), "Conflicting existing volume topology; no automatic deletion")
+    specs_by_name = {vspec["name"]: vspec for vspec in spec["volumes"]}
+    seen_volumes = {}
+    seen_ids = set()
+    for volume in volumes:
         healthy(volume)
-        require(isinstance(volume.get("Id"), str)
-                and re.fullmatch(r"Disk[.]Virtual[.][0-9]+:" + re.escape(CONTROLLER), volume["Id"]),
+        volume_id = volume.get("Id")
+        require(isinstance(volume_id, str)
+                and re.fullmatch(r"Disk[.]Virtual[.][0-9]+:" + re.escape(CONTROLLER), volume_id),
                 "Existing volume ID does not identify an H740P virtual disk")
-        require(uri(volume) == collection_uri + "/" + volume["Id"],
+        require(volume_id not in seen_ids, "Conflicting duplicate volume IDs")
+        seen_ids.add(volume_id)
+        require(uri(volume) == collection_uri + "/" + volume_id,
                 "Existing volume link does not match its ID and collection")
-        require(volume.get("Name") == VOLUME_NAME, "Existing volume name is not sufficient for adoption")
+        volume_name = volume.get("Name")
+        require(isinstance(volume_name, str) and volume_name in specs_by_name,
+                "Existing volume name is not sufficient for adoption")
+        require(volume_name not in seen_volumes,
+                "Conflicting existing volume topology; no automatic deletion")
+        vspec = specs_by_name[volume_name]
         raid = volume["RAIDType"] if "RAIDType" in volume else (
             "RAID0" if volume.get("VolumeType") == "NonRedundant" else None)
         require(raid == "RAID0", "Existing RAID topology differs")
@@ -409,44 +450,61 @@ def _plan(state, action, check_mode):
             members.append(drive_links(volume["Links"]))
         members = [values for values in members if values]
         require(bool(members), "Existing volume must advertise drive members")
-        require(all(len(values) == 2 and set(values) == expected_uris for values in members),
+        expected_member_uris = {uri(drive_by_bay[bay]) for bay in vspec["bays"]}
+        require(all(len(values) == len(vspec["bays"]) and set(values) == expected_member_uris
+                    for values in members),
                 "Existing volume members differ")
         capacity = volume.get("CapacityBytes")
         require(isinstance(capacity, int) and not isinstance(capacity, bool)
-                and 1_500_000_000_000 <= capacity <= 1_599_070_011_392,
+                and vspec["min_bytes"] <= capacity <= vspec["max_bytes"],
                 "Existing volume capacity differs")
         require(volume.get("Encrypted") is False, "Existing encryption policy differs")
         require(volume.get("ReadCachePolicy") == "Off"
                 and volume.get("WriteCachePolicy") == "WriteThrough"
                 and volume.get("Oem", {}).get("Dell", {}).get("DellVolume", {}).get("DiskCachePolicy") == "Disabled",
                 "Existing cache policies differ")
-    create_body = {} if volumes else {
-        "Name": VOLUME_NAME, "RAIDType": "RAID0", "Encrypted": False,
+        seen_volumes[volume_name] = volume
+    for vspec in spec["volumes"]:
+        present = vspec["name"] in seen_volumes
+        for bay in vspec["bays"]:
+            raid_status = drive_by_bay[bay].get("Oem", {}).get("Dell", {}).get("DellPhysicalDisk", {}).get("RaidStatus")
+            require(raid_status == ("Online" if present else "Ready"),
+                    "Expected nonforeign Ready disks for creation, Online members for convergence")
+    missing_specs = [vspec for vspec in spec["volumes"] if vspec["name"] not in seen_volumes]
+    create_bodies = [{
+        "Name": vspec["name"], "RAIDType": "RAID0", "Encrypted": False,
         "@Redfish.OperationApplyTime": "Immediate",
-        "Drives": [{"@odata.id": uri(drive)} for drive in
-                   sorted(drives, key=lambda body: DRIVES.index(body["Id"]))],
+        "Drives": [{"@odata.id": uri(drive_by_bay[bay])} for bay in vspec["bays"]],
         "ReadCachePolicy": "Off", "WriteCachePolicy": "WriteThrough",
         "Oem": {"Dell": {"DellVolume": {"DiskCachePolicy": "Disabled"}}},
-    }
-    return {"converged": bool(volumes), "would_create": not volumes,
-            "create": not volumes and action == "apply" and not check_mode,
-            "create_body": create_body, "volume_collection": collection_uri,
+    } for vspec in missing_specs]
+    converged = not missing_specs
+    return {"profile": profile,
+            "converged": converged,
+            "would_create": not converged,
+            "create": not converged and action == "apply" and not check_mode,
+            "create_body": create_bodies[0] if create_bodies else {},
+            "create_bodies": create_bodies,
+            "volumes": [vspec["name"] for vspec in spec["volumes"]],
+            "missing_volumes": [vspec["name"] for vspec in missing_specs],
+            "volume_collection": collection_uri,
             "previous_job_ids": previous_ids,
-            "drive_names": names, "controller": CONTROLLER,
-            "volume": VOLUME_NAME, "apply_time": "Immediate"}
+            "drive_names": names,
+            "controller": CONTROLLER,
+            "apply_time": "Immediate"}
 
 
-def plan(state, action="inspect", check_mode=False):
+def plan(state, action="inspect", check_mode=False, profile="converged_3ssd"):
     try:
-        return _plan(state, action, check_mode)
+        return _plan(state, action, check_mode, profile)
     except (KeyError, TypeError, AttributeError, ValueError):
         raise StoragePlanError("Malformed or incomplete storage discovery") from None
 
 
-def plan_diagnostics(state, action="inspect", check_mode=False):
+def plan_diagnostics(state, action="inspect", check_mode=False, profile="converged_3ssd"):
     """Expose only module-authored static errors, never untrusted exception text."""
     try:
-        return {"plan": plan(state, action, check_mode), "error": ""}
+        return {"plan": plan(state, action, check_mode, profile), "error": ""}
     except StoragePlanError as error:
         return {"error": str(error)}
     except AnsibleFilterError:

@@ -1,8 +1,9 @@
 ---
-- name: Validate the explicit action and configured R640 exclusions
+- name: Validate the explicit action, storage profile and configured R640 exclusions
   ansible.builtin.assert:
     that:
       - idrac_storage_action in ['inspect', 'apply']
+      - idrac_storage_profile in ['converged_3ssd', 'elastic_1ssd']
       - idrac_storage_excluded_hosts is sequence
       - idrac_storage_excluded_hosts is not string
       - idrac_storage_excluded_hosts | select('string') | list | length == idrac_storage_excluded_hosts | length
@@ -64,8 +65,10 @@
   ansible.builtin.debug:
     msg:
       action: "{{ idrac_storage_action }}"
+      profile: "{{ idrac_storage_plan.profile }}"
       controller: "{{ idrac_storage_plan.controller }}"
-      volume: "{{ idrac_storage_plan.volume }}"
+      volumes: "{{ idrac_storage_plan.volumes }}"
+      missing_volumes: "{{ idrac_storage_plan.missing_volumes }}"
       drive_names: "{{ idrac_storage_plan.drive_names }}"
       apply_time: "{{ idrac_storage_plan.apply_time }}"
       converged: "{{ idrac_storage_plan.converged }}"

@@ -23,6 +23,12 @@ all:
           k8s_mgmt_ipv4: 172.16.80.9
           k8s_storage_vlan_ipv4: 192.168.240.8
           k8s_arista_port: Ethernet26
+          k8s_boot_uplink_interface: eno1np0
+          k8s_boot_disk_mode: btrfs_raid1
+          k8s_boot_disk_primary: /dev/disk/by-id/wwn-0x500a07511f92a076
+          k8s_boot_disk_mirror: /dev/disk/by-id/wwn-0x500a07511fd30103
+          k8s_boot_disk_min_bytes: 100000000000
+          k8s_boot_disk_max_bytes: 140000000000
         idrac-2F4CVD3:
           ansible_host: 172.16.7.138
           idrac_mac: cc:48:3a:04:d2:1e
@@ -116,6 +122,12 @@ all:
           k8s_mgmt_ipv4: 172.16.80.8
           k8s_storage_vlan_ipv4: 192.168.240.10
           k8s_arista_port: Ethernet21
+          k8s_boot_uplink_interface: ens6f1np1
+          k8s_boot_disk_mode: btrfs_raid1
+          k8s_boot_disk_primary: /dev/disk/by-id/wwn-0x55cd2e414fded1df
+          k8s_boot_disk_mirror: /dev/disk/by-id/wwn-0x55cd2e414fded542
+          k8s_boot_disk_min_bytes: 200000000000
+          k8s_boot_disk_max_bytes: 260000000000
       children:
         k8s_cp:
           vars:
@@ -148,6 +160,11 @@ all:
           vars:
             idrac_boot_nic: NIC.Integrated.1-1-1
             idrac_boot_allow_diskless: true
+            k8s_boot_uplink_interface: r640-uplink
+            k8s_boot_disk_mode: single_vd
+            k8s_boot_disk_max_size: 850G
+            k8s_boot_disk_min_bytes: 750000000000
+            k8s_boot_disk_max_bytes: 810000000000
           children:
             k8s_cp: {}
             k8s_worker_elastic: {}

@@ -734,6 +734,28 @@ cross-certificate retrieval worked after approved RA withdrawal. Keep this
 learned constraint; do not change loader trust roots or call it a clock fix.
 Existing clients can retain old RA-derived state.
 
+### Local Leap Micro 6.2 HTTP boot staging (`router_leap_micro_boot`)
+
+To switch the allowlisted iPXE chain from Talos Factory to local openSUSE Leap
+Micro 6.2 provisioning during cutover, set
+`router_services_leap_micro_boot_enabled: true` when converging `router_dnsmasq`
+(with both `inventory.yml` and `idrac-inventory.yml` loaded). The
+`router_leap_micro_boot` role:
+
+- Downloads and SHA-256-verifies pinned
+  `openSUSE-Leap-Micro.x86_64-6.2-Default-SelfInstall-Build12.9.install.tar`
+  (`kernel-default`; `Base-SelfInstall` is rejected) and verifies the extracted
+  KIWI `.md5` sidecar before publishing `/leap-micro/images/{vmlinuz,initrd,image.xz,image.md5}`.
+- Serves a fail-closed MAC-dispatched `/leap-micro/boot.ipxe` script and
+  per-UUID `/leap-micro/hosts/<uuid>/{config.ign,combustion.sh}` profiles over
+  the existing `172.16.0.67:80` read-only nginx vhost (same LAN trust boundary
+  as `/ipxe.efi`, zero secrets hosted, `GET|HEAD` only).
+- Restricts R640 installs (`kcp01..03`, `kew01..03`) to `<= 850G` (`VD0`
+  `r640-os`, protecting `1.6 TB` `VD1` `r640-linstor`), and restricts R740xd
+  installs (`kssd01`, `khdd01`) to their exact boot SSD WWIDs with Combustion
+  configuring native Btrfs RAID1 + synced `/boot/efi-backup` ESPs while
+  refusing any data/ZFS disk.
+
 Invoke `omnictl` **directly**, using the operator's current user configuration
 (or explicitly selected `OMNICONFIG`). There is no repository wrapper or
 organization-wide omniconfig to restore. Project only safe MachineStatus fields;

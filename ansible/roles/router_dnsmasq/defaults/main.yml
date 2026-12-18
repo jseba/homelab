@@ -25,3 +25,5 @@ router_services_pxe_client_macs: []
 router_services_pxe_http_root: /usr/local/share/httpboot
 router_services_pxe_loader_url: https://boot.ipxe.org/x86_64-efi/ipxe.efi
 router_services_pxe_loader_checksum: sha256:36181cff986a155f96b9153a3f08f1254e9ef1d78395ef3ba5d1e56b498ef033
+router_services_leap_micro_boot_enabled: false
+leap_micro_http_prefix: /leap-micro

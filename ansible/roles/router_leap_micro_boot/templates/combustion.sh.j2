@@ -1,0 +1,148 @@
+#!/bin/bash
+# combustion: network
+# Managed by Ansible (roles/router_leap_micro_boot).
+# Host: {{ leap_micro_target_host.k8s_hostname }} ({{ leap_micro_target_inventory_host }}, U{{ leap_micro_target_host.rack_u }})
+set -euo pipefail
+
+exec > >(exec tee -a /dev/tty0 /dev/ttyS0 2>/dev/null || cat) 2>&1
+
+HOST_NAME="{{ leap_micro_target_host.k8s_hostname }}"
+HOST_UUID="{{ leap_micro_target_host.idrac_system_uuid | lower }}"
+DISK_MODE="{{ leap_micro_target_host.k8s_boot_disk_mode }}"
+MIN_BYTES="{{ leap_micro_target_host.k8s_boot_disk_min_bytes }}"
+MAX_BYTES="{{ leap_micro_target_host.k8s_boot_disk_max_bytes }}"
+
+echo "[combustion] Starting first-boot bootstrap for ${HOST_NAME} (${HOST_UUID}, mode=${DISK_MODE})"
+
+ROOT_SRC="$(findmnt -no SOURCE /)"
+ROOT_PART="${ROOT_SRC%%\[*}"
+ROOT_PKNAME="$(lsblk -no PKNAME "${ROOT_PART}")"
+ROOT_DISK="$(readlink -f "/dev/${ROOT_PKNAME}")"
+ROOT_DISK_BYTES="$(blockdev --getsize64 "${ROOT_DISK}")"
+
+if [ ! -b "${ROOT_DISK}" ]; then
+  echo "[combustion] ERROR: resolved root disk ${ROOT_DISK} is not a block device" >&2
+  exit 1
+fi
+
+if [ "${ROOT_DISK_BYTES}" -lt "${MIN_BYTES}" ] || [ "${ROOT_DISK_BYTES}" -gt "${MAX_BYTES}" ]; then
+  echo "[combustion] ERROR: root disk ${ROOT_DISK} size ${ROOT_DISK_BYTES} outside allowed range [${MIN_BYTES}, ${MAX_BYTES}]" >&2
+  exit 1
+fi
+
+{% if leap_micro_target_host.k8s_boot_disk_mode == 'btrfs_raid1' %}
+PRIMARY_DISK="{{ leap_micro_target_host.k8s_boot_disk_primary }}"
+MIRROR_DISK="{{ leap_micro_target_host.k8s_boot_disk_mirror }}"
+
+PRIMARY_REAL="$(readlink -f "${PRIMARY_DISK}")"
+MIRROR_REAL="$(readlink -f "${MIRROR_DISK}")"
+
+if [ ! -b "${PRIMARY_REAL}" ] || [ ! -b "${MIRROR_REAL}" ]; then
+  echo "[combustion] ERROR: both boot WWIDs (${PRIMARY_DISK}, ${MIRROR_DISK}) must exist as block devices" >&2
+  exit 1
+fi
+
+if [ "${PRIMARY_REAL}" = "${MIRROR_REAL}" ]; then
+  echo "[combustion] ERROR: primary and mirror boot WWIDs resolved to the same device ${PRIMARY_REAL}" >&2
+  exit 1
+fi
+
+if [ "${ROOT_DISK}" != "${PRIMARY_REAL}" ]; then
+  echo "[combustion] ERROR: root disk ${ROOT_DISK} does not match expected primary boot SSD ${PRIMARY_REAL}" >&2
+  exit 1
+fi
+
+MIRROR_BYTES="$(blockdev --getsize64 "${MIRROR_REAL}")"
+if [ "${MIRROR_BYTES}" -lt "${MIN_BYTES}" ] || [ "${MIRROR_BYTES}" -gt "${MAX_BYTES}" ]; then
+  echo "[combustion] ERROR: mirror disk ${MIRROR_DISK} size ${MIRROR_BYTES} outside allowed range [${MIN_BYTES}, ${MAX_BYTES}]" >&2
+  exit 1
+fi
+
+if findmnt -rn -S "${MIRROR_REAL}" >/dev/null 2>&1 || lsblk -no MOUNTPOINT "${MIRROR_REAL}" | grep -q .; then
+  echo "[combustion] ERROR: mirror disk ${MIRROR_DISK} already has mounted partitions; refusing to overwrite" >&2
+  exit 1
+fi
+
+if blkid -o value -s TYPE "${MIRROR_REAL}" "${MIRROR_REAL}"?* 2>/dev/null | grep -qx "zfs_member"; then
+  echo "[combustion] ERROR: mirror disk ${MIRROR_DISK} contains a ZFS member signature; refusing to overwrite" >&2
+  exit 1
+fi
+
+EFI_SRC="$(findmnt -no SOURCE /boot/efi)"
+EFI_PARTNUM="$(lsblk -no PARTN "${EFI_SRC}")"
+ROOT_PARTNUM="$(lsblk -no PARTN "${ROOT_PART}")"
+
+if [ -z "${EFI_PARTNUM}" ] || [ -z "${ROOT_PARTNUM}" ]; then
+  echo "[combustion] ERROR: unable to determine EFI (${EFI_PARTNUM}) or root (${ROOT_PARTNUM}) partition numbers" >&2
+  exit 1
+fi
+
+echo "[combustion] Replicating GPT layout from ${PRIMARY_DISK} to ${MIRROR_DISK} with fresh GUIDs"
+sgdisk --zap-all "${MIRROR_REAL}"
+sgdisk --replicate="${MIRROR_REAL}" "${PRIMARY_REAL}"
+sgdisk --randomize-guids "${MIRROR_REAL}"
+partprobe "${MIRROR_REAL}"
+udevadm settle
+
+MIRROR_EFI_PART="${MIRROR_DISK}-part${EFI_PARTNUM}"
+MIRROR_ROOT_PART="${MIRROR_DISK}-part${ROOT_PARTNUM}"
+
+if [ ! -b "${MIRROR_EFI_PART}" ] || [ ! -b "${MIRROR_ROOT_PART}" ]; then
+  echo "[combustion] ERROR: expected mirror partitions ${MIRROR_EFI_PART} and ${MIRROR_ROOT_PART} not found" >&2
+  exit 1
+fi
+
+echo "[combustion] Converting Btrfs root / to RAID1 across ${PRIMARY_DISK} and ${MIRROR_DISK}"
+btrfs device add -f "${MIRROR_ROOT_PART}" /
+btrfs balance start -dconvert=raid1 -mconvert=raid1 /
+
+# Allow degraded single-member cold boot while health-checker and monitoring alert on missing devices.
+if ! grep -Eq '^[^#]+[[:space:]]+/[[:space:]]+btrfs[[:space:]]+[^[:space:]]*degraded' /etc/fstab; then
+  sed -i -E 's|^([^#]+[[:space:]]+/[[:space:]]+btrfs[[:space:]]+)([^[:space:]]+)|\1\2,degraded|' /etc/fstab
+fi
+if [ -f /etc/default/grub ] && ! grep -q 'rootflags=.*degraded' /etc/default/grub; then
+  sed -i -E 's|^(GRUB_CMDLINE_LINUX_DEFAULT="[^"]*)"|\1 rootflags=degraded"|' /etc/default/grub
+  if command -v grub2-mkconfig >/dev/null 2>&1 && [ -f /boot/grub2/grub.cfg ]; then
+    grub2-mkconfig -o /boot/grub2/grub.cfg
+  fi
+fi
+
+echo "[combustion] Formatting independent secondary ESP ${MIRROR_EFI_PART} and syncing /boot/efi"
+mkfs.vfat -F 32 -n EFI-BACKUP "${MIRROR_EFI_PART}"
+mkdir -p /boot/efi-backup
+mount "${MIRROR_EFI_PART}" /boot/efi-backup
+cp -a /boot/efi/. /boot/efi-backup/
+sync
+
+MIRROR_EFI_UUID="$(blkid -s UUID -o value "${MIRROR_EFI_PART}")"
+if ! grep -q "/boot/efi-backup" /etc/fstab; then
+  printf 'UUID=%s /boot/efi-backup vfat defaults,nofail,x-systemd.device-timeout=10s 0 2\n' "${MIRROR_EFI_UUID}" >> /etc/fstab
+fi
+
+LOADER_PATH='\EFI\BOOT\BOOTX64.EFI'
+if [ -f /boot/efi/EFI/opensuse/shim.efi ]; then
+  LOADER_PATH='\EFI\opensuse\shim.efi'
+elif [ -f /boot/efi/EFI/opensuse/grubx64.efi ]; then
+  LOADER_PATH='\EFI\opensuse\grubx64.efi'
+fi
+
+if command -v efibootmgr >/dev/null 2>&1; then
+  efibootmgr --create --disk "${MIRROR_REAL}" --part "${EFI_PARTNUM}" \
+    --label "openSUSE Leap Micro (Backup ESP)" --loader "${LOADER_PATH}" || true
+fi
+{% endif %}
+
+systemctl enable sshd.service
+
+cat > /etc/k8s-firstboot.json <<EOF
+{
+  "hostname": "${HOST_NAME}",
+  "system_uuid": "${HOST_UUID}",
+  "boot_disk_mode": "${DISK_MODE}",
+  "leap_micro_version": "{{ leap_micro_version }}",
+  "leap_micro_build": "{{ leap_micro_build }}"
+}
+EOF
+chmod 0644 /etc/k8s-firstboot.json
+
+echo "[combustion] Completed first-boot bootstrap for ${HOST_NAME}"

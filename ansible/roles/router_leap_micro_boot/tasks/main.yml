@@ -1,0 +1,15 @@
+---
+- name: Stage Leap Micro 6.2 boot artifacts and per-UUID provisioning profiles
+  when: router_services_leap_micro_boot_enabled | bool
+  tags:
+    - router_leap_micro_boot
+    - router_dnsmasq
+  block:
+    - name: Validate pinned Leap Micro artifacts, controller SSH key, and host disk layouts
+      ansible.builtin.include_tasks: validate.yml
+
+    - name: Download, SHA-256 verify, and extract Leap Micro 6.2 SelfInstall media
+      ansible.builtin.include_tasks: stage_media.yml
+
+    - name: Render MAC-dispatched iPXE script and per-UUID Ignition/Combustion profiles
+      ansible.builtin.include_tasks: render_profiles.yml

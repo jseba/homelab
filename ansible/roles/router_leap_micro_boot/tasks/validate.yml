@@ -1,0 +1,69 @@
+---
+- name: Validate pinned Leap Micro 6.2 Default-SelfInstall artifact metadata
+  ansible.builtin.assert:
+    that:
+      - leap_micro_image_flavor == 'Default-SelfInstall'
+      - "'Base-SelfInstall' not in leap_micro_install_tar_url"
+      - leap_micro_install_tar_url is match('^https://download\\.opensuse\\.org/distribution/leap-micro/[0-9.]+/appliances/openSUSE-Leap-Micro\\.x86_64-[0-9.]+-Default-SelfInstall-Build[0-9.]+\\.install\\.tar\\Z')
+      - leap_micro_install_tar_checksum is match('^sha256:[0-9a-f]{64}\\Z')
+      - leap_micro_http_prefix is match('^/[A-Za-z0-9_-]+\\Z')
+      - leap_micro_ssh_user is match('^[a-z_][a-z0-9_-]{0,31}\\Z')
+      - groups.get(leap_micro_host_group, []) | length > 0
+    fail_msg: >-
+      Leap Micro boot staging requires a pinned SHA-256 Default-SelfInstall artifact
+      (never Base-SelfInstall) and a loaded iDRAC inventory.
+
+- name: Resolve controller OpenSSH public key for first-boot ansible access
+  ansible.builtin.set_fact:
+    leap_micro_resolved_ssh_pubkey: >-
+      {{ (leap_micro_ssh_public_key | trim)
+         if (leap_micro_ssh_public_key | trim | length > 0)
+         else (lookup('ansible.builtin.file', leap_micro_ssh_public_key_path) | trim) }}
+
+- name: Validate controller OpenSSH public key format and forbid private key material
+  ansible.builtin.assert:
+    that:
+      - leap_micro_resolved_ssh_pubkey is string
+      - "'PRIVATE KEY' not in leap_micro_resolved_ssh_pubkey"
+      - "'\n' not in leap_micro_resolved_ssh_pubkey"
+      - leap_micro_resolved_ssh_pubkey is match('^(sk-)?(ssh-(ed25519|rsa|dss)|ecdsa-sha2-nistp(256|384|521)) [A-Za-z0-9+/=]+(\\s+\\S.*)?\\Z')
+    fail_msg: >-
+      leap_micro_ssh_public_key / leap_micro_ssh_public_key_path must contain a single-line
+      OpenSSH public key and never private key material.
+
+- name: Validate unique hostnames, UUIDs, and boot MACs across target hosts
+  ansible.builtin.assert:
+    that:
+      - target_hosts | map('extract', hostvars, 'idrac_system_uuid') | map('lower') | unique | list | length == target_hosts | length
+      - target_hosts | map('extract', hostvars, 'idrac_boot_mac') | map('lower') | unique | list | length == target_hosts | length
+      - target_hosts | map('extract', hostvars, 'k8s_hostname') | unique | list | length == target_hosts | length
+    fail_msg: All Leap Micro boot targets must have unique system UUIDs, boot MACs, and hostnames.
+  vars:
+    target_hosts: "{{ groups[leap_micro_host_group] }}"
+
+- name: Validate per-host disk layout and fail-closed size/WWID selectors
+  ansible.builtin.assert:
+    that:
+      - hostvars[item].idrac_system_uuid is match('^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\\Z')
+      - hostvars[item].idrac_boot_mac is match('^[0-9A-Fa-f][02468aAcCeE](:[0-9A-Fa-f]{2}){5}\\Z')
+      - hostvars[item].k8s_hostname is match('^[a-z0-9][a-z0-9-]{0,62}\\Z')
+      - hostvars[item].k8s_boot_uplink_interface is match('^[a-z0-9][a-z0-9_-]{0,14}\\Z')
+      - hostvars[item].k8s_boot_disk_mode in ['single_vd', 'btrfs_raid1']
+      - hostvars[item].k8s_boot_disk_min_bytes is integer
+      - hostvars[item].k8s_boot_disk_max_bytes is integer
+      - hostvars[item].k8s_boot_disk_min_bytes > 0
+      - hostvars[item].k8s_boot_disk_min_bytes < hostvars[item].k8s_boot_disk_max_bytes
+      - >-
+        hostvars[item].k8s_boot_disk_mode != 'single_vd' or (
+          hostvars[item].k8s_boot_disk_max_size is match('^[1-9][0-9]*G\\Z') and
+          (hostvars[item].k8s_boot_disk_device is not defined or
+           hostvars[item].k8s_boot_disk_device is match('^/dev/disk/by-(id|path)/[A-Za-z0-9_.:-]+\\Z'))
+        )
+      - >-
+        hostvars[item].k8s_boot_disk_mode != 'btrfs_raid1' or (
+          hostvars[item].k8s_boot_disk_primary is match('^/dev/disk/by-id/wwn-0x[0-9a-f]{16}\\Z') and
+          hostvars[item].k8s_boot_disk_mirror is match('^/dev/disk/by-id/wwn-0x[0-9a-f]{16}\\Z') and
+          hostvars[item].k8s_boot_disk_primary != hostvars[item].k8s_boot_disk_mirror
+        )
+    fail_msg: "Host {{ item }} failed Leap Micro boot disk/identity validation."
+  loop: "{{ groups[leap_micro_host_group] }}"

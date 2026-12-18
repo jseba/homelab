@@ -18,10 +18,11 @@ all:
             id: 240
             name: DRBD_STORAGE
             ports:
-              - Ethernet21 # talos-yl7-iyo, R740xd storage
-              - Ethernet22 # talos-87f-5l9
-              - Ethernet23 # talos-h5q-d7w
-              - Ethernet24 # talos-ckb-axc
-              - Ethernet25 # talos-x9q-80x
-              - Ethernet26 # talos-ng8-g89, R740xd HDD storage
-              - Ethernet27 # talos-nr3-a2u
+              - Ethernet21 # kssd01 (U17-18, idrac-8ZP4N83, R740xd SSD storage)
+              - Ethernet22 # kew01 (U11, idrac-2F4CVD3, R640 elastic worker)
+              - Ethernet23 # kcp02 (U14, idrac-C0VTH63, R640 converged control plane)
+              - Ethernet24 # kew03 (U15, idrac-8WFD9T2, R640 elastic worker)
+              - Ethernet25 # kew02 (U13, idrac-B6JKZC3, R640 elastic worker)
+              - Ethernet26 # khdd01 (U9-10, idrac-4G0ZJ93, R740xd HDD storage)
+              - Ethernet27 # kcp01 (U12, idrac-7BM0G73, R640 converged control plane)
+              - Ethernet28 # kcp03 (U16, idrac-1VNN543, R640 converged control plane)

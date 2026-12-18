@@ -1,0 +1,129 @@
+---
+# Day-2 SSH inventory for openSUSE Leap Micro 6.2 Kubernetes bare-metal nodes.
+# Kept strictly consistent with ansible/idrac-inventory.yml (cross-checked in tests/).
+all:
+  vars:
+    ansible_user: ansible
+    ansible_become: true
+    ansible_ssh_private_key_file: "{{ lookup('ansible.builtin.env', 'HOME') }}/.ssh/ansible@ops.jseba.dev"
+    ansible_ssh_common_args: -o IdentitiesOnly=yes
+  children:
+    k8s_nodes:
+      hosts:
+        khdd01:
+          ansible_host: 172.16.80.9
+          idrac_host: idrac-4G0ZJ93
+          chassis_model: R740XD
+          rack_u: 9
+          rack_height_u: 2
+          boot_mac: ec:0d:9a:a4:a3:92
+          uplink_interface: eno1np0
+          storage_vlan_interface: eno1np0.240
+          storage_vlan_ipv4: 192.168.240.8
+          boot_disk_mode: btrfs_raid1
+          zfs_pools:
+            - k8s-hdd-01
+        kew01:
+          ansible_host: 172.16.80.4
+          idrac_host: idrac-2F4CVD3
+          chassis_model: R640
+          rack_u: 11
+          rack_height_u: 1
+          boot_mac: ec:0d:9a:9f:f8:60
+          uplink_interface: r640-uplink
+          storage_vlan_interface: eno1np0.240
+          storage_vlan_ipv4: 192.168.240.13
+          boot_disk_mode: single_vd
+        kcp01:
+          ansible_host: 172.16.80.1
+          idrac_host: idrac-7BM0G73
+          chassis_model: R640
+          rack_u: 12
+          rack_height_u: 1
+          boot_mac: ec:0d:9a:9f:f8:a0
+          uplink_interface: r640-uplink
+          storage_vlan_interface: eno1np0.240
+          storage_vlan_ipv4: 192.168.240.9
+          boot_disk_mode: single_vd
+        kew02:
+          ansible_host: 172.16.80.5
+          idrac_host: idrac-B6JKZC3
+          chassis_model: R640
+          rack_u: 13
+          rack_height_u: 1
+          boot_mac: ec:0d:9a:a4:97:2a
+          uplink_interface: r640-uplink
+          storage_vlan_interface: eno1np0.240
+          storage_vlan_ipv4: 192.168.240.11
+          boot_disk_mode: single_vd
+        kcp02:
+          ansible_host: 172.16.80.2
+          idrac_host: idrac-C0VTH63
+          chassis_model: R640
+          rack_u: 14
+          rack_height_u: 1
+          boot_mac: ec:0d:9a:9f:de:38
+          uplink_interface: r640-uplink
+          storage_vlan_interface: eno1np0.240
+          storage_vlan_ipv4: 192.168.240.12
+          boot_disk_mode: single_vd
+        kew03:
+          ansible_host: 172.16.80.6
+          idrac_host: idrac-8WFD9T2
+          chassis_model: R640
+          rack_u: 15
+          rack_height_u: 1
+          boot_mac: 98:03:9b:08:4c:7c
+          uplink_interface: r640-uplink
+          storage_vlan_interface: eno1np0.240
+          storage_vlan_ipv4: 192.168.240.14
+          boot_disk_mode: single_vd
+        kcp03:
+          ansible_host: 172.16.80.3
+          idrac_host: idrac-1VNN543
+          chassis_model: R640
+          rack_u: 16
+          rack_height_u: 1
+          boot_mac: ec:0d:9a:9f:de:70
+          uplink_interface: r640-uplink
+          storage_vlan_interface: eno1np0.240
+          storage_vlan_ipv4: 192.168.240.7
+          boot_disk_mode: single_vd
+        kssd01:
+          ansible_host: 172.16.80.8
+          idrac_host: idrac-8ZP4N83
+          chassis_model: R740XD
+          rack_u: 17
+          rack_height_u: 2
+          boot_mac: 78:ac:44:10:4a:86
+          uplink_interface: ens6f1np1
+          storage_vlan_interface: ens6f1np1.240
+          storage_vlan_ipv4: 192.168.240.10
+          boot_disk_mode: btrfs_raid1
+          zfs_pools:
+            - k8s-ssd-01
+      children:
+        k8s_cp:
+          hosts:
+            kcp01: {}
+            kcp02: {}
+            kcp03: {}
+        k8s_worker_elastic:
+          hosts:
+            kew01: {}
+            kew02: {}
+            kew03: {}
+        k8s_storage_ssd:
+          hosts:
+            kssd01: {}
+        k8s_storage_hdd:
+          hosts:
+            khdd01: {}
+        k8s_r640:
+          children:
+            k8s_cp: {}
+            k8s_worker_elastic: {}
+        k8s_r740xd:
+          children:
+            k8s_storage_ssd: {}
+            k8s_storage_hdd: {}

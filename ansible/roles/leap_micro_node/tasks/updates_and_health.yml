@@ -1,0 +1,88 @@
+---
+- name: Configure transactional-update reboot method to kured
+  ansible.builtin.template:
+    src: transactional-update.conf.j2
+    dest: /etc/transactional-update.conf
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Check whether rebootmgr units exist on host
+  ansible.builtin.command:
+    argv: [systemctl, list-unit-files, rebootmgr.service, rebootmgr.timer, --no-legend]
+  register: leap_micro_rebootmgr_units
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Disable rebootmgr so kured exclusively coordinates transactional reboots
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: stopped
+    enabled: false
+  when: item in leap_micro_rebootmgr_units.stdout
+  loop:
+    - rebootmgr.service
+    - rebootmgr.timer
+
+- name: Install R740xd dual-ESP synchronization hook and systemd path unit
+  when: leap_micro_esp_sync_enabled | bool
+  block:
+    - name: Install /usr/local/sbin/sync-efi-backup.sh
+      ansible.builtin.template:
+        src: sync-efi-backup.sh.j2
+        dest: /usr/local/sbin/sync-efi-backup.sh
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Install efi-backup-sync.service and efi-backup-sync.path
+      ansible.builtin.template:
+        src: "{{ item.src }}"
+        dest: "/etc/systemd/system/{{ item.dest }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - { src: efi-backup-sync.service.j2, dest: efi-backup-sync.service }
+        - { src: efi-backup-sync.path.j2, dest: efi-backup-sync.path }
+      notify: Reload systemd daemon
+
+    - name: Enable automatic dual-ESP backup sync path unit
+      ansible.builtin.systemd_service:
+        name: efi-backup-sync.path
+        enabled: true
+        state: started
+
+- name: Ensure health-checker custom plugin and drop-in directories exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - /usr/local/libexec/health-checker
+    - /etc/systemd/system/health-checker.service.d
+
+- name: Install health-checker DRBD and ZFS boot rollback plugin
+  ansible.builtin.template:
+    src: 90-k8s-storage.sh.j2
+    dest: /usr/local/libexec/health-checker/90-k8s-storage.sh
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Order health-checker after module loading, NetworkManager, and ZFS imports
+  ansible.builtin.template:
+    src: health-checker-ordering.conf.j2
+    dest: /etc/systemd/system/health-checker.service.d/10-k8s-storage.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd daemon
+
+- name: Ensure health-checker.service is enabled for automatic Btrfs rollback
+  ansible.builtin.systemd_service:
+    name: health-checker.service
+    enabled: true

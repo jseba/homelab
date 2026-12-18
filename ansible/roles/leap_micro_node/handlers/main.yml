@@ -1,0 +1,9 @@
+---
+- name: Reload systemd daemon
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+- name: Restart containerd
+  ansible.builtin.systemd_service:
+    name: containerd.service
+    state: restarted

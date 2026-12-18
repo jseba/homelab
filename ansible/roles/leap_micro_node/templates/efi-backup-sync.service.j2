@@ -1,0 +1,9 @@
+# Managed by Ansible (roles/leap_micro_node).
+[Unit]
+Description=Synchronize primary /boot/efi to /boot/efi-backup on R740xd boot mirror
+ConditionPathIsMountPoint=/boot/efi
+ConditionPathIsMountPoint=/boot/efi-backup
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/sync-efi-backup.sh

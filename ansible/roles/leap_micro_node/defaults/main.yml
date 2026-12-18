@@ -1,0 +1,49 @@
+---
+leap_micro_k8s_minor_version: "1.36"
+leap_micro_k8s_repo_baseurl: "https://pkgs.k8s.io/core:/stable:/v{{ leap_micro_k8s_minor_version }}/rpm/"
+leap_micro_k8s_repo_gpgkey: "https://pkgs.k8s.io/core:/stable:/v{{ leap_micro_k8s_minor_version }}/rpm/repodata/repomd.xml.key"
+
+leap_micro_k8s_packages:
+  - kubeadm
+  - kubelet
+  - kubectl
+  - cri-tools
+
+leap_micro_base_packages:
+  - kernel-default
+  - ucode-intel
+  - containerd
+  - container-selinux
+  - drbd-kmp-default
+  - drbd-utils
+  - policycoreutils-python-utils
+  - e2fsprogs
+  - lvm2
+  - jq
+
+# Keep Kubernetes RPMs locked outside explicit upgrade invocations.
+leap_micro_k8s_allow_upgrade: false
+
+leap_micro_r640_mlx5_pci_paths:
+  - pci-0000:19:00.0*
+  - pci-0000:1a:00.0*
+
+leap_micro_storage_vlan_id: 240
+leap_micro_storage_vlan_prefix: 28
+leap_micro_storage_vlan_mtu: 1500
+
+leap_micro_cilium_unmanaged_devices:
+  - interface-name:lxc*
+  - interface-name:cilium*
+  - interface-name:genev*
+
+leap_micro_reboot_method: kured
+leap_micro_drbd_usermode_helper: disabled
+
+leap_micro_is_control_plane: "{{ inventory_hostname in groups.get('k8s_cp', []) }}"
+leap_micro_esp_sync_enabled: "{{ boot_disk_mode | default('single_vd') == 'btrfs_raid1' }}"
+leap_micro_health_checker_zfs_pools: "{{ zfs_pools | default([]) }}"
+
+leap_micro_nocow_dirs: >-
+  {{ ([{'path': '/var/lib/etcd', 'mode': '0700'}] if (leap_micro_is_control_plane | bool) else [])
+     + [{'path': '/var/lib/vector-kubernetes-logs', 'mode': '0755'}] }}

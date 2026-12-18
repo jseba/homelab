@@ -26,7 +26,7 @@ We adopt **`openSUSE Leap Micro 6.2`** (`Default-SelfInstall` / `kernel-default`
 
 * **Why not `SUSE Linux Micro 6.2` (SL Micro)**: Unlike RHEL's individual developer tier, SUSE provides no perpetual free x86_64 bare-metal developer subscription for standalone SL Micro; SUSE Customer Center (SCC) evaluation keys lose update repository access after 60 days.
 * **Why not rolling `openSUSE MicroOS` (Tumbleweed)**: Frequent mainline kernel jumps routinely outpace CDDL-licensed `zfs-kmp-default` rebuilds in the OBS `filesystems` repository, risking unimportable ZFS pools on the two R740xd storage hosts. Leap Micro 6.2 provides a 24-month enterprise kernel ABI (`SLE 16` / `Leap 16` base) with zero registration or node caps.
-* **Provisioning & Day-2 Ownership**: Reuse the existing Dell iDRAC9 Redfish UEFI HTTP -> FreeBSD router `ipxe.efi` chain (`ansible/IDRAC.md`) pointing to a local IPv4 HTTPS endpoint serving pinned Leap Micro 6.2 artifacts and WWID-scoped Ignition/Combustion profiles. Because Ignition and Combustion run only on first boot, an idempotent `ansible/roles/leap_micro_node` role (`serial: 1`, `--check`) is the sole writer of Day-2 `/etc` configuration, paired with `REBOOT_METHOD=kured` (`rebootmgr.service` disabled).
+* **Provisioning & Day-2 Ownership**: Reuse the existing Dell iDRAC9 Redfish UEFI HTTP -> FreeBSD router `ipxe.efi` chain (`ansible/IDRAC.md`) pointing to the router `dnsmasq` jail's local IPv4 HTTP boot vhost (`172.16.0.67:80`) serving SHA-256-verified Leap Micro 6.2 `Default-SelfInstall` artifacts and per-UUID Ignition/Combustion profiles. Because Ignition and Combustion run only on first boot, an idempotent `ansible/roles/leap_micro_node` role (`serial: 1`, `--check`) is the sole writer of Day-2 `/etc` configuration, paired with `REBOOT_METHOD=kured` (`rebootmgr.service` disabled).
 
 ### 2. Kubernetes Distribution: Full Upstream Kubernetes (`kubeadm` `v1beta4`)
 
@@ -45,14 +45,14 @@ To avoid burning ~400–500W on idle dedicated control-plane servers while maint
 
 | Rack U | iDRAC Host | Model | Hostname (`.int.jseba.dev`) | Baseline Role & Autoscaler Wake Order | Settled Disk Layout |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **U17–18** | `idrac-8ZP4N83` | R740xd (2U) | `kssd01` | **Always-On Core** (SSD ZFS + LINSTOR) | Bays 0–1 (`2×240 GB`) `mdadm` RAID1 + dual `1 GiB` ESPs (`OS`); Bays 2–3 (`2×800 GB`) 2-way LVM stripe (`1.6 TB` LINSTOR); `k8s-ssd-01` (`9×1.6 TB` SAS ZFS) |
+| **U17–18** | `idrac-8ZP4N83` | R740xd (2U) | `kssd01` | **Always-On Core** (SSD ZFS + LINSTOR) | Bays 0–1 (`2×240 GB`) Btrfs RAID1 + dual independent FAT32 ESPs (`OS`); Bays 2–3 (`2×800 GB`) 2-way LVM stripe (`1.6 TB` LINSTOR); `k8s-ssd-01` (`9×1.6 TB` SAS ZFS) |
 | **U16** | `idrac-1VNN543` | R640 (1U) | `kcp03` | **Always-On Core** (Converged CP + LINSTOR) | `VD0` Bay 0 (`1×800 GB` `OS + etcd`); `VD1` Bays 1–2 (`2×800 GB` RAID0 `1.6 TB` LINSTOR) |
 | **U15** | `idrac-8WFD9T2` | R640 (1U) | `kew03` | **Elastic Standby** (`min=0, max=1`, **Wake 2nd**) | `VD0` Bay 0 (`1×800 GB` `OS + OCI cache + scratch`; Bay 1 moved to `U16` Bay 2) |
 | **U14** | `idrac-C0VTH63` | R640 (1U) | `kcp02` | **Always-On Core** (Converged CP + LINSTOR) | `VD0` Bay 0 (`1×800 GB` `OS + etcd`); `VD1` Bays 1–2 (`2×800 GB` RAID0 `1.6 TB` LINSTOR) |
 | **U13** | `idrac-B6JKZC3` | R640 (1U) | `kew02` | **Elastic Standby** (`min=0, max=1`, **Wake 1st**) | `VD0` Bay 0 (`1×800 GB` `OS + OCI cache + scratch`; Bay 1 moved to `U14` Bay 2) |
 | **U12** | `idrac-7BM0G73` | R640 (1U) | `kcp01` | **Always-On Core** (Converged CP + LINSTOR) | `VD0` Bay 0 (`1×800 GB` `OS + etcd`); `VD1` Bays 1–2 (`2×800 GB` RAID0 `1.6 TB` LINSTOR) |
 | **U11** | `idrac-2F4CVD3` | R640 (1U) | `kew01` | **Elastic Standby** (`min=0, max=1`, **Wake 3rd/Last**) | `VD0` Bay 0 (`1×800 GB` `OS + OCI cache + scratch`; Bay 1 moved to `U12` Bay 2) |
-| **U9–10** | `idrac-4G0ZJ93` | R740xd (2U) | `khdd01` | **Always-On Core** (HDD ZFS) | Bays 10–11 (`2×120 GB`) `mdadm` RAID1 + dual `1 GiB` ESPs (`OS`); Bays 0–5 (`6×20 TB` `k8s-hdd-01` RAIDZ2 at `/srv/k8s-hdd-01/{seaweedfs,nfs}`) |
+| **U9–10** | `idrac-4G0ZJ93` | R740xd (2U) | `khdd01` | **Always-On Core** (HDD ZFS) | Bays 10–11 (`2×120 GB`) Btrfs RAID1 + dual independent FAT32 ESPs (`OS`); Bays 0–5 (`6×20 TB` `k8s-hdd-01` RAIDZ2 at `/srv/k8s-hdd-01/{seaweedfs,nfs}`) |
 
 One uninstalled `800 GB` SATA SSD is retained offline with zero power-on wear as a universal cold spare.
 

@@ -2,9 +2,13 @@
 import copy
 import importlib.util
 import json
+import os
 from pathlib import Path
 import sys
+import tempfile
 import unittest
+
+os.environ.setdefault("ANSIBLE_LOCAL_TEMP", str(Path(tempfile.gettempdir()) / "ansible-local"))
 
 from ansible.errors import AnsibleFilterError
 from ansible.parsing.dataloader import DataLoader
@@ -26,7 +30,7 @@ idrac_filters = load("idrac").FilterModule().filters()
 SYSTEM = "/redfish/v1/Systems/System.Embedded.1"
 BASE = SYSTEM + "/Storage/"
 CTRL = "RAID.Integrated.1-1"
-DISKS = [f"Disk.Bay.{bay}:Enclosure.Internal.0-1:{CTRL}" for bay in (0, 1)]
+DISKS = [f"Disk.Bay.{bay}:Enclosure.Internal.0-1:{CTRL}" for bay in (0, 1, 2)]
 JOB_BASE = "/redfish/v1/Managers/iDRAC.Embedded.1/Oem/Dell/Jobs"
 HEALTHY = {"Health": "OK", "State": "Enabled"}
 
@@ -80,20 +84,50 @@ class StoragePolicyTests(unittest.TestCase):
             "jobs": [],
         }
 
-    def exact_volume(self):
-        volume_id = "Disk.Virtual.0:" + CTRL
-        volume = resource(BASE + CTRL + "/Volumes/" + volume_id, Id=volume_id, Name="r640-raid0",
-                          RAIDType="RAID0", CapacityBytes=1_599_070_011_392,
-                          Status=copy.deepcopy(HEALTHY), Encrypted=False,
-                          ReadCachePolicy="Off", WriteCachePolicy="WriteThrough",
-                          Oem={"Dell": {"DellVolume": {"DiskCachePolicy": "Disabled"}}},
-                          Drives=[resource(BASE + "Drives/" + disk) for disk in DISKS])
-        self.state["volumes"] = [volume]
-        self.state["volume_collections"][0].update(Members=[resource(volume["@odata.id"])],
-                                                   **{"Members@odata.count": 1})
-        for drive in self.state["drives"]:
-            drive["Oem"]["Dell"]["DellPhysicalDisk"]["RaidStatus"] = "Online"
+    def set_bays(self, bays):
+        disks = [f"Disk.Bay.{bay}:Enclosure.Internal.0-1:{CTRL}" for bay in bays]
+        self.state["controllers"][0]["Drives"] = [resource(BASE + "Drives/" + disk) for disk in disks]
+        self.state["drives"] = [
+            resource(BASE + "Drives/" + disk, Id=disk, Name=f"Physical Disk {bay}",
+                     Status=copy.deepcopy(HEALTHY), CapacityBytes=799_535_005_696,
+                     Protocol="SATA", MediaType="SSD",
+                     Oem={"Dell": {"DellPhysicalDisk": {"RaidStatus": "Ready"}}})
+            for bay, disk in zip(bays, disks)
+        ]
+
+    def add_volume(self, index, name, bays, capacity):
+        volume_id = f"Disk.Virtual.{index}:{CTRL}"
+        drive_map = {drive["Id"]: drive for drive in self.state["drives"]}
+        member_ids = [f"Disk.Bay.{bay}:Enclosure.Internal.0-1:{CTRL}" for bay in bays]
+        volume = resource(
+            BASE + CTRL + "/Volumes/" + volume_id,
+            Id=volume_id,
+            Name=name,
+            RAIDType="RAID0",
+            CapacityBytes=capacity,
+            Status=copy.deepcopy(HEALTHY),
+            Encrypted=False,
+            ReadCachePolicy="Off",
+            WriteCachePolicy="WriteThrough",
+            Oem={"Dell": {"DellVolume": {"DiskCachePolicy": "Disabled"}}},
+            Drives=[resource(drive_map[disk_id]["@odata.id"]) for disk_id in member_ids],
+        )
+        self.state["volumes"].append(volume)
+        collection = self.state["volume_collections"][0]
+        collection["Members"].append(resource(volume["@odata.id"]))
+        collection["Members@odata.count"] = len(collection["Members"])
+        for disk_id in member_ids:
+            drive_map[disk_id]["Oem"]["Dell"]["DellPhysicalDisk"]["RaidStatus"] = "Online"
         return volume
+
+    def exact_converged_volumes(self):
+        v0 = self.add_volume(0, "r640-os", (0,), 799_535_005_696)
+        v1 = self.add_volume(1, "r640-linstor", (1, 2), 1_599_070_011_392)
+        return v0, v1
+
+    def exact_elastic_volume(self):
+        self.set_bays((0,))
+        return self.add_volume(0, "r640-os", (0,), 799_535_005_696)
 
     def add_job(self, **updates):
         job = resource(JOB_BASE + "/JID_123", Id="JID_123", JobType="RealTimeNoRebootConfiguration",
@@ -105,51 +139,148 @@ class StoragePolicyTests(unittest.TestCase):
         collection["Members@odata.count"] += 1
         return job
 
-    def rejects(self, mutate, action="inspect", check=False):
+    def rejects(self, mutate, action="inspect", check=False, profile="converged_3ssd"):
         original = copy.deepcopy(self.state)
         mutate(self.state)
         with self.assertRaises(AnsibleFilterError):
-            storage.plan(self.state, action, check)
+            storage.plan(self.state, action, check, profile)
         self.state = original
 
     def test_empty_controller_requires_explicit_apply_and_never_mutates_input(self):
-        original = copy.deepcopy(self.state)
-        for action, check, creates in (("inspect", False, False), ("inspect", True, False),
-                                       ("apply", True, False), ("apply", False, True)):
-            with self.subTest(action=action, check=check):
-                result = storage.plan(self.state, action, check)
-                self.assertEqual(result["create"], creates)
-                self.assertTrue(result["would_create"])
-                self.assertFalse(result["converged"])
-        self.assertEqual(self.state, original)
+        for profile, bays, expected_volumes in (
+            ("converged_3ssd", (0, 1, 2), ["r640-os", "r640-linstor"]),
+            ("elastic_1ssd", (0,), ["r640-os"]),
+        ):
+            self.setUp()
+            self.set_bays(bays)
+            original = copy.deepcopy(self.state)
+            for action, check, creates in (("inspect", False, False), ("inspect", True, False),
+                                           ("apply", True, False), ("apply", False, True)):
+                with self.subTest(profile=profile, action=action, check=check):
+                    result = storage.plan(self.state, action, check, profile)
+                    self.assertEqual(result["profile"], profile)
+                    self.assertEqual(result["volumes"], expected_volumes)
+                    self.assertEqual(result["missing_volumes"], expected_volumes)
+                    self.assertEqual(result["create"], creates)
+                    self.assertTrue(result["would_create"])
+                    self.assertFalse(result["converged"])
+            self.assertEqual(self.state, original)
 
-    def test_create_body_is_exact_r640_wire_policy_without_empty_links_or_module_arguments(self):
-        result = storage.plan(self.state, "apply")
+    def test_converged_3ssd_create_bodies_match_exact_r640_wire_policy(self):
+        result = storage.plan(self.state, "apply", False, "converged_3ssd")
         self.assertEqual(result["volume_collection"], BASE + CTRL + "/Volumes")
         self.assertNotIn("module_args", result)
-        self.assertEqual(result["create_body"], {
-            "Name": "r640-raid0", "RAIDType": "RAID0", "Encrypted": False,
+        expected_os = {
+            "Name": "r640-os", "RAIDType": "RAID0", "Encrypted": False,
             "@Redfish.OperationApplyTime": "Immediate",
-            "Drives": [resource(BASE + "Drives/" + disk) for disk in DISKS],
+            "Drives": [resource(BASE + "Drives/" + DISKS[0])],
             "ReadCachePolicy": "Off", "WriteCachePolicy": "WriteThrough",
             "Oem": {"Dell": {"DellVolume": {"DiskCachePolicy": "Disabled"}}},
-        })
+        }
+        expected_linstor = {
+            "Name": "r640-linstor", "RAIDType": "RAID0", "Encrypted": False,
+            "@Redfish.OperationApplyTime": "Immediate",
+            "Drives": [resource(BASE + "Drives/" + DISKS[1]), resource(BASE + "Drives/" + DISKS[2])],
+            "ReadCachePolicy": "Off", "WriteCachePolicy": "WriteThrough",
+            "Oem": {"Dell": {"DellVolume": {"DiskCachePolicy": "Disabled"}}},
+        }
+        self.assertEqual(result["create_bodies"], [expected_os, expected_linstor])
+        self.assertEqual(result["create_body"], expected_os)
         # Optional model/serial labels never choose different hardware.
         self.state["drives"][0].update(SerialNumber="untrusted", Model="other label")
-        self.assertEqual(storage.plan(self.state, "apply")["create_body"], result["create_body"])
+        self.assertEqual(storage.plan(self.state, "apply", False, "converged_3ssd")["create_bodies"],
+                         result["create_bodies"])
 
-    def test_exact_existing_online_array_converges_without_a_create_body(self):
-        self.exact_volume()
-        original = copy.deepcopy(self.state)
-        for action, check in (("inspect", False), ("apply", False), ("apply", True)):
-            result = storage.plan(self.state, action, check)
-            self.assertTrue(result["converged"])
-            self.assertFalse(result["create"])
-            self.assertFalse(result["would_create"])
-            self.assertEqual(result["create_body"], {})
-            self.assertEqual(result["volume_collection"], BASE + CTRL + "/Volumes")
-            self.assertNotIn("module_args", result)
-        self.assertEqual(self.state, original)
+    def test_converged_3ssd_partial_one_of_two_queues_only_remaining_volume(self):
+        # Case 1: VD0 (r640-os) already converged on Bay 0; Bays 1-2 Ready for VD1 (r640-linstor).
+        self.add_volume(0, "r640-os", (0,), 799_535_005_696)
+        result = storage.plan(self.state, "apply", False, "converged_3ssd")
+        self.assertFalse(result["converged"])
+        self.assertTrue(result["would_create"])
+        self.assertTrue(result["create"])
+        self.assertEqual(result["missing_volumes"], ["r640-linstor"])
+        self.assertEqual(len(result["create_bodies"]), 1)
+        self.assertEqual(result["create_body"]["Name"], "r640-linstor")
+        self.assertEqual(result["create_body"]["Drives"],
+                         [resource(BASE + "Drives/" + DISKS[1]), resource(BASE + "Drives/" + DISKS[2])])
+        # Present volume bay must be Online and missing volume bays must remain Ready.
+        self.rejects(lambda s: s["drives"][0]["Oem"]["Dell"]["DellPhysicalDisk"].update(RaidStatus="Ready"), "apply")
+        self.rejects(lambda s: s["drives"][1]["Oem"]["Dell"]["DellPhysicalDisk"].update(RaidStatus="Online"), "apply")
+
+        # Case 2: VD1 (r640-linstor) already converged on Bays 1-2; Bay 0 Ready for VD0 (r640-os).
+        self.setUp()
+        self.add_volume(1, "r640-linstor", (1, 2), 1_599_070_011_392)
+        result = storage.plan(self.state, "apply", False, "converged_3ssd")
+        self.assertFalse(result["converged"])
+        self.assertEqual(result["missing_volumes"], ["r640-os"])
+        self.assertEqual(len(result["create_bodies"]), 1)
+        self.assertEqual(result["create_body"]["Name"], "r640-os")
+        self.assertEqual(result["create_body"]["Drives"], [resource(BASE + "Drives/" + DISKS[0])])
+
+    def test_exact_existing_online_arrays_converge_without_a_create_body(self):
+        for profile, setup_fn in (
+            ("converged_3ssd", self.exact_converged_volumes),
+            ("elastic_1ssd", self.exact_elastic_volume),
+        ):
+            self.setUp()
+            setup_fn()
+            original = copy.deepcopy(self.state)
+            for action, check in (("inspect", False), ("apply", False), ("apply", True)):
+                with self.subTest(profile=profile, action=action, check=check):
+                    result = storage.plan(self.state, action, check, profile)
+                    self.assertTrue(result["converged"])
+                    self.assertFalse(result["create"])
+                    self.assertFalse(result["would_create"])
+                    self.assertEqual(result["missing_volumes"], [])
+                    self.assertEqual(result["create_body"], {})
+                    self.assertEqual(result["create_bodies"], [])
+                    self.assertEqual(result["volume_collection"], BASE + CTRL + "/Volumes")
+                    self.assertNotIn("module_args", result)
+            self.assertEqual(self.state, original)
+
+    def test_elastic_1ssd_profile_enforces_single_bay0_os_volume(self):
+        self.set_bays((0,))
+        result = storage.plan(self.state, "apply", False, "elastic_1ssd")
+        self.assertEqual(result["profile"], "elastic_1ssd")
+        self.assertEqual(result["volumes"], ["r640-os"])
+        self.assertEqual(result["missing_volumes"], ["r640-os"])
+        self.assertEqual(result["create_bodies"], [{
+            "Name": "r640-os", "RAIDType": "RAID0", "Encrypted": False,
+            "@Redfish.OperationApplyTime": "Immediate",
+            "Drives": [resource(BASE + "Drives/" + DISKS[0])],
+            "ReadCachePolicy": "Off", "WriteCachePolicy": "WriteThrough",
+            "Oem": {"Dell": {"DellVolume": {"DiskCachePolicy": "Disabled"}}},
+        }])
+        # Extra installed SSDs or wrong bay must fail closed on elastic_1ssd.
+        for bad_bays in ((1,), (0, 1), (0, 1, 2)):
+            with self.subTest(bad_bays=bad_bays):
+                self.setUp()
+                self.set_bays(bad_bays)
+                with self.assertRaises(AnsibleFilterError):
+                    storage.plan(self.state, "inspect", False, "elastic_1ssd")
+        # Single-drive capacity bounds and volume name must match r640-os on elastic_1ssd.
+        self.setUp()
+        self.exact_elastic_volume()
+        self.rejects(lambda s: s["volumes"][0].update(Name="r640-linstor"), "apply", False, "elastic_1ssd")
+        self.rejects(lambda s: s["volumes"][0].update(Name="r640-raid0"), "apply", False, "elastic_1ssd")
+        self.rejects(lambda s: s["volumes"][0].update(CapacityBytes=749_999_999_999), "apply", False, "elastic_1ssd")
+        self.rejects(lambda s: s["volumes"][0].update(CapacityBytes=810_000_000_001), "apply", False, "elastic_1ssd")
+
+    def test_unknown_profiles_and_legacy_2drive_r640_raid0_fail_closed(self):
+        for bad_profile in ("", "r640-raid0", "unknown", None, 123, True, ["converged_3ssd"]):
+            with self.subTest(profile=bad_profile), self.assertRaises(AnsibleFilterError):
+                storage.plan(self.state, "inspect", False, bad_profile)
+        # An unmigrated 2-drive r640-raid0 layout fails closed on both profiles without deleting data.
+        self.set_bays((0, 1))
+        self.add_volume(0, "r640-raid0", (0, 1), 1_599_070_011_392)
+        for profile in ("converged_3ssd", "elastic_1ssd"):
+            with self.subTest(profile=profile), self.assertRaises(AnsibleFilterError):
+                storage.plan(self.state, "apply", False, profile)
+        # Even with 3 drives installed, a legacy r640-raid0 volume on bays 0-1 is rejected.
+        self.setUp()
+        self.add_volume(0, "r640-raid0", (0, 1), 1_599_070_011_392)
+        with self.assertRaises(AnsibleFilterError):
+            storage.plan(self.state, "apply", False, "converged_3ssd")
 
     def test_wrong_controller_bays_mode_and_duplicate_names_block_even_check_mode(self):
         for mutate in (
@@ -158,7 +289,7 @@ class StoragePolicyTests(unittest.TestCase):
             lambda s: s["controllers"][0]["Oem"]["Dell"]["DellController"].update(CurrentControllerMode="HBA"),
             lambda s: s["controllers"][0].update(StorageControllers=[]),
             lambda s: s["controllers"][0]["StorageControllers"][0].update(SupportedRAIDTypes=["RAID1"]),
-            lambda s: s["controllers"][0]["Drives"][0].update({"@odata.id": BASE + "Drives/Disk.Bay.2:" + CTRL}),
+            lambda s: s["controllers"][0]["Drives"][0].update({"@odata.id": BASE + "Drives/Disk.Bay.3:Enclosure.Internal.0-1:" + CTRL}),
             lambda s: s["controllers"][0]["Drives"].append(s["controllers"][0]["Drives"][0]),
             lambda s: s["drives"][0].update(Id=DISKS[1]),
             lambda s: s["drives"][0].update(Name=" Physical Disk 1 "),
@@ -193,20 +324,24 @@ class StoragePolicyTests(unittest.TestCase):
             lambda s: s["volume_collections"][0]["@Redfish.OperationApplyTimeSupport"].update(SupportedValues=["OnReset"]),
         ):
             self.rejects(mutate)
-        self.exact_volume()
+        self.exact_converged_volumes()
         self.rejects(lambda s: s["volume_collections"][0].pop("@Redfish.OperationApplyTimeSupport"))
 
     def test_name_only_and_changed_topology_never_authorize_an_update(self):
-        self.exact_volume()
+        self.exact_converged_volumes()
         for mutate in (
             lambda s: s["volumes"][0].update(Name="other"),
-            lambda s: s["volumes"][0].update(RAIDType="RAID1", VolumeType="NonRedundant"),
+            lambda s: s["volumes"][1].update(Name="r640-os"),
+            lambda s: s["volumes"][1].update(RAIDType="RAID1", VolumeType="NonRedundant"),
             lambda s: s["volumes"][0].update(Id="Disk.Virtual.0:RAID.Slot.1-1"),
-            lambda s: s["volumes"][0]["Drives"].pop(),
-            lambda s: s["volumes"][0]["Drives"][0].update({"@odata.id": BASE + "Drives/Disk.Bay.2:" + CTRL}),
-            lambda s: s["volumes"][0].update(Links={"Drives": [resource(BASE + "Drives/" + DISKS[0])] }),
-            lambda s: s["volumes"][0].update(CapacityBytes=1_499_999_999_999),
-            lambda s: s["volumes"][0].update(CapacityBytes=1_599_070_011_393),
+            lambda s: s["volumes"][1]["Drives"].pop(),
+            lambda s: s["volumes"][0]["Drives"][0].update({"@odata.id": BASE + "Drives/" + DISKS[1]}),
+            lambda s: s["volumes"][1]["Drives"][0].update({"@odata.id": BASE + "Drives/" + DISKS[0]}),
+            lambda s: s["volumes"][1].update(Links={"Drives": [resource(BASE + "Drives/" + DISKS[1])]}),
+            lambda s: s["volumes"][0].update(CapacityBytes=749_999_999_999),
+            lambda s: s["volumes"][0].update(CapacityBytes=810_000_000_001),
+            lambda s: s["volumes"][1].update(CapacityBytes=1_499_999_999_999),
+            lambda s: s["volumes"][1].update(CapacityBytes=1_599_070_011_393),
             lambda s: s["volumes"].append(copy.deepcopy(s["volumes"][0])),
             lambda s: s["volume_collections"][0].update(Members=[]),
         ):
@@ -214,27 +349,27 @@ class StoragePolicyTests(unittest.TestCase):
                 self.rejects(mutate, "apply")
 
     def test_each_existing_cache_and_encryption_field_is_independently_required(self):
-        self.exact_volume()
-        for key, wrong in (("ReadCachePolicy", "ReadAhead"), ("WriteCachePolicy", "ProtectedWriteBack"),
-                           ("Encrypted", True), ("Encrypted", "false")):
-            self.rejects(lambda s: s["volumes"][0].update({key: wrong}))
-            self.rejects(lambda s: s["volumes"][0].pop(key))
-        self.rejects(lambda s: s["volumes"][0]["Oem"]["Dell"]["DellVolume"].update(DiskCachePolicy="Enabled"))
-        self.rejects(lambda s: s["volumes"][0]["Oem"]["Dell"].pop("DellVolume"))
+        self.exact_converged_volumes()
+        for idx in (0, 1):
+            for key, wrong in (("ReadCachePolicy", "ReadAhead"), ("WriteCachePolicy", "ProtectedWriteBack"),
+                               ("Encrypted", True), ("Encrypted", "false")):
+                self.rejects(lambda s, i=idx, k=key, w=wrong: s["volumes"][i].update({k: w}))
+                self.rejects(lambda s, i=idx, k=key: s["volumes"][i].pop(k))
+            self.rejects(lambda s, i=idx: s["volumes"][i]["Oem"]["Dell"]["DellVolume"].update(DiskCachePolicy="Enabled"))
+            self.rejects(lambda s, i=idx: s["volumes"][i]["Oem"]["Dell"].pop("DellVolume"))
 
     def test_legacy_type_is_used_only_if_raidtype_is_absent(self):
-        volume = self.exact_volume()
-        volume.pop("RAIDType")
-        volume["VolumeType"] = "NonRedundant"
+        v0, v1 = self.exact_converged_volumes()
+        v1.pop("RAIDType")
+        v1["VolumeType"] = "NonRedundant"
         self.assertTrue(storage.plan(self.state)["converged"])
         for value in ("RAID1", "", None):
-            self.rejects(lambda s: s["volumes"][0].update(RAIDType=value))
-        self.rejects(lambda s: s["volumes"][0].update(VolumeType="Mirrored"))
+            self.rejects(lambda s, val=value: s["volumes"][1].update(RAIDType=val))
+        self.rejects(lambda s: s["volumes"][1].update(VolumeType="Mirrored"))
         # Newer member representation is also validated independently.
-        volume = self.state["volumes"][0]
-        volume["Links"] = {"Drives": volume.pop("Drives")}
+        v0["Links"] = {"Drives": v0.pop("Drives")}
         self.assertTrue(storage.plan(self.state)["converged"])
-        volume["Drives"] = []
+        v0["Drives"] = []
         self.assertTrue(storage.plan(self.state)["converged"])
 
     def test_missing_pending_namespaces_unknown_work_and_incomplete_jobs_fail_closed(self):
@@ -273,7 +408,7 @@ class StoragePolicyTests(unittest.TestCase):
                        {"JobType": "RAIDConfiguration"}, {"PercentComplete": 99},
                        {"Id": "RID_123"}):
             with self.subTest(update=update):
-                self.rejects(lambda s: s["jobs"][0].update(update), "apply")
+                self.rejects(lambda s, u=update: s["jobs"][0].update(u), "apply")
 
     def test_advertised_nested_settings_cannot_be_silently_skipped(self):
         nested = self.state["controllers"][0]["StorageControllers"][0]
@@ -289,24 +424,24 @@ class StoragePolicyTests(unittest.TestCase):
             "Attributes": {"UefiBootSeq": []}}
         self.assertTrue(storage.plan(self.state)["would_create"])
         for empty in (None, [], {}, False):
-            self.rejects(lambda s: s["pending"][SYSTEM + "/Settings"]["Boot"].update(Unknown=empty))
-            self.rejects(lambda s: s["pending"][SYSTEM + "/Bios/Settings"]["Attributes"].update(Unknown=empty))
+            self.rejects(lambda s, e=empty: s["pending"][SYSTEM + "/Settings"]["Boot"].update(Unknown=e))
+            self.rejects(lambda s, e=empty: s["pending"][SYSTEM + "/Bios/Settings"]["Attributes"].update(Unknown=e))
 
     def test_current_volume_settings_echo_is_not_a_pending_mutation(self):
-        volume = self.exact_volume()
-        pending_uri = volume["@odata.id"] + "/Settings"
-        volume["@Redfish.Settings"] = settings(pending_uri)
-        self.state["pending"][pending_uri] = copy.deepcopy(volume)
+        v0, _ = self.exact_converged_volumes()
+        pending_uri = v0["@odata.id"] + "/Settings"
+        v0["@Redfish.Settings"] = settings(pending_uri)
+        self.state["pending"][pending_uri] = copy.deepcopy(v0)
         self.assertTrue(storage.plan(self.state)["converged"])
         for key, wrong in (("ReadCachePolicy", "ReadAhead"), ("Encrypted", True), ("Name", "other")):
-            self.rejects(lambda s: s["pending"][pending_uri].update({key: wrong}))
+            self.rejects(lambda s, k=key, w=wrong: s["pending"][pending_uri].update({k: w}))
         self.rejects(lambda s: s["pending"][pending_uri].update(Unknown={"@odata.id": SYSTEM}))
         self.rejects(lambda s: s["pending"][pending_uri].update({"@Redfish.OperationApplyTime": "OnReset"}))
         for empty in (None, [], {}, False):
-            self.rejects(lambda s: s["pending"][pending_uri].update(Unknown=empty))
+            self.rejects(lambda s, e=empty: s["pending"][pending_uri].update(Unknown=e))
         for change in ({"Encrypted": None}, {"ReadCachePolicy": None},
                        {"Drives": []}, {"Links": {"Drives": []}}):
-            self.rejects(lambda s: s["pending"][pending_uri].update(change))
+            self.rejects(lambda s, c=change: s["pending"][pending_uri].update(c))
 
     def test_actual_settings_control_metadata_is_not_a_pending_delta(self):
         self.state["pending"][SYSTEM + "/Settings"]["@Redfish.SettingsApplyTime"] = {
@@ -337,9 +472,10 @@ class StoragePolicyTests(unittest.TestCase):
         expected = copy.deepcopy(controller["Drives"])
         self.state["drives"].reverse()
         controller["Drives"].reverse()
-        self.assertEqual(storage.plan(self.state, "apply")["create_body"]["Drives"], expected)
-        volume = self.exact_volume()
-        volume["Drives"] = expected
+        planned = storage.plan(self.state, "apply")
+        self.assertEqual(planned["create_bodies"][0]["Drives"], [expected[0]])
+        self.assertEqual(planned["create_bodies"][1]["Drives"], expected[1:])
+        v0, v1 = self.exact_converged_volumes()
         self.assertTrue(storage.plan(self.state)["converged"])
         for prefix in (
             "/redfish/v1/Systems/Other/Storage/" + CTRL + "/Drives/",
@@ -349,21 +485,23 @@ class StoragePolicyTests(unittest.TestCase):
             for drive in self.state["drives"]:
                 drive["@odata.id"] = prefix + drive["Id"]
             controller["Drives"] = [resource(drive["@odata.id"]) for drive in self.state["drives"]]
-            volume["Drives"] = copy.deepcopy(controller["Drives"])
+            by_id = {drive["Id"]: resource(drive["@odata.id"]) for drive in self.state["drives"]}
+            v0["Drives"] = [by_id[DISKS[0]]]
+            v1["Drives"] = [by_id[DISKS[1]], by_id[DISKS[2]]]
             with self.assertRaises(AnsibleFilterError):
                 storage.plan(self.state)
             self.state = original
             controller = self.state["controllers"][0]
-            volume = self.state["volumes"][0]
+            v0, v1 = self.state["volumes"]
         self.rejects(lambda s: s["drives"][1].update(Id=s["drives"][0]["Id"]))
         self.rejects(lambda s: s["controllers"][0]["Drives"].append(
             copy.deepcopy(s["controllers"][0]["Drives"][0])))
 
     def test_pending_projection_keeps_metadata_fillers_and_live_echoes_quiet(self):
-        volume = self.exact_volume()
-        location = volume["@odata.id"] + "/Settings"
-        volume["@Redfish.Settings"] = settings(location)
-        self.state["pending"][location] = copy.deepcopy(volume)
+        v0, _ = self.exact_converged_volumes()
+        location = v0["@odata.id"] + "/Settings"
+        v0["@Redfish.Settings"] = settings(location)
+        self.state["pending"][location] = copy.deepcopy(v0)
         self.state["pending"][SYSTEM + "/Settings"].update(
             Name="metadata-only", **{"@odata.etag": "metadata-only"})
         self.assertEqual(storage.pending_diagnostics(self.state), [])
@@ -413,20 +551,20 @@ class StoragePolicyTests(unittest.TestCase):
         for mutate in (
             lambda s: s["storage_collection"].update({"Members@odata.count": 2}),
             lambda s: s["storage_collection"].update({"Members@odata.nextLink": BASE + "?page=2"}),
-            lambda s: s["controllers"][0].update({"Drives@odata.count": 3}),
+            lambda s: s["controllers"][0].update({"Drives@odata.count": 4}),
             lambda s: s["controllers"][0].update({"Drives@odata.nextLink": BASE + "Drives?page=2"}),
             lambda s: s["volume_collections"][0].update({"Members@odata.count": 1}),
             lambda s: s["volume_collections"][0].update({"Members@odata.nextLink": BASE + CTRL + "/Volumes?page=2"}),
         ):
             with self.subTest(mutate=mutate):
                 self.rejects(mutate, "apply", True)
-        self.exact_volume()
-        self.rejects(lambda s: s["volumes"][0].update({"Drives@odata.count": 3}))
-        self.rejects(lambda s: s["volumes"][0].update({"Drives@odata.nextLink": BASE + "Drives?page=2"}))
+        self.exact_converged_volumes()
+        self.rejects(lambda s: s["volumes"][1].update({"Drives@odata.count": 3}))
+        self.rejects(lambda s: s["volumes"][1].update({"Drives@odata.nextLink": BASE + "Drives?page=2"}))
 
     def test_real_templar_wrappers_preserve_fillers_sizes_counts_echoes_and_jobs(self):
         self.state["system"]["Boot"]["BootOrder"] = ["Boot0001"]
-        self.state["controllers"][0]["Drives@odata.count"] = 2
+        self.state["controllers"][0]["Drives@odata.count"] = 3
         self.add_job()
 
         def consume_fixture(fixture):
@@ -447,15 +585,15 @@ class StoragePolicyTests(unittest.TestCase):
             self.assertFalse(storage.same_pending(fixture["zero"], False, ("value",), {}))
             self.assertFalse(storage.same_pending(fixture["false"], 0, ("value",), {}))
             self.assertTrue(storage.job_complete(state["jobs"][0], "JID_123"))
-            return storage.plan(state, "apply", True)
+            return storage.plan(state, "apply", True, "converged_3ssd")
 
         for existing in (False, True):
             with self.subTest(existing=existing):
                 if existing:
-                    volume = self.exact_volume()
-                    pending_uri = volume["@odata.id"] + "/Settings"
-                    volume["@Redfish.Settings"] = settings(pending_uri)
-                    self.state["pending"][pending_uri] = copy.deepcopy(volume)
+                    v0, _ = self.exact_converged_volumes()
+                    pending_uri = v0["@odata.id"] + "/Settings"
+                    v0["@Redfish.Settings"] = settings(pending_uri)
+                    self.state["pending"][pending_uri] = copy.deepcopy(v0)
                 # YAML parsing supplies real Origin-tagged scalars; the filter call
                 # supplies Ansible's lazy containers, not hand-built subclasses.
                 fixture = DataLoader().load(
@@ -482,13 +620,12 @@ class StoragePolicyTests(unittest.TestCase):
             with self.subTest(action=action, check=check), self.assertRaises(AnsibleFilterError):
                 storage.plan(self.state, action, check)
 
-
     def test_plan_diagnostics_reports_safe_membership_and_malformed_state(self):
-        self.assertEqual(storage.plan_diagnostics(self.state, "apply", True),
-                         {"plan": storage.plan(self.state, "apply", True), "error": ""})
+        self.assertEqual(storage.plan_diagnostics(self.state, "apply", True, "converged_3ssd"),
+                         {"plan": storage.plan(self.state, "apply", True, "converged_3ssd"), "error": ""})
         self.state["drives"][0]["Id"] = "sensitive-sentinel"
         result = storage.plan_diagnostics(self.state)
-        self.assertEqual(result, {"error": "H740P drive members must be the expected bay 0 and bay 1 IDs"})
+        self.assertEqual(result, {"error": "H740P drive members do not match the selected storage profile bays"})
         self.assertNotIn("sensitive-sentinel", json.dumps(result))
         self.state["controllers"][0]["Drives"][0]["@odata.id"] = "sensitive-sentinel"
         result = storage.plan_diagnostics(self.state)
@@ -496,6 +633,9 @@ class StoragePolicyTests(unittest.TestCase):
         self.assertNotIn("sensitive-sentinel", json.dumps(result))
         result = storage.plan_diagnostics({"pending": "sensitive-sentinel"})
         self.assertEqual(result, {"error": "Pending settings discovery must be an object"})
+        self.assertNotIn("sensitive-sentinel", json.dumps(result))
+        result = storage.plan_diagnostics(self.state, "inspect", False, "sensitive-sentinel")
+        self.assertEqual(result, {"error": "Unknown R640 H740P storage profile"})
         self.assertNotIn("sensitive-sentinel", json.dumps(result))
 
     def test_plan_diagnostics_reports_collection_and_job_failures(self):

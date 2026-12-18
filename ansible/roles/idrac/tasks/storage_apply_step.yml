@@ -1,0 +1,71 @@
+---
+- name: Rediscover every namespace immediately before authorizing a volume create
+  ansible.builtin.include_tasks: storage_discover.yml
+
+- name: Validate the pre-create snapshot against the fixed create-only profile
+  ansible.builtin.include_tasks: storage_plan.yml
+
+- name: Consume the fresh snapshot rather than a stale inspection plan
+  ansible.builtin.set_fact:
+    idrac_storage_step_plan: "{{ idrac_storage_evaluation.plan }}"
+    idrac_storage_plan: "{{ idrac_storage_evaluation.plan }}"
+
+- name: Create the next missing H740P volume in one bounded realtime transaction
+  when: idrac_storage_step_plan.create
+  block:
+    - name: Retain exact pre-create job identities and remaining volume queue
+      ansible.builtin.set_fact:
+        idrac_storage_previous_job_ids: "{{ idrac_storage_step_plan.previous_job_ids }}"
+        idrac_storage_before_missing: "{{ idrac_storage_step_plan.missing_volumes }}"
+
+    - name: Submit the exact R640 Redfish create body once
+      ansible.builtin.uri:
+        url: "{{ idrac_origin }}{{ idrac_storage_step_plan.volume_collection | idrac_path }}"
+        method: POST
+        body_format: json
+        body: "{{ idrac_storage_step_plan.create_body }}"
+        status_code: [202]
+      register: idrac_storage_create_result
+      # Explicitly prohibit any POST in inspect/check mode.
+      when:
+        - idrac_storage_action == 'apply'
+        - not ansible_check_mode
+
+    - name: Bind the accepted response to a newly returned exact job
+      ansible.builtin.set_fact:
+        idrac_storage_owned_job: >-
+          {{ idrac_storage_create_result.location | default('') |
+             idrac_storage_job_result(idrac_storage_previous_job_ids, idrac_origin) }}
+
+    - name: Independently wait boundedly for that exact realtime no-reboot job
+      ansible.builtin.uri:
+        url: "{{ idrac_origin }}{{ idrac_storage_owned_job.uri | idrac_path }}"
+        method: GET
+        status_code: [200]
+      register: idrac_storage_job
+      until: idrac_storage_job.json | idrac_storage_job_complete(idrac_storage_owned_job.id)
+      retries: "{{ (idrac_storage_job_timeout | int) // (idrac_storage_poll_interval | int) }}"
+      delay: "{{ idrac_storage_poll_interval }}"
+      check_mode: false
+
+    - name: Independently rediscover actual members, cache, encryption, size and pending work
+      ansible.builtin.include_tasks: storage_discover.yml
+
+    - name: Validate the post-create snapshot against the fixed storage profile
+      ansible.builtin.include_tasks: storage_plan.yml
+      vars:
+        idrac_storage_plan_action: inspect
+
+    - name: Reject partial creation, unexpected remaining volumes, or unexplained new jobs
+      ansible.builtin.assert:
+        that:
+          - idrac_storage_evaluation.plan.missing_volumes == idrac_storage_before_missing[1:]
+          - >-
+            (idrac_storage_evaluation.plan.previous_job_ids | difference(idrac_storage_previous_job_ids) | sort)
+            == [idrac_storage_owned_job.id]
+        quiet: true
+
+    - name: Record a create only after independent full-policy verification
+      ansible.builtin.set_fact:
+        idrac_storage_plan: "{{ idrac_storage_evaluation.plan }}"
+        idrac_storage_created: true

@@ -34,6 +34,12 @@ locals {
       mount           = "oidc"
       kv_path         = "nautobot"
     }
+    eso-openbao-cluster-autoscaler = {
+      namespace       = "cluster-autoscaler"
+      service_account = "eso-openbao"
+      mount           = "kv"
+      kv_path         = "services/cluster-autoscaler/idrac"
+    }
   }
 
   kubernetes_identities = merge(

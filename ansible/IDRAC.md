@@ -666,7 +666,7 @@ transient, inspect again before an apply: an unsuccessful client response
 does not establish that the server did nothing.
 
 Dell also retains reboot history in its job queue. A matching OEM `RID_…`
-record is accepted only when it is `RebootNoForce`, `RebootCompleted` and
+record is accepted only when it is `RebootNoForce` or `RebootForce`, `RebootCompleted` and
 100% complete. Active and unrecognized job records still block; the play never
 clears jobs.
 
@@ -745,7 +745,7 @@ Micro 6.2 provisioning during cutover, set
 - Downloads and SHA-256-verifies pinned
   `openSUSE-Leap-Micro.x86_64-6.2-Default-SelfInstall-Build12.9.install.tar`
   (`kernel-default`; `Base-SelfInstall` is rejected) and verifies the extracted
-  KIWI `.md5` sidecar before publishing `/leap-micro/images/{vmlinuz,initrd,image.xz,image.md5}`.
+  KIWI `.sha256` sidecar before publishing `/leap-micro/images/{vmlinuz,initrd,image.xz,image.sha256,image.kernel,image.initrd,image.config.bootoptions}`.
 - Serves a fail-closed MAC-dispatched `/leap-micro/boot.ipxe` script and
   per-UUID `/leap-micro/hosts/<uuid>/{config.ign,combustion.sh}` profiles over
   the existing `172.16.0.67:80` read-only nginx vhost (same LAN trust boundary

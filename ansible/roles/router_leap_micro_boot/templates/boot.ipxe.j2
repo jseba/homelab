@@ -30,7 +30,7 @@ goto boot_leap_micro
 {% endfor %}
 :boot_leap_micro
 initrd --name initrd ${base}/images/initrd || goto failed
-kernel ${base}/images/vmlinuz initrd=initrd rd.kiwi.install.pxe rd.kiwi.install.image=${base}/images/image.xz ${disk_opts} rd.kiwi.install.pass.bootparam rd.neednet=1 ip=dhcp ignition.config.url=${base}/hosts/${host_uuid}/config.ign combustion.url=${base}/hosts/${host_uuid}/combustion.sh {{ leap_micro_console_args }} || goto failed
+kernel ${base}/images/vmlinuz initrd=initrd rd.kiwi.install.pxe rd.kiwi.install.image=${base}/images/image.xz ${disk_opts} rd.kiwi.install.pass.bootparam rd.neednet=1 ip=dhcp security=selinux selinux=1 ignition.config.url=${base}/hosts/${host_uuid}/config.ign combustion.url=${base}/hosts/${host_uuid}/combustion.sh {{ leap_micro_console_args }} || goto failed
 boot || goto failed
 
 :failed

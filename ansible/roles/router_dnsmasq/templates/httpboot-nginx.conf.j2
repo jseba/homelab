@@ -32,12 +32,12 @@ http {
             try_files {{ leap_micro_http_prefix }}/boot.ipxe =404;
         }
 
-        location ~ ^{{ leap_micro_http_prefix }}/images/(vmlinuz|initrd|image\.xz|image\.md5)$ {
+        location ~ ^{{ leap_micro_http_prefix }}/images/(vmlinuz|initrd|image\.(xz|sha256|kernel|initrd|config\.bootoptions))$ {
             if ($request_method !~ ^(GET|HEAD)$) { return 405; }
             try_files $uri =404;
         }
 
-        location ~ ^{{ leap_micro_http_prefix }}/hosts/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/(config\.ign|combustion\.sh)$ {
+        location ~ "^{{ leap_micro_http_prefix }}/hosts/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/(config\.ign|combustion\.sh)$" {
             if ($request_method !~ ^(GET|HEAD)$) { return 405; }
             default_type text/plain;
             try_files $uri =404;

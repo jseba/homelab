@@ -107,7 +107,7 @@ class K8sManifestAndOciWorkflowTests(unittest.TestCase):
         announce = yq_docs(K8S_DIR / "bootstrap/workload-endpoints/announce.yaml")[0]
         self.assertEqual(
             announce["spec"]["interfaces"],
-            ["^r640-uplink$", "^eno1np0$", "^ens6f1np1$"],
+            ["^eno1np0$", "^enp24s0f1np1$"],
         )
 
     def test_authentik_trusted_proxy_cidrs_and_ingress_policy_boundary(self):

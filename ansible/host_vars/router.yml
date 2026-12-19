@@ -235,7 +235,7 @@ router_services_dhcp_static_maps:
     hostname: kew03
     ipaddr: 172.16.80.6
     description: 'Kubernetes Elastic Worker 3 [Dell R640 U15, 8WFD9T2]'
-  - mac: 78:ac:44:10:4a:86
+  - mac: b8:ce:f6:7a:f8:2f
     hostname: kssd01
     ipaddr: 172.16.80.8
     description: 'Kubernetes SSD Storage Node 1 [Dell R740XD U17-18, 8ZP4N83]'

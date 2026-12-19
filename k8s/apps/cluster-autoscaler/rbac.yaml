@@ -1,0 +1,37 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: idrac-externalgrpc
+  namespace: cluster-autoscaler
+automountServiceAccountToken: true
+---
+# Defense-in-depth RBAC: Node get/delete is strictly restricted to the 3 elastic R640 names.
+# Converged control planes (kcp01..03) and storage R740xds (kssd01, khdd01) cannot be deleted.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: idrac-externalgrpc
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    resourceNames:
+      - kew01
+      - kew02
+      - kew03
+    verbs: ["get", "delete"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: idrac-externalgrpc
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: idrac-externalgrpc
+subjects:
+  - kind: ServiceAccount
+    name: idrac-externalgrpc
+    namespace: cluster-autoscaler

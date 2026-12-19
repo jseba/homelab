@@ -112,8 +112,8 @@ all:
           idrac_mac: 1c:72:1d:fe:32:80
           idrac_model: R740XD
           idrac_validate_certs: false
-          idrac_boot_mac: 78:ac:44:10:4a:86
-          idrac_boot_nic: NIC.Integrated.1-1-1
+          idrac_boot_mac: b8:ce:f6:7a:f8:2f
+          idrac_boot_nic: NIC.Slot.6-2-1
           idrac_boot_allow_diskless: true
           idrac_system_uuid: 4c4c4544-005a-5010-8034-b8c04f4e3833
           rack_u: 17
@@ -122,7 +122,7 @@ all:
           k8s_mgmt_ipv4: 172.16.80.8
           k8s_storage_vlan_ipv4: 192.168.240.10
           k8s_arista_port: Ethernet21
-          k8s_boot_uplink_interface: ens6f1np1
+          k8s_boot_uplink_interface: enp24s0f1np1
           k8s_boot_disk_mode: btrfs_raid1
           k8s_boot_disk_primary: /dev/disk/by-id/wwn-0x55cd2e414fded1df
           k8s_boot_disk_mirror: /dev/disk/by-id/wwn-0x55cd2e414fded542
@@ -160,8 +160,9 @@ all:
           vars:
             idrac_boot_nic: NIC.Integrated.1-1-1
             idrac_boot_allow_diskless: true
-            k8s_boot_uplink_interface: r640-uplink
+            k8s_boot_uplink_interface: eno1np0
             k8s_boot_disk_mode: single_vd
+            k8s_boot_disk_device: /dev/disk/by-path/pci-0000:18:00.0-scsi-0:2:0:0
             k8s_boot_disk_max_size: 850G
             k8s_boot_disk_min_bytes: 750000000000
             k8s_boot_disk_max_bytes: 810000000000

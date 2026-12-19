@@ -1,0 +1,47 @@
+---
+- name: Render cluster-wide hostPath ValidatingAdmissionPolicy guardrail
+  ansible.builtin.template:
+    src: hostpath-guardrail.yaml.j2
+    dest: /etc/kubernetes/hostpath-guardrail.yaml
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Apply ValidatingAdmissionPolicy/restrict-hostpath-volumes before untainting CPs
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - --kubeconfig=/etc/kubernetes/admin.conf
+      - apply
+      - --server-side
+      - -f
+      - /etc/kubernetes/hostpath-guardrail.yaml
+  register: kubeadm_vap_apply
+  changed_when: "'unchanged' not in kubeadm_vap_apply.stdout"
+
+- name: Verify ValidatingAdmissionPolicy/restrict-hostpath-volumes and Binding are active
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - --kubeconfig=/etc/kubernetes/admin.conf
+      - get
+      - validatingadmissionpolicy/restrict-hostpath-volumes
+      - validatingadmissionpolicybinding/restrict-hostpath-volumes
+  changed_when: false
+
+- name: Untaint converged control-plane nodes only after hostPath guardrail is verified active
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - --kubeconfig=/etc/kubernetes/admin.conf
+      - taint
+      - nodes
+      - "{{ item }}"
+      - node-role.kubernetes.io/control-plane:NoSchedule-
+  register: kubeadm_untaint
+  failed_when: >-
+    kubeadm_untaint.rc != 0
+    and ('not found' not in (kubeadm_untaint.stderr | lower))
+    and ('notfound' not in (kubeadm_untaint.stderr | lower))
+  changed_when: kubeadm_untaint.rc == 0
+  loop: "{{ groups['k8s_cp'] }}"

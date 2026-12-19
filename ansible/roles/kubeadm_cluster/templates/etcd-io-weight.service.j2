@@ -1,0 +1,8 @@
+# Managed by Ansible (roles/kubeadm_cluster).
+[Unit]
+Description=Apply elevated cgroup v2 io.weight to static-pod etcd
+After=kubelet.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/etcd-io-weight.sh

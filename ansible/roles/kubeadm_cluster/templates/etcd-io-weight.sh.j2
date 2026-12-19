@@ -1,0 +1,37 @@
+#!/bin/bash
+# Managed by Ansible (roles/kubeadm_cluster).
+# Apply elevated cgroup v2 io.weight to the static-pod etcd container on converged CPs.
+set -euo pipefail
+
+CGROUP_ROOT="${ETCD_CGROUP_ROOT:-/sys/fs/cgroup}"
+PROC_ROOT="${ETCD_PROC_ROOT:-/proc}"
+TARGET_WEIGHT="{{ kubeadm_etcd_io_weight }}"
+
+find_etcd_pid() {
+  if [ -n "${ETCD_PID_OVERRIDE:-}" ]; then
+    echo "${ETCD_PID_OVERRIDE}"
+    return 0
+  fi
+  pgrep -x etcd | head -n 1 || true
+}
+
+etcd_pid="$(find_etcd_pid)"
+if [ -z "${etcd_pid}" ]; then
+  echo "[etcd-io-weight] etcd process not running yet; skipping" >&2
+  exit 0
+fi
+
+cgroup_rel="$(awk -F: '$1 == "0" { print $3; exit }' "${PROC_ROOT}/${etcd_pid}/cgroup")"
+if [ -z "${cgroup_rel}" ]; then
+  echo "[etcd-io-weight] ERROR: could not resolve cgroup v2 path for pid ${etcd_pid}" >&2
+  exit 1
+fi
+
+io_weight_file="${CGROUP_ROOT}${cgroup_rel}/io.weight"
+if [ ! -w "${io_weight_file}" ]; then
+  echo "[etcd-io-weight] ERROR: ${io_weight_file} is not writable" >&2
+  exit 1
+fi
+
+printf 'default %s\n' "${TARGET_WEIGHT}" > "${io_weight_file}"
+echo "[etcd-io-weight] set ${io_weight_file} to default ${TARGET_WEIGHT}"

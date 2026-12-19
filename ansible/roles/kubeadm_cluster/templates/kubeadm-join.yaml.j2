@@ -1,0 +1,28 @@
+# Managed by Ansible (roles/kubeadm_cluster).
+apiVersion: kubeadm.k8s.io/v1beta4
+kind: JoinConfiguration
+discovery:
+  bootstrapToken:
+    apiServerEndpoint: "{{ kubeadm_control_plane_endpoint }}"
+    token: "{{ kubeadm_join_token | default('BOOTSTRAP_TOKEN_PLACEHOLDER') }}"
+    caCertHashes:
+      - "{{ kubeadm_discovery_ca_cert_hash | default('sha256:0000000000000000000000000000000000000000000000000000000000000000') }}"
+{% if inventory_hostname in groups['k8s_cp'] %}
+controlPlane:
+  localAPIEndpoint:
+    advertiseAddress: {{ ansible_host }}
+    bindPort: {{ kubeadm_control_plane_port }}
+  certificateKey: "{{ kubeadm_certificate_key | default('CERTIFICATE_KEY_PLACEHOLDER') }}"
+{% endif %}
+nodeRegistration:
+  name: {{ inventory_hostname }}
+  criSocket: {{ kubeadm_cri_socket }}
+  kubeletExtraArgs:
+    - name: node-ip
+      value: {{ ansible_host }}
+    - name: node-labels
+      value: "{{ kubeadm_node_labels_list | join(',') }}"
+    - name: system-reserved
+      value: "cpu={{ kubeadm_system_reserved_cpu }},memory={{ kubeadm_system_reserved_memory }}"
+    - name: kube-reserved
+      value: "cpu={{ kubeadm_kube_reserved_cpu }},memory={{ kubeadm_kube_reserved_memory }}"

@@ -1,0 +1,38 @@
+# Managed by Ansible (roles/kubeadm_cluster).
+# Cluster-wide converged control-plane guardrail: block unauthorized hostPath
+# volumes before removing the control-plane:NoSchedule taint on kcp01..03.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: restrict-hostpath-volumes
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods, pods/ephemeralcontainers]
+  variables:
+    - name: hostPathVolumes
+      expression: "has(object.spec.volumes) ? object.spec.volumes.filter(v, has(v.hostPath)) : []"
+    - name: allowedPlatformNamespaces
+      expression: "[{% for ns in kubeadm_hostpath_allowed_namespaces %}'{{ ns }}'{% if not loop.last %}, {% endif %}{% endfor %}]"
+  validations:
+    - expression: >-
+        variables.hostPathVolumes.size() == 0 ||
+        request.namespace in variables.allowedPlatformNamespaces ||
+        (request.namespace == 'seaweedfs' &&
+         variables.hostPathVolumes.all(v, v.hostPath.path == '/srv/k8s-hdd-01/seaweedfs'))
+      message: >-
+        hostPath volumes are forbidden outside approved platform namespaces
+        (kube-system, piraeus-datastore, monitoring-node-exporter, logging-agents)
+        or the scoped /srv/k8s-hdd-01/seaweedfs mount in seaweedfs.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: restrict-hostpath-volumes
+spec:
+  policyName: restrict-hostpath-volumes
+  validationActions: [Deny]

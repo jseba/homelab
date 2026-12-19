@@ -1,0 +1,10 @@
+# Managed by Ansible (roles/kubeadm_cluster).
+[Unit]
+Description=Encrypted etcd snapshot backup to GCS
+After=kubelet.service NetworkManager-wait-online.service
+Wants=NetworkManager-wait-online.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/etcd-backup.sh
+UMask=0077

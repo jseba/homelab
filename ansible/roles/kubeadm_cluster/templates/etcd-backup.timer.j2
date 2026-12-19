@@ -1,0 +1,11 @@
+# Managed by Ansible (roles/kubeadm_cluster).
+[Unit]
+Description=Daily encrypted etcd snapshot backup timer
+
+[Timer]
+OnCalendar={{ kubeadm_etcd_backup_calendar }}
+RandomizedDelaySec=5m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

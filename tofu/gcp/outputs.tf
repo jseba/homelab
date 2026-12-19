@@ -8,6 +8,11 @@ output "openbao_backups_bucket" {
   value       = google_storage_bucket.openbao_backups.name
 }
 
+output "etcd_backups_bucket" {
+  description = "Bucket for SOPS/age encrypted Kubernetes etcd snapshots."
+  value       = google_storage_bucket.etcd_backups.name
+}
+
 output "authentik_signing_key_secret" {
   description = "Secret Manager container for the operator-published Authentik signing key."
   value       = google_secret_manager_secret.authentik_signing_key.secret_id

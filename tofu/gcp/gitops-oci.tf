@@ -98,3 +98,12 @@ resource "google_artifact_registry_repository_iam_member" "gitops_argocd_reader"
   role       = "roles/artifactregistry.reader"
   member     = google_service_account.argocd_registry_reader.member
 }
+
+resource "google_artifact_registry_repository_iam_member" "gitops_flux_source_controller_reader" {
+  location   = google_artifact_registry_repository.gitops.location
+  repository = google_artifact_registry_repository.gitops.name
+  role       = "roles/artifactregistry.reader"
+  member     = local.principals.flux_source_controller
+
+  depends_on = [google_iam_workload_identity_pool_provider.kubernetes]
+}

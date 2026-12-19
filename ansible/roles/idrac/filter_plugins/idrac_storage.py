@@ -327,7 +327,7 @@ def pending_clean(state):
         if job_id.startswith("RID_"):
             # Dell retains completed host reboots in the same queue as configuration jobs.
             require(uri(job) == "/redfish/v1/Managers/iDRAC.Embedded.1/Oem/Dell/Jobs/" + job_id
-                    and job.get("JobType") == "RebootNoForce"
+                    and job.get("JobType") in {"RebootNoForce", "RebootForce"}
                     and job["JobState"] == "RebootCompleted"
                     and isinstance(job.get("PercentComplete"), int) and job["PercentComplete"] == 100,
                     "A reboot record is not a verified completed Dell reboot")
@@ -548,7 +548,7 @@ def failure(result):
                 entry["message_ids"] = ids
             state = body.get("JobState")
             if isinstance(state, str) and state in {
-                    "New", "Starting", "Scheduled", "Running", "Completed", "CompletedWithErrors",
+                    "New", "ReadyForExecution", "Starting", "Scheduled", "Running", "Completed", "CompletedWithErrors",
                     "Failed", "Cancelled", "RebootCompleted", "Pending", "Suspended", "Interrupted",
                     "Exception", "Killed"}:
                 entry["job_state"] = state
@@ -583,7 +583,7 @@ def job_complete(body, job_id):
     require(isinstance(body, Mapping) and body.get("Id") == job_id)
     require(body.get("JobType") == "RealTimeNoRebootConfiguration",
             "Storage job is not a realtime no-reboot job")
-    require(body.get("JobState") in {"New", "Starting", "Scheduled", "Running", "Completed"},
+    require(body.get("JobState") in {"New", "ReadyForExecution", "Starting", "Scheduled", "Running", "Completed"},
             "Storage job failed or entered an unknown state; no automatic retry")
     require(body.get("Status", {}).get("Health", "OK") == "OK"
             and body.get("TaskStatus", "OK") == "OK")

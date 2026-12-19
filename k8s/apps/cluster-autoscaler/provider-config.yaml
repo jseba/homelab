@@ -1,0 +1,58 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: idrac-externalgrpc-config
+  namespace: cluster-autoscaler
+data:
+  config.yaml: |
+    listenAddr: ":50051"
+    metricsAddr: ":8080"
+    credentialsDir: "/var/run/secrets/idrac"
+    shutdownTimeout: 3m
+    pollInterval: 5s
+    # Elastic R640 inventory strictly scoped to kew01 (U11), kew02 (U13), kew03 (U15).
+    # Template CPU/memory capacities should be reconciled against live `kubectl get node`
+    # output during initial elastic worker cutover (LAB-105).
+    nodes:
+      - name: kew01
+        rackU: 11
+        idracEndpoint: "https://172.16.7.138"
+        systemUUID: "4c4c4544-0046-3410-8043-b2c04f564433"
+        model: "PowerEdge R640"
+        insecureTLS: true
+        cpuCapacity: "56"
+        memoryCapacity: "128Gi"
+        cpuAllocatable: "55"
+        memoryAllocatable: "124Gi"
+        ephemeralStorage: "700Gi"
+        maxPods: "110"
+        labels:
+          k8s.jseba.dev/elastic-wake-priority: "3"
+      - name: kew02
+        rackU: 13
+        idracEndpoint: "https://172.16.8.227"
+        systemUUID: "4c4c4544-0036-4a10-804b-c2c04f5a4333"
+        model: "PowerEdge R640"
+        insecureTLS: true
+        cpuCapacity: "56"
+        memoryCapacity: "128Gi"
+        cpuAllocatable: "55"
+        memoryAllocatable: "124Gi"
+        ephemeralStorage: "700Gi"
+        maxPods: "110"
+        labels:
+          k8s.jseba.dev/elastic-wake-priority: "1"
+      - name: kew03
+        rackU: 15
+        idracEndpoint: "https://172.16.14.142"
+        systemUUID: "4c4c4544-0057-4610-8044-b8c04f395432"
+        model: "PowerEdge R640"
+        insecureTLS: true
+        cpuCapacity: "56"
+        memoryCapacity: "128Gi"
+        cpuAllocatable: "55"
+        memoryAllocatable: "124Gi"
+        ephemeralStorage: "700Gi"
+        maxPods: "110"
+        labels:
+          k8s.jseba.dev/elastic-wake-priority: "2"

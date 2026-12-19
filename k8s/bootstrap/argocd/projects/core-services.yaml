@@ -33,6 +33,8 @@ spec:
       namespace: seaweedfs
     - server: https://kubernetes.default.svc
       namespace: seaweedfs-restore
+    - server: https://kubernetes.default.svc
+      namespace: cluster-autoscaler
     # Explicit denies for every Layer-0 Flux-managed foundation namespace:
     - server: "*"
       namespace: "!flux-system"

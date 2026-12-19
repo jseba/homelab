@@ -21,8 +21,49 @@ all:
           storage_vlan_interface: eno1np0.240
           storage_vlan_ipv4: 192.168.240.8
           boot_disk_mode: btrfs_raid1
+          boot_disk_wwns:
+            - /dev/disk/by-id/wwn-0x500a07511f92a076
+            - /dev/disk/by-id/wwn-0x500a07511fd30103
           zfs_pools:
             - k8s-hdd-01
+          zfs_storage_pools:
+            - name: k8s-hdd-01
+              vdev_type: raidz2
+              expected_rotational: 1
+              ashift: 12
+              autotrim: "off"
+              cachefile: /etc/zfs/zpool.cache
+              compression: zstd
+              atime: "off"
+              xattr: sa
+              recordsize: 1M
+              mountpoint: none
+              # Pinned 20 TB HDD WWIDs on khdd01 (bays 0-5).
+              # To expand 6 -> 9 drives later, append the 3 new WWIDs and apply once per drive.
+              disks:
+                - /dev/disk/by-id/wwn-0x5000c500e5dee451
+                - /dev/disk/by-id/wwn-0x5000c500e5611a35
+                - /dev/disk/by-id/wwn-0x5000c500e561087a
+                - /dev/disk/by-id/wwn-0x5000c500e6f03647
+                - /dev/disk/by-id/wwn-0x5000c500e56082b9
+                - /dev/disk/by-id/wwn-0x5000c500e5e2a1ec
+              datasets:
+                - name: k8s-hdd-01/seaweedfs
+                  mountpoint: /srv/k8s-hdd-01/seaweedfs
+                  canmount: "on"
+                  recordsize: 128K
+                  rootcontext: system_u:object_r:container_file_t:s0
+                  defcontext: system_u:object_r:container_file_t:s0
+                  marker_name: .k8s-zfs-dataset
+                  marker_value: k8s-hdd-01-seaweedfs-v1
+                - name: k8s-hdd-01/nfs
+                  mountpoint: /srv/k8s-hdd-01/nfs
+                  canmount: "on"
+                  recordsize: inherit
+                  rootcontext: system_u:object_r:container_file_t:s0
+                  defcontext: system_u:object_r:container_file_t:s0
+                  marker_name: .k8s-zfs-dataset
+                  marker_value: k8s-hdd-01-nfs-v1
         kew01:
           ansible_host: 172.16.80.4
           idrac_host: idrac-2F4CVD3
@@ -45,6 +86,8 @@ all:
           storage_vlan_interface: eno1np0.240
           storage_vlan_ipv4: 192.168.240.9
           boot_disk_mode: single_vd
+          lvm_flash_mode: h740p_vd1
+          lvm_flash_stripes: 1
         kew02:
           ansible_host: 172.16.80.5
           idrac_host: idrac-B6JKZC3
@@ -67,6 +110,8 @@ all:
           storage_vlan_interface: eno1np0.240
           storage_vlan_ipv4: 192.168.240.12
           boot_disk_mode: single_vd
+          lvm_flash_mode: h740p_vd1
+          lvm_flash_stripes: 1
         kew03:
           ansible_host: 172.16.80.6
           idrac_host: idrac-8WFD9T2
@@ -89,6 +134,8 @@ all:
           storage_vlan_interface: eno1np0.240
           storage_vlan_ipv4: 192.168.240.7
           boot_disk_mode: single_vd
+          lvm_flash_mode: h740p_vd1
+          lvm_flash_stripes: 1
         kssd01:
           ansible_host: 172.16.80.8
           idrac_host: idrac-8ZP4N83
@@ -100,8 +147,49 @@ all:
           storage_vlan_interface: ens6f1np1.240
           storage_vlan_ipv4: 192.168.240.10
           boot_disk_mode: btrfs_raid1
+          boot_disk_wwns:
+            - /dev/disk/by-id/wwn-0x55cd2e414fded1df
+            - /dev/disk/by-id/wwn-0x55cd2e414fded542
+          zfs_arc_max_bytes: 34359738368
           zfs_pools:
             - k8s-ssd-01
+          zfs_storage_pools:
+            - name: k8s-ssd-01
+              vdev_type: mirror
+              expected_rotational: 0
+              ashift: 12
+              autotrim: "off"
+              cachefile: /etc/zfs/zpool.cache
+              compression: lz4
+              atime: "on"
+              xattr: sa
+              recordsize: 128K
+              sync: standard
+              mountpoint: none
+              # Pinned 1.6 TB SAS SSD mirror pairs (4x2-way RAID 10) + 1 hot spare on kssd01.
+              mirrors:
+                - - /dev/disk/by-id/wwn-0x5000cca050b8a934
+                  - /dev/disk/by-id/wwn-0x5000cca050bd4ffc
+                - - /dev/disk/by-id/wwn-0x5000cca050b8dd98
+                  - /dev/disk/by-id/wwn-0x5000cca050163140
+                - - /dev/disk/by-id/wwn-0x5000cca050bd3cf4
+                  - /dev/disk/by-id/wwn-0x5000cca050ad7224
+                - - /dev/disk/by-id/wwn-0x5000cca050bd2f7c
+                  - /dev/disk/by-id/wwn-0x5000cca050bd38b0
+              spares:
+                - /dev/disk/by-id/wwn-0x5000cca050b8dd44
+              datasets:
+                - name: k8s-ssd-01/linstor
+                  mountpoint: none
+                  canmount: "off"
+                  recordsize: inherit
+          lvm_flash_mode: striped_wwn
+          lvm_flash_stripes: 2
+          lvm_flash_stripe_size: 64k
+          # Pinned Bays 2-3 800 GB SATA SSD WWIDs on kssd01 (2-way striped 1.6 TB LINSTOR pool).
+          lvm_flash_devices:
+            - /dev/disk/by-id/wwn-0x55cd2e404c15f707
+            - /dev/disk/by-id/wwn-0x55cd2e404c17fbc0
       children:
         k8s_cp:
           hosts:
@@ -119,6 +207,14 @@ all:
         k8s_storage_hdd:
           hosts:
             khdd01: {}
+        k8s_zfs:
+          children:
+            k8s_storage_ssd: {}
+            k8s_storage_hdd: {}
+        k8s_lvm_flash:
+          children:
+            k8s_cp: {}
+            k8s_storage_ssd: {}
         k8s_r640:
           children:
             k8s_cp: {}

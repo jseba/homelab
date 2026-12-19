@@ -1,0 +1,53 @@
+---
+- name: Ensure host storage specification directory exists
+  ansible.builtin.file:
+    path: "{{ zfs_storage_spec_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Install OpenZFS pool reconciler tool
+  ansible.builtin.copy:
+    src: reconcile-zfs-pool.py
+    dest: "{{ zfs_storage_reconciler_path }}"
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Render per-pool OpenZFS reconciliation specifications
+  ansible.builtin.template:
+    src: zfs-pool-spec.json.j2
+    dest: "{{ zfs_storage_spec_dir }}/zfs-{{ item.name }}.json"
+    owner: root
+    group: root
+    mode: "0640"
+  loop: "{{ zfs_storage_pools_effective }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Check whether ZFS kernel module and zpool CLI are active on host
+  ansible.builtin.command:
+    argv: [zpool, --version]
+  register: zfs_storage_cli_check
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Reconcile OpenZFS pools and datasets (plan in check mode, apply otherwise)
+  ansible.builtin.command:
+    argv:
+      - "{{ zfs_storage_reconciler_path }}"
+      - --mode
+      - "{{ 'plan' if ansible_check_mode else 'apply' }}"
+      - --spec
+      - "{{ zfs_storage_spec_dir }}/zfs-{{ item.name }}.json"
+  register: zfs_storage_reconcile_results
+  changed_when: >-
+    ('APPLY:' in zfs_storage_reconcile_results.stdout)
+    or ('PLAN:' in zfs_storage_reconcile_results.stdout)
+  check_mode: false
+  when: zfs_storage_cli_check.rc == 0
+  loop: "{{ zfs_storage_pools_effective }}"
+  loop_control:
+    label: "{{ item.name }}"

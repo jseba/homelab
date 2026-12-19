@@ -1,0 +1,32 @@
+---
+- name: Validate required OpenZFS inventory attributes and WWID exclusions
+  ansible.builtin.assert:
+    that:
+      - zfs_storage_pools_effective | length > 0
+      - zfs_storage_protected_boot_wwns | length == 2
+      - zfs_storage_protected_boot_wwns | reject('match', '^/dev/disk/by-id/wwn-0x[0-9a-f]{16}$') | list | length == 0
+    fail_msg: >-
+      Host {{ inventory_hostname }} requires zfs_storage_pools and two exact whole-disk
+      boot_disk_wwns (/dev/disk/by-id/wwn-0x...) before ZFS reconciliation.
+
+- name: Validate each declared ZFS pool schema and verify no boot disk overlap
+  ansible.builtin.assert:
+    that:
+      - item.name is match('^[a-z][a-z0-9-]*$')
+      - item.vdev_type in ['mirror', 'raidz2']
+      - item.expected_rotational in [0, 1]
+      - item.cachefile == zfs_storage_cachefile
+      - >-
+        (item.vdev_type == 'mirror' and (item.mirrors | default([]) | length > 0))
+        or (item.vdev_type == 'raidz2' and (item.disks | default([]) | length >= 6))
+      - >-
+        ((item.disks | default([]))
+         + (item.mirrors | default([]) | flatten)
+         + (item.spares | default([])))
+        | intersect(zfs_storage_protected_boot_wwns) | length == 0
+    fail_msg: >-
+      Invalid ZFS pool definition or boot disk overlap for pool {{ item.name | default('<unnamed>') }}
+      on {{ inventory_hostname }}.
+  loop: "{{ zfs_storage_pools_effective }}"
+  loop_control:
+    label: "{{ item.name | default('<unnamed>') }}"

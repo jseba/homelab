@@ -1,0 +1,12 @@
+---
+- name: Validate LVM flash inventory contracts and WWID exclusions
+  ansible.builtin.include_tasks: validate.yml
+  tags: [always]
+
+- name: Ensure LVM2 and thin-provisioning-tools RPMs are installed
+  ansible.builtin.include_tasks: packages.yml
+  tags: [lvm_packages]
+
+- name: Install LVM flash reconciler and converge vg_linstor/thinpool0
+  ansible.builtin.include_tasks: reconcile.yml
+  tags: [lvm_reconcile]

@@ -1,0 +1,20 @@
+---
+zfs_storage_repo_id: filesystems-16.0
+zfs_storage_repo_name: openSUSE filesystems 16.0
+zfs_storage_repo_baseurl: https://download.opensuse.org/repositories/filesystems/16.0/
+zfs_storage_repo_gpgkey: https://download.opensuse.org/repositories/filesystems/16.0/repodata/repomd.xml.key
+
+zfs_storage_packages:
+  - zfs
+  - zfs-kmp-default
+
+zfs_storage_cachefile: /etc/zfs/zpool.cache
+zfs_storage_spec_dir: /etc/k8s-storage
+zfs_storage_reconciler_path: /usr/local/sbin/reconcile-zfs-pool.py
+
+zfs_storage_scrub_on_calendar: "*-*-01 03:00:00 UTC"
+zfs_storage_scrub_randomized_delay: 15m
+
+zfs_storage_protected_boot_wwns: "{{ boot_disk_wwns | default([]) }}"
+zfs_storage_arc_max: "{{ zfs_arc_max_bytes | default(0) }}"
+zfs_storage_pools_effective: "{{ zfs_storage_pools | default([]) }}"

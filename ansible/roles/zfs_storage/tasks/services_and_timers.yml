@@ -1,0 +1,50 @@
+---
+- name: Install monthly OpenZFS scrub systemd template service and timer
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "/etc/systemd/system/{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - { src: zfs-scrub-monthly@.service.j2, dest: zfs-scrub-monthly@.service }
+    - { src: zfs-scrub-monthly@.timer.j2, dest: zfs-scrub-monthly@.timer }
+  notify: Reload systemd daemon
+
+- name: Flush systemd daemon reload before enabling ZFS units
+  ansible.builtin.meta: flush_handlers
+
+- name: Check installed OpenZFS systemd unit files
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - list-unit-files
+      - zfs.target
+      - zfs-import-cache.service
+      - zfs-mount.service
+      - zfs-zed.service
+      - --no-legend
+  register: zfs_storage_unit_files
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Enable OpenZFS import, mount, and ZED services when ZFS RPMs are active
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+  when: item in zfs_storage_unit_files.stdout
+  loop:
+    - zfs.target
+    - zfs-import-cache.service
+    - zfs-mount.service
+    - zfs-zed.service
+
+- name: Enable per-pool monthly OpenZFS scrub timers
+  ansible.builtin.systemd_service:
+    name: "zfs-scrub-monthly@{{ item.name }}.timer"
+    enabled: true
+    state: started
+  loop: "{{ zfs_storage_pools_effective }}"
+  loop_control:
+    label: "zfs-scrub-monthly@{{ item.name }}.timer"

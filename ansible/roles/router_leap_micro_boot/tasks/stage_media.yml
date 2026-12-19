@@ -37,7 +37,7 @@
   failed_when: false
 
 - name: Unpack verified install.tar and publish normalized boot image filenames
-  when: (leap_micro_stamp.content | default('') | b64decode | trim) != leap_micro_install_tar_checksum
+  when: (leap_micro_stamp.content | default('') | b64decode | trim) != ('v2:' ~ leap_micro_install_tar_checksum)
   block:
     - name: Reset staging directory for fresh extraction
       ansible.builtin.file:
@@ -62,31 +62,36 @@
           - "{{ leap_micro_cache_root }}/extracted"
       changed_when: true
 
-    - name: Verify extracted kernel, initrd, image.xz, and KIWI md5 sidecar
+    - name: Verify extracted PXE kernel, initrd, image.xz, and KIWI kexec sidecars
       ansible.builtin.shell: |
         set -eu
         stage="{{ leap_micro_cache_root }}/extracted"
         dest="{{ leap_micro_images_dir }}"
-        kernel=$(find "$stage" -type f -name '*.kernel')
-        initrd=$(find "$stage" -type f -name '*.initrd')
+        kernel=$(find "$stage" -type f -name 'pxeboot.*.kernel')
+        pxe_initrd=$(find "$stage" -type f -name 'pxeboot.*.initrd')
+        target_initrd=$(find "$stage" -type f -name '*.initrd' ! -name 'pxeboot.*')
         image=$(find "$stage" -type f -name '*.xz')
-        md5file=$(find "$stage" -type f -name '*.md5')
-        for var in "$kernel" "$initrd" "$image" "$md5file"; do
+        shafile=$(find "$stage" -type f -name '*.sha256')
+        bootopts=$(find "$stage" -type f -name '*.config.bootoptions')
+        for var in "$kernel" "$pxe_initrd" "$target_initrd" "$image" "$shafile" "$bootopts"; do
           [ "$(printf '%s\n' "$var" | grep -c .)" -eq 1 ]
         done
-        expected_md5=$(awk '{print $1}' "$md5file")
-        actual_md5=$(md5 -q "$image")
-        [ "$expected_md5" = "$actual_md5" ]
+        grep -Eq '^[0-9a-f]{64}[[:space:]]+[0-9]+[[:space:]]+[0-9]+$' "$shafile"
+        expected_sha256=$(awk '{print $1}' "$shafile")
+        actual_sha256=$(xzcat "$image" | sha256 -q)
+        [ "$expected_sha256" = "$actual_sha256" ]
         install -m 0644 -o root -g wheel "$kernel" "$dest/vmlinuz"
-        install -m 0644 -o root -g wheel "$initrd" "$dest/initrd"
+        install -m 0644 -o root -g wheel "$pxe_initrd" "$dest/initrd"
         install -m 0644 -o root -g wheel "$image" "$dest/image.xz"
-        printf '%s  image.xz\n' "$expected_md5" > "$dest/image.md5"
-        chmod 0644 "$dest/image.md5"
+        install -m 0644 -o root -g wheel "$shafile" "$dest/image.sha256"
+        install -m 0644 -o root -g wheel "$kernel" "$dest/image.kernel"
+        install -m 0644 -o root -g wheel "$target_initrd" "$dest/image.initrd"
+        install -m 0644 -o root -g wheel "$bootopts" "$dest/image.config.bootoptions"
       changed_when: true
 
     - name: Record verified SHA-256 stamp after publishing extracted boot media
       ansible.builtin.copy:
-        content: "{{ leap_micro_install_tar_checksum }}\n"
+        content: "v2:{{ leap_micro_install_tar_checksum }}\n"
         dest: "{{ leap_micro_images_dir }}/.verified-checksum"
         owner: root
         group: wheel

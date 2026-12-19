@@ -3,6 +3,34 @@
   ansible.builtin.hostname:
     name: "{{ inventory_hostname }}"
 
+- name: Mask biosdevname udev rule so deterministic systemd link and onboard names apply on Dell hardware
+  ansible.builtin.file:
+    path: /etc/udev/rules.d/71-biosdevname.rules
+    src: /dev/null
+    state: link
+    force: true
+
+- name: Ensure biosdevname=0 is persisted in /etc/default/grub for initrd NIC naming consistency
+  ansible.builtin.replace:
+    path: /etc/default/grub
+    regexp: '^(GRUB_CMDLINE_LINUX_DEFAULT="(?:(?!biosdevname=0)[^"])*)"$'
+    replace: '\1 biosdevname=0"'
+  register: leap_micro_grub_biosdevname
+
+- name: Regenerate GRUB configuration in a transactional snapshot when biosdevname=0 was added
+  ansible.builtin.command:
+    argv: [transactional-update, --non-interactive, --continue, grub.cfg]
+  when:
+    - not ansible_check_mode
+    - leap_micro_grub_biosdevname.changed
+  changed_when: true
+
+- name: Remove legacy r640-uplink systemd link file when native onboard naming is used
+  ansible.builtin.file:
+    path: /etc/systemd/network/10-r640-uplink.link
+    state: absent
+  when: uplink_interface != 'r640-uplink'
+
 - name: Ensure systemd network link directory exists on R640 nodes
   ansible.builtin.file:
     path: /etc/systemd/network
@@ -32,6 +60,18 @@
     - { path: /etc/NetworkManager/conf.d, mode: "0755" }
     - { path: /etc/NetworkManager/system-connections, mode: "0700" }
 
+- name: Prevent NetworkManager from auto-activating unmanaged secondary NICs
+  ansible.builtin.copy:
+    dest: /etc/NetworkManager/conf.d/10-no-auto-default.conf
+    content: |
+      # Managed by Ansible (roles/leap_micro_node).
+      [main]
+      no-auto-default=*
+    owner: root
+    group: root
+    mode: "0644"
+  register: leap_micro_nm_no_auto_default
+
 - name: Configure NetworkManager to leave Cilium datapath interfaces unmanaged
   ansible.builtin.template:
     src: 99-cilium.conf.j2
@@ -59,12 +99,20 @@
     mode: "0600"
   register: leap_micro_nm_vlan240
 
-- name: Reload NetworkManager after configuration changes
+- name: Reload NetworkManager general configuration after conf.d changes
   ansible.builtin.command:
     argv: [nmcli, general, reload]
   when:
     - not ansible_check_mode
-    - leap_micro_nm_cilium_conf.changed or leap_micro_nm_uplink.changed or leap_micro_nm_vlan240.changed
+    - leap_micro_nm_no_auto_default.changed or leap_micro_nm_cilium_conf.changed
+  changed_when: true
+
+- name: Reload NetworkManager keyfile connections after connection changes
+  ansible.builtin.command:
+    argv: [nmcli, connection, reload]
+  when:
+    - not ansible_check_mode
+    - leap_micro_nm_no_auto_default.changed or leap_micro_nm_cilium_conf.changed or leap_micro_nm_uplink.changed or leap_micro_nm_vlan240.changed
   changed_when: true
 
 - name: Activate isolated VLAN 240 storage connection when updated
@@ -73,6 +121,7 @@
   when:
     - not ansible_check_mode
     - leap_micro_nm_vlan240.changed
+    - uplink_interface in ansible_facts['interfaces']
   changed_when: true
 
 - name: Ensure NetworkManager-wait-online.service is enabled

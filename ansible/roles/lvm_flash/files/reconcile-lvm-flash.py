@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -79,13 +80,14 @@ def collect_protected_base_devs(spec: dict, *, sysfs_root: Path) -> set[str]:
                 walk(node.get("children") or [], current_disk)
         walk(data.get("blockdevices") or [])
 
-    zlist = run_cmd(["zpool", "list", "-H", "-o", "name"], check=False)
-    if zlist.returncode == 0:
-        for pool in (line.strip() for line in zlist.stdout.splitlines() if line.strip()):
-            zst = run_cmd(["zpool", "status", "-P", pool], check=False)
-            if zst.returncode == 0:
-                for tok in re.findall(r"(/dev/\S+)", zst.stdout):
-                    protected.add(base_block_name(os.path.realpath(tok) if os.path.exists(tok) else tok))
+    if shutil.which("zpool"):
+        zlist = run_cmd(["zpool", "list", "-H", "-o", "name"], check=False)
+        if zlist.returncode == 0:
+            for pool in (line.strip() for line in zlist.stdout.splitlines() if line.strip()):
+                zst = run_cmd(["zpool", "status", "-P", pool], check=False)
+                if zst.returncode == 0:
+                    for tok in re.findall(r"(/dev/\S+)", zst.stdout):
+                        protected.add(base_block_name(os.path.realpath(tok) if os.path.exists(tok) else tok))
 
     return protected
 
@@ -138,9 +140,10 @@ def assert_disk_clean_for_lvm(
             f"disk {label} ({real_dev}) has unexpected signature: {blkid.stdout.strip()}"
         )
 
-    zdb = run_cmd(["zdb", "-l", real_dev], check=False)
-    if zdb.returncode == 0 and re.search(r"^\s*name:\s*'", zdb.stdout, re.M):
-        raise ReconcileError(f"disk {label} ({real_dev}) contains an existing ZFS label")
+    if shutil.which("zdb"):
+        zdb = run_cmd(["zdb", "-l", real_dev], check=False)
+        if zdb.returncode == 0 and re.search(r"^\s*name:\s*'", zdb.stdout, re.M):
+            raise ReconcileError(f"disk {label} ({real_dev}) contains an existing ZFS label")
 
     return False
 

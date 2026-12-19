@@ -1,0 +1,29 @@
+---
+- name: Validate LVM flash mode and stripe policy
+  ansible.builtin.assert:
+    that:
+      - lvm_flash_mode_effective in ['h740p_vd1', 'striped_wwn']
+      - lvm_flash_vg_name is match('^[a-z][a-z0-9_-]*$')
+      - lvm_flash_thinpool_name is match('^[a-z][a-z0-9_-]*$')
+      - >-
+        (lvm_flash_mode_effective == 'h740p_vd1' and lvm_flash_stripes_effective == 1)
+        or (
+          lvm_flash_mode_effective == 'striped_wwn'
+          and lvm_flash_stripes_effective == (lvm_flash_devices_effective | length)
+          and (lvm_flash_devices_effective | length) == 2
+        )
+    fail_msg: >-
+      Invalid lvm_flash configuration on {{ inventory_hostname }}
+      (mode={{ lvm_flash_mode_effective }}, stripes={{ lvm_flash_stripes_effective }}).
+
+- name: Validate striped_wwn devices are exact whole-disk WWNs disjoint from boot and ZFS pools
+  ansible.builtin.assert:
+    that:
+      - lvm_flash_devices_effective | reject('match', '^/dev/disk/by-id/wwn-0x[0-9a-f]{16}$') | list | length == 0
+      - lvm_flash_devices_effective | unique | length == (lvm_flash_devices_effective | length)
+      - lvm_flash_devices_effective | intersect(lvm_flash_protected_boot_wwns) | length == 0
+      - lvm_flash_devices_effective | intersect(lvm_flash_protected_zfs_wwns) | length == 0
+    fail_msg: >-
+      lvm_flash_devices on {{ inventory_hostname }} must be unique whole-disk WWNs
+      strictly disjoint from boot_disk_wwns and ZFS pool disks.
+  when: lvm_flash_mode_effective == 'striped_wwn'

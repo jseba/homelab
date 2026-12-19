@@ -1,0 +1,11 @@
+# Managed by Ansible (roles/zfs_storage).
+[Unit]
+Description=Monthly OpenZFS scrub timer for pool %i
+
+[Timer]
+OnCalendar={{ zfs_storage_scrub_on_calendar }}
+RandomizedDelaySec={{ zfs_storage_scrub_randomized_delay }}
+Persistent=true
+
+[Install]
+WantedBy=timers.target

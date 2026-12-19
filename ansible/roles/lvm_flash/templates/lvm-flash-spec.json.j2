@@ -1,0 +1,14 @@
+{{ {
+  "mode": lvm_flash_mode_effective,
+  "vg_name": lvm_flash_vg_name,
+  "thinpool_name": lvm_flash_thinpool_name,
+  "extents": lvm_flash_extents,
+  "chunk_size": lvm_flash_chunk_size,
+  "stripes": lvm_flash_stripes_effective,
+  "stripe_size": lvm_flash_stripe_size_effective,
+  "devices": lvm_flash_devices_effective,
+  "h740p_min_bytes": lvm_flash_h740p_min_bytes,
+  "h740p_max_bytes": lvm_flash_h740p_max_bytes,
+  "protected_boot_wwns": lvm_flash_protected_boot_wwns,
+  "protected_zfs_wwns": lvm_flash_protected_zfs_wwns,
+} | to_nice_json(indent=2) }}

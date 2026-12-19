@@ -1,0 +1,16 @@
+---
+- name: Converge host-native OpenZFS storage pools and scrub timers
+  hosts: k8s_zfs
+  serial: 1
+  any_errors_fatal: true
+  become: true
+  roles:
+    - role: zfs_storage
+
+- name: Converge symmetric LINSTOR LVM thin flash pools
+  hosts: k8s_lvm_flash
+  serial: 1
+  any_errors_fatal: true
+  become: true
+  roles:
+    - role: lvm_flash

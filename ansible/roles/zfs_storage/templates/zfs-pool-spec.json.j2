@@ -1,0 +1,5 @@
+{{ {
+  "pool": item,
+  "protected_boot_wwns": zfs_storage_protected_boot_wwns,
+  "protected_lvm_wwns": lvm_flash_devices | default([]),
+} | to_nice_json(indent=2) }}

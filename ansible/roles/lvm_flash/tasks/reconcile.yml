@@ -1,0 +1,47 @@
+---
+- name: Ensure host storage specification directory exists
+  ansible.builtin.file:
+    path: "{{ lvm_flash_spec_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Install LVM thin flash reconciler tool
+  ansible.builtin.copy:
+    src: reconcile-lvm-flash.py
+    dest: "{{ lvm_flash_reconciler_path }}"
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Render host LVM flash reconciliation specification
+  ansible.builtin.template:
+    src: lvm-flash-spec.json.j2
+    dest: "{{ lvm_flash_spec_dir }}/lvm-flash.json"
+    owner: root
+    group: root
+    mode: "0640"
+
+- name: Check whether LVM2 tools are available on host
+  ansible.builtin.command:
+    argv: [lvm, version]
+  register: lvm_flash_cli_check
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Reconcile LINSTOR vg_linstor thin-pool (plan in check mode, apply otherwise)
+  ansible.builtin.command:
+    argv:
+      - "{{ lvm_flash_reconciler_path }}"
+      - --mode
+      - "{{ 'plan' if ansible_check_mode else 'apply' }}"
+      - --spec
+      - "{{ lvm_flash_spec_dir }}/lvm-flash.json"
+  register: lvm_flash_reconcile_result
+  changed_when: >-
+    ('APPLY:' in lvm_flash_reconcile_result.stdout)
+    or ('PLAN:' in lvm_flash_reconcile_result.stdout)
+  check_mode: false
+  when: lvm_flash_cli_check.rc == 0

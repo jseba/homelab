@@ -1,0 +1,51 @@
+---
+- name: Configure openSUSE filesystems/16.0 ZFS repository
+  ansible.builtin.template:
+    src: filesystems-16.0.repo.j2
+    dest: /etc/zypp/repos.d/filesystems-16.0.repo
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Configure OpenZFS kernel module autoload at boot
+  ansible.builtin.template:
+    src: modules-zfs.conf.j2
+    dest: /etc/modules-load.d/zfs.conf
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Configure OpenZFS ARC limit when set for this host
+  ansible.builtin.template:
+    src: modprobe-zfs.conf.j2
+    dest: /etc/modprobe.d/zfs.conf
+    owner: root
+    group: root
+    mode: "0644"
+  when: (zfs_storage_arc_max | int) > 0
+
+- name: Inspect installed OpenZFS RPMs
+  ansible.builtin.command:
+    argv: [rpm, -q, "{{ item }}"]
+  register: zfs_storage_rpm_check
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  loop: "{{ zfs_storage_packages }}"
+
+- name: Compute list of missing OpenZFS RPMs
+  ansible.builtin.set_fact:
+    zfs_storage_missing_packages: >-
+      {{ zfs_storage_rpm_check.results
+         | selectattr('rc', 'ne', 0)
+         | map(attribute='item')
+         | list }}
+
+- name: Install missing OpenZFS RPMs in a single transactional-update snapshot
+  ansible.builtin.command:
+    argv: >-
+      {{ ['transactional-update', '--non-interactive', '--continue', 'run',
+          'zypper', '--non-interactive', '--gpg-auto-import-keys', 'install']
+         + zfs_storage_missing_packages }}
+  when: zfs_storage_missing_packages | length > 0
+  changed_when: true

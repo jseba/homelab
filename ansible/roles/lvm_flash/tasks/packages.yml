@@ -1,0 +1,26 @@
+---
+- name: Inspect installed LVM2 and thin-provisioning RPMs
+  ansible.builtin.command:
+    argv: [rpm, -q, "{{ item }}"]
+  register: lvm_flash_rpm_check
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  loop: "{{ lvm_flash_packages }}"
+
+- name: Compute list of missing LVM flash RPMs
+  ansible.builtin.set_fact:
+    lvm_flash_missing_packages: >-
+      {{ lvm_flash_rpm_check.results
+         | selectattr('rc', 'ne', 0)
+         | map(attribute='item')
+         | list }}
+
+- name: Install missing LVM2 RPMs in a single transactional-update snapshot
+  ansible.builtin.command:
+    argv: >-
+      {{ ['transactional-update', '--non-interactive', '--continue', 'run',
+          'zypper', '--non-interactive', 'install']
+         + lvm_flash_missing_packages }}
+  when: lvm_flash_missing_packages | length > 0
+  changed_when: true

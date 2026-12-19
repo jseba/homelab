@@ -1,0 +1,25 @@
+---
+lvm_flash_vg_name: vg_linstor
+lvm_flash_thinpool_name: thinpool0
+lvm_flash_extents: "95%FREE"
+lvm_flash_chunk_size: "64k"
+
+lvm_flash_h740p_min_bytes: 1450000000000
+lvm_flash_h740p_max_bytes: 1700000000000
+
+lvm_flash_packages:
+  - lvm2
+  - thin-provisioning-tools
+
+lvm_flash_spec_dir: /etc/k8s-storage
+lvm_flash_reconciler_path: /usr/local/sbin/reconcile-lvm-flash.py
+
+lvm_flash_mode_effective: "{{ lvm_flash_mode | default('') }}"
+lvm_flash_stripes_effective: "{{ lvm_flash_stripes | default(1) | int }}"
+lvm_flash_stripe_size_effective: "{{ lvm_flash_stripe_size | default('64k') }}"
+lvm_flash_devices_effective: "{{ lvm_flash_devices | default([]) }}"
+lvm_flash_protected_boot_wwns: "{{ boot_disk_wwns | default([]) }}"
+lvm_flash_protected_zfs_wwns: >-
+  {{ (zfs_storage_pools | default([]) | map(attribute='disks') | select('defined') | list | flatten)
+     + (zfs_storage_pools | default([]) | map(attribute='mirrors') | select('defined') | list | flatten)
+     + (zfs_storage_pools | default([]) | map(attribute='spares') | select('defined') | list | flatten) }}

@@ -1,0 +1,153 @@
+fullnameOverride: prometheus-stack
+
+# The bootstrap workflow applies the pinned CRDs separately.
+crds:
+  enabled: false
+
+# Direct control-plane scrapes across kcp01..03 (kubeadm static pods).
+kubeEtcd:
+  enabled: true
+  endpoints:
+    - 172.16.80.1
+    - 172.16.80.2
+    - 172.16.80.3
+  service:
+    enabled: true
+    port: 2381
+    targetPort: 2381
+  serviceMonitor:
+    enabled: true
+    scheme: http
+kubeControllerManager:
+  enabled: true
+  endpoints:
+    - 172.16.80.1
+    - 172.16.80.2
+    - 172.16.80.3
+  service:
+    enabled: true
+    port: 10257
+    targetPort: 10257
+  serviceMonitor:
+    enabled: true
+    https: true
+    insecureSkipVerify: true
+kubeScheduler:
+  enabled: true
+  endpoints:
+    - 172.16.80.1
+    - 172.16.80.2
+    - 172.16.80.3
+  service:
+    enabled: true
+    port: 10259
+    targetPort: 10259
+  serviceMonitor:
+    enabled: true
+    https: true
+    insecureSkipVerify: true
+# Cilium replaces kube-proxy.
+kubeProxy:
+  enabled: false
+defaultRules:
+  rules:
+    etcd: true
+    kubeControllerManager: true
+    kubeSchedulerAlerting: true
+    kubeSchedulerRecording: true
+    kubeProxy: false
+
+prometheus-node-exporter:
+  # The host mounts and namespaces are isolated from the rest of the stack.
+  namespaceOverride: monitoring-node-exporter
+
+prometheus:
+  service:
+    type: ClusterIP
+  prometheusSpec:
+    replicas: 1
+    externalLabels:
+      cluster: kosmos-a
+    retention: 14d
+    retentionSize: 16GiB
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: piraeus-replicated
+          accessModes: [ReadWriteOnce]
+          resources:
+            requests:
+              storage: 20Gi
+
+alertmanager:
+  service:
+    type: ClusterIP
+  config:
+    route:
+      group_by: [cluster, namespace, alertname]
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 4h
+      receiver: "null"
+      routes:
+        - receiver: "null"
+          matchers:
+            - 'alertname =~ "Watchdog|InfoInhibitor"'
+
+grafana:
+  service:
+    type: ClusterIP
+    appProtocol: kubernetes.io/ws
+  # Tolerate startup before ESO/OpenBao syncs grafana-authentik-pilot on a cold
+  # rebuild (local admin login remains enabled via auth.disable_login_form: false).
+  envValueFrom:
+    GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET:
+      secretKeyRef:
+        name: grafana-authentik-pilot
+        key: client-secret
+        optional: true
+  # The Grafana subchart installs this signed catalog plugin before provisioning.
+  plugins:
+    - victoriametrics-logs-datasource@0.34.0
+  grafana.ini:
+    server:
+      domain: grafana.apps.jseba.dev
+      root_url: https://grafana.apps.jseba.dev/
+    security:
+      cookie_secure: true
+    users:
+      # Authentik maps operators to Viewer. This enables Explore and temporary
+      # panel edits while preserving their existing dashboard write permissions.
+      viewers_can_edit: true
+    auth:
+      disable_login_form: false
+      oauth_allow_insecure_email_lookup: false
+    auth.generic_oauth:
+      enabled: true
+      name: Authentik
+      auto_login: false
+      allow_sign_up: true
+      client_id: kosmos-grafana-pilot
+      scopes: openid profile email
+      auth_url: https://sso.jseba-auth.dev/application/o/authorize/
+      token_url: https://sso.jseba-auth.dev/application/o/token/
+      api_url: https://sso.jseba-auth.dev/application/o/userinfo/
+      jwk_set_url: https://sso.jseba-auth.dev/application/o/grafana-pilot/jwks/
+      validate_id_token: true
+      use_pkce: true
+      login_attribute_path: preferred_username
+      email_attribute_path: "email || join('@', [sub, 'authentik.invalid'])"
+      # Keep the JMESPath string literal inside the INI value.
+      role_attribute_path: "to_string('Viewer')"
+      role_attribute_strict: true
+      allow_assign_grafana_admin: false
+  additionalDataSources:
+    - name: VictoriaLogs
+      uid: victorialogs
+      type: victoriametrics-logs-datasource
+      access: proxy
+      url: http://victoria-logs.logging.svc.cluster.local:9428
+      isDefault: false
+      editable: false
+      jsonData:
+        maxLines: 1000

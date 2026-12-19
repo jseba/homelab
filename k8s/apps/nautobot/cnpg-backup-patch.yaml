@@ -1,0 +1,23 @@
+# Merge into the CNPG Cluster spec for nautobot/nautobot-db in LAB-67.
+metadata:
+  name: nautobot-db
+  namespace: nautobot
+spec:
+  projectedVolumeTemplate:
+    sources:
+      - serviceAccountToken:
+          audience: ""
+          expirationSeconds: 3600
+          path: google-wif/token
+  postgresql:
+    parameters:
+      archive_timeout: "5min"
+  plugins:
+    - name: barman-cloud.cloudnative-pg.io
+      isWALArchiver: true
+      parameters:
+        barmanObjectName: nautobot-backups
+        # Increment generation suffix (-g1 -> -g2) before any clean-slate initdb
+        # so fresh timeline-1 WALs never collide with retained objects in GCS.
+        serverName: nautobot-db-g2
+        sidecarImage: ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar@sha256:c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0

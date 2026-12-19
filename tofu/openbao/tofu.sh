@@ -11,7 +11,7 @@ tofu_common_init
 
 kube_context=${OPENBAO_TOFU_KUBE_CONTEXT:-sebalabs-kosmos-a}
 openbao_namespace=${OPENBAO_TOFU_NAMESPACE:-openbao-admin}
-bao_cacert="$repo_root/omni/secrets/openbao-ca.pem"
+bao_cacert="$repo_root/k8s/bootstrap/secrets/openbao-ca.pem"
 bootstrap_mode=${OPENBAO_TOFU_BOOTSTRAP:-0}
 subcommand=${1:-}
 

@@ -1,0 +1,61 @@
+apiVersion: piraeus.io/v1
+kind: LinstorSatelliteConfiguration
+metadata:
+  name: leap-micro-storage
+spec:
+  internalTLS:
+    secretName: linstor-satellite-internal-tls
+  ipFamilies: [IPv4]
+  podTemplate:
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      initContainers:
+        # Stock openSUSE Leap Micro 6.2 drbd-kmp-default is loaded at boot from /lib/modules.
+        # Upstream drbd-shutdown-guard and systemd D-Bus mounts remain intact.
+        - name: drbd-module-loader
+          $patch: delete
+---
+apiVersion: piraeus.io/v1
+kind: LinstorSatelliteConfiguration
+metadata:
+  name: flash-lvm-thin
+spec:
+  nodeSelector:
+    k8s.jseba.dev/linstor-flash: "true"
+  storagePools:
+    - name: lvm-thin-flash
+      lvmThinPool:
+        volumeGroup: vg_linstor
+        thinPool: thinpool0
+---
+apiVersion: piraeus.io/v1
+kind: LinstorSatelliteConfiguration
+metadata:
+  name: k8s-ssd-01
+spec:
+  nodeSelector:
+    k8s.jseba.dev/zfs-pool-k8s-ssd-01: "true"
+  storagePools:
+    - name: ssd-zfs
+      zfsThinPool:
+        zPool: k8s-ssd-01/linstor
+---
+apiVersion: piraeus.io/v1
+kind: LinstorCluster
+metadata:
+  name: linstorcluster
+spec:
+  nodeAffinity:
+    nodeSelectorTerms:
+      - matchExpressions:
+          - key: k8s.jseba.dev/piraeus
+            operator: In
+            values:
+              - diskful
+              - diskless
+  internalTLS:
+    secretName: linstor-controller-internal-tls
+  properties:
+    - name: TcpPortAutoRange
+      value: 7000-7099

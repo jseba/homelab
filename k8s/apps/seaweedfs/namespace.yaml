@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: seaweedfs
+  labels:
+    # SeaweedFS Volume Server mounts /srv/k8s-hdd-01/seaweedfs via hostPath on khdd01.
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/audit: restricted
+    k8s.jseba.dev/openbao-ca: "true"

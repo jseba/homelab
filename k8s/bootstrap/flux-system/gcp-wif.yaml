@@ -1,0 +1,21 @@
+# Non-secret GCP Workload Identity Federation ADC configuration mounted into
+# flux-system/source-controller so Flux pulls OCI manifests from GAR before ESO exists.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: flux-gcp-wif
+  namespace: flux-system
+  labels:
+    app.kubernetes.io/part-of: flux
+data:
+  credential-configuration.json: |
+    {
+      "universe_domain": "googleapis.com",
+      "type": "external_account",
+      "audience": "//iam.googleapis.com/projects/194267936710/locations/global/workloadIdentityPools/kosmos-a/providers/kubernetes",
+      "subject_token_type": "urn:ietf:params:oauth:token-type:jwt",
+      "token_url": "https://sts.googleapis.com/v1/token",
+      "credential_source": {
+        "file": "/var/run/secrets/google/token"
+      }
+    }

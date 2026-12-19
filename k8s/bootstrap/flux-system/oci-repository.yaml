@@ -1,0 +1,21 @@
+# Keyless GCP WIF OCIRepository pulling single-layer k8s/ manifests from GAR.
+# Intentionally omits .spec.secretRef and .spec.serviceAccountName so provider: gcp
+# authenticates directly via source-controller's pod-level GOOGLE_APPLICATION_CREDENTIALS.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: homelab-manifests
+  namespace: flux-system
+spec:
+  interval: 1m
+  timeout: 60s
+  provider: gcp
+  url: oci://us-central1-docker.pkg.dev/project-1ddac4e9-eb29-4bf1-b5b/kosmos-gitops/homelab-manifests
+  ref:
+    tag: main
+  # Ready for keyless Cosign signature verification alignment (LAB-89):
+  # verify:
+  #   provider: cosign
+  #   matchOIDCIdentity:
+  #     - issuer: "^https://token\\.actions\\.githubusercontent\\.com$"
+  #       subject: "^https://github\\.com/jseba/homelab/\\.github/workflows/publish-gitops-oci\\.yml@refs/heads/main$"

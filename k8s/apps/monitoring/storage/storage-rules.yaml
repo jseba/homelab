@@ -1,0 +1,121 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: k8s-storage
+  namespace: monitoring
+  labels:
+    release: prometheus-stack
+spec:
+  groups:
+    - name: k8s-storage
+      rules:
+        - alert: PiraeusControllerScrapeUnavailable
+          expr: absent(up{job="linstor-controller",namespace="piraeus-datastore"} == 1)
+          for: 5m
+          labels:
+            severity: warning
+            namespace: piraeus-datastore
+          annotations:
+            summary: LINSTOR controller metrics are unavailable
+            description: Check the controller Deployment and the api port on the linstor-controller Service.
+            runbook_url: https://piraeus.io/docs/v2.12.1/how-to/troubleshooting/
+        - alert: LinstorSatelliteOffline
+          expr: |
+            (linstor_node_state{job="linstor-controller",nodetype="SATELLITE"} != 2)
+              and on (node) kube_node_info
+          for: 5m
+          labels:
+            severity: warning
+            namespace: piraeus-datastore
+          annotations:
+            summary: LINSTOR satellite {{ $labels.node }} is not Online
+            description: Active Kubernetes node {{ $labels.node }} reports LINSTOR state {{ $value }}. Powered-off elastic nodes whose Node objects have been deleted are excluded.
+            runbook_url: https://github.com/jseba/homelab/blob/main/k8s/bootstrap/piraeus/README.md
+        - alert: PiraeusStoragePoolUnavailable
+          expr: |
+            max by (storage_pool) (linstor_storage_pool_error_count{job="linstor-controller",storage_pool=~"lvm-thin-flash|ssd-zfs"}) > 0
+              or (
+                absent(linstor_storage_pool_capacity_total_bytes{job="linstor-controller",storage_pool="lvm-thin-flash"} > 0)
+                  and on () (up{job="linstor-controller",namespace="piraeus-datastore"} == 1)
+              )
+          for: 5m
+          labels:
+            severity: critical
+            namespace: piraeus-datastore
+          annotations:
+            summary: LINSTOR storage pool reports errors or missing capacity
+            description: Check the diskful satellites, LVM-thin/ZFS datasets, and LINSTOR storage-pool status.
+            runbook_url: https://github.com/jseba/homelab/blob/main/k8s/bootstrap/piraeus/README.md
+        - alert: PiraeusStoragePoolLowSpace
+          expr: |
+            linstor_storage_pool_capacity_free_bytes{job="linstor-controller",storage_pool=~"lvm-thin-flash|ssd-zfs"}
+              / (linstor_storage_pool_capacity_total_bytes{job="linstor-controller",storage_pool=~"lvm-thin-flash|ssd-zfs"} > 0)
+              < 0.15
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: LINSTOR storage pool {{ $labels.storage_pool }} is low on free space on {{ $labels.node }}
+            description: "{{ $labels.node }} has {{ $value | humanizePercentage }} of {{ $labels.storage_pool }} capacity free."
+            runbook_url: https://github.com/jseba/homelab/blob/main/k8s/bootstrap/piraeus/README.md
+        - alert: PiraeusZFSPoolNotOnline
+          expr: |
+            absent(node_zfs_zpool_state{job="node-exporter",zpool="k8s-ssd-01",state="online"} == 1)
+              or absent(node_zfs_zpool_state{job="node-exporter",zpool="k8s-hdd-01",state="online"} == 1)
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: Required OpenZFS pool is not reporting Online
+            description: Check zpool status on kssd01 (k8s-ssd-01) and khdd01 (k8s-hdd-01) and verify node exporter scrapes.
+            runbook_url: https://github.com/jseba/homelab/blob/main/k8s/bootstrap/piraeus/README.md
+        - alert: PiraeusDRBDReactorScrapeUnavailable
+          expr: up{job="drbd-reactor",namespace="piraeus-datastore"} == 0 or absent(up{job="drbd-reactor",namespace="piraeus-datastore"})
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: DRBD Reactor metrics are unavailable
+            description: Check the LINSTOR satellite Pods and their prometheus port.
+            runbook_url: https://github.com/jseba/homelab/blob/main/k8s/bootstrap/piraeus/README.md
+        - alert: PiraeusDRBDPeerDisconnected
+          expr: |
+            group by (namespace, node, name, conn_name, peer_node_id) (
+              drbd_connection_state{job="drbd-reactor",drbd_connection_state!~"Connected|"} > 0
+                and on (node) linstor_storage_pool_capacity_total_bytes{job="linstor-controller",storage_pool=~"lvm-thin-flash|ssd-zfs"}
+            )
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: DRBD resource {{ $labels.name }} has lost its connection to {{ $labels.conn_name }}
+            description: Diskful satellite {{ $labels.node }} reports a disconnected peer. Check DRBD status and the VLAN 240 path.
+            runbook_url: https://github.com/jseba/homelab/blob/main/k8s/bootstrap/piraeus/README.md
+    - name: k8s-etcd-storage
+      rules:
+        - alert: EtcdWalFsyncDurationHigh
+          expr: |
+            histogram_quantile(
+              0.99,
+              sum by (instance, le) (rate(etcd_disk_wal_fsync_duration_seconds_bucket[5m]))
+            ) > 0.025
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: etcd WAL fsync p99 latency exceeds 25ms on {{ $labels.instance }}
+            description: Converged control-plane etcd WAL fsync p99 is {{ $value | humanizeDuration }}. Verify OS SSD health, chattr +C /var/lib/etcd, and io.weight isolation.
+            runbook_url: https://github.com/jseba/homelab/blob/main/docs/adr/0001-leap-micro-upstream-kubernetes.md
+        - alert: EtcdWalFsyncDurationCritical
+          expr: |
+            histogram_quantile(
+              0.99,
+              sum by (instance, le) (rate(etcd_disk_wal_fsync_duration_seconds_bucket[5m]))
+            ) > 0.1
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: etcd WAL fsync p99 latency exceeds 100ms on {{ $labels.instance }}
+            description: Converged control-plane etcd WAL fsync p99 is {{ $value | humanizeDuration }}. Raft quorum stability is at risk.
+            runbook_url: https://github.com/jseba/homelab/blob/main/docs/adr/0001-leap-micro-upstream-kubernetes.md

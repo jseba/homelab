@@ -1,0 +1,18 @@
+apiVersion: cilium.io/v2alpha1
+kind: CiliumL2AnnouncementPolicy
+metadata:
+  name: private-workloads
+spec:
+  serviceSelector:
+    matchLabels:
+      io.kubernetes.service.namespace: workload-gateway
+      io.kubernetes.service.name: cilium-gateway-private-workloads
+  nodeSelector:
+    matchLabels:
+      k8s.jseba.dev/l2-announcer: "true"
+  interfaces:
+    - "^r640-uplink$"
+    - "^eno1np0$"
+    - "^ens6f1np1$"
+  externalIPs: false
+  loadBalancerIPs: true

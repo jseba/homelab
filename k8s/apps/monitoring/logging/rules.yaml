@@ -1,0 +1,110 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: k8s-logging
+  namespace: monitoring
+  labels:
+    release: prometheus-stack
+spec:
+  groups:
+    - name: k8s-logging
+      rules:
+        - record: logging:victorialogs_pvc_free_bytes_ratio
+          expr: |
+            kubelet_volume_stats_available_bytes{namespace="logging",persistentvolumeclaim=~".*victoria-logs.*"}
+              / (kubelet_volume_stats_capacity_bytes{namespace="logging",persistentvolumeclaim=~".*victoria-logs.*"} > 0)
+        - record: logging:victorialogs_pvc_free_inodes_ratio
+          expr: |
+            kubelet_volume_stats_inodes_free{namespace="logging",persistentvolumeclaim=~".*victoria-logs.*"}
+              / (kubelet_volume_stats_inodes{namespace="logging",persistentvolumeclaim=~".*victoria-logs.*"} > 0)
+        - record: logging:vector_disk_buffer_utilization_ratio
+          expr: |
+            vector_buffer_size_bytes{job="vector",component_id="victoria_logs",buffer_type="disk"}
+              / (vector_buffer_max_size_bytes{job="vector",component_id="victoria_logs",buffer_type="disk"} > 0)
+        - alert: VictoriaLogsUnavailable
+          expr: absent(up{job="victoria-logs",namespace="logging"} == 1)
+          for: 5m
+          labels:
+            severity: critical
+            namespace: logging
+          annotations:
+            summary: VictoriaLogs has no healthy scrape target
+            description: Check the VictoriaLogs StatefulSet, PVC, ServiceMonitor, and Cilium access to /metrics.
+            runbook_url: https://github.com/jseba/homelab/blob/main/k8s/apps/monitoring/logging/README.md#alerts
+        - alert: VictoriaLogsIngestionErrors
+          expr: |
+            sum by (path) (increase(vl_http_errors_total{job="victoria-logs",path=~"/insert/.*"}[5m])) > 0
+              or sum by (reason) (increase(vl_rows_dropped_total{job="victoria-logs",reason!="debug"}[5m])) > 0
+          for: 1m
+          labels:
+            severity: warning
+            namespace: logging
+          annotations:
+            summary: VictoriaLogs reported ingestion errors or rejected rows
+            description: Check the VictoriaLogs error logs and the affected ingestion path or rejection reason.
+            runbook_url: https://github.com/jseba/homelab/blob/main/k8s/apps/monitoring/logging/README.md#alerts
+        - alert: VictoriaLogsStorageReadOnly
+          expr: vl_storage_is_read_only{job="victoria-logs",path="/storage"} == 1
+          for: 2m
+          labels:
+            severity: critical
+            namespace: logging
+          annotations:
+            summary: VictoriaLogs storage is read-only
+            description: Check free bytes and inodes on the piraeus-replicated PVC and the VictoriaLogs pod logs.
+            runbook_url: https://github.com/jseba/homelab/blob/main/k8s/apps/monitoring/logging/README.md#alerts
+        - alert: VectorScrapeMissingOnReadyNode
+          expr: |
+            max by (node) (kube_node_status_condition{condition="Ready",status="true"} == 1)
+              unless on (node) (up{job="vector",namespace="logging-agents"} == 1)
+          for: 10m
+          labels:
+            severity: warning
+            namespace: logging-agents
+          annotations:
+            summary: Vector metrics unavailable on {{ $labels.node }}
+            description: Check the Vector pod, PodMonitor, and metrics NetworkPolicy on this Ready node.
+            runbook_url: https://github.com/jseba/homelab/blob/main/k8s/apps/monitoring/logging/README.md#alerts
+        - alert: VectorDroppedEvents
+          expr: |
+            sum by (node, pod, component_id) (
+              increase(vector_component_discarded_events_total{job="vector",intentional!="true"}[5m])
+            ) > 0
+          for: 1m
+          labels:
+            severity: warning
+            namespace: logging-agents
+          annotations:
+            summary: Vector dropped events on {{ $labels.node }}
+            description: Check the pod logs and error counters for component {{ $labels.component_id }}.
+            runbook_url: https://github.com/jseba/homelab/blob/main/k8s/apps/monitoring/logging/README.md#alerts
+        - alert: VectorDiskBufferSaturation
+          expr: logging:vector_disk_buffer_utilization_ratio > 0.80
+          for: 5m
+          labels:
+            severity: warning
+            namespace: logging-agents
+          annotations:
+            summary: Vector disk buffer is filling on {{ $labels.node }}
+            description: "The VictoriaLogs sink buffer is {{ $value | humanizePercentage }} full. Check VictoriaLogs ingestion and this node's network path."
+            runbook_url: https://github.com/jseba/homelab/blob/main/k8s/apps/monitoring/logging/README.md#alerts
+        - alert: VictoriaLogsPVCFreeBytesLow
+          expr: logging:victorialogs_pvc_free_bytes_ratio < 0.10
+          for: 15m
+          labels:
+            severity: warning
+            namespace: logging
+          annotations:
+            summary: VictoriaLogs PVC {{ $labels.persistentvolumeclaim }} is low on free bytes
+            description: "PVC {{ $labels.persistentvolumeclaim }} has {{ $value | humanizePercentage }} of bytes available."
+            runbook_url: https://github.com/jseba/homelab/blob/main/k8s/apps/monitoring/logging/README.md#alerts
+        - alert: VictoriaLogsPVCFreeInodesLow
+          expr: logging:victorialogs_pvc_free_inodes_ratio < 0.10
+          for: 15m
+          labels:
+            severity: warning
+            namespace: logging
+          annotations:
+            summary: VictoriaLogs PVC {{ $labels.persistentvolumeclaim }} is low on free inodes
+            description: "PVC {{ $labels.persistentvolumeclaim }} has {{ $value | humanizePercentage }} of inodes available."
+            runbook_url: https://github.com/jseba/homelab/blob/main/k8s/apps/monitoring/logging/README.md#alerts

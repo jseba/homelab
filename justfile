@@ -4,8 +4,6 @@ set positional-arguments
 # Keep the YubiKey identity available as a fallback on every platform.
 export SOPS_AGE_KEY_CMD := "age-plugin-yubikey --identity"
 
-export OMNICONTEXT := "sebalabs"
-
 # List available commands.
 default:
     @just --list
@@ -26,14 +24,6 @@ ansible-inventory *args:
 ansible-galaxy *args:
     @cd ansible && ansible-galaxy "$@"
 
-# Validate, preview (default), apply, or verify the Omni cluster configuration.
-omni-cluster context=OMNICONTEXT action="preview":
-    @bash omni/scripts/cluster.sh "$@"
-
-# Compare the pinned clients to the running Omni instance and selected Talos nodes.
-cli-versions-check omni-context talos-context +nodes:
-    @bash omni/scripts/cli-versions-check.sh "$@"
-
 # Idempotently create and harden the out-of-band GCS bucket for OpenTofu state.
 tofu-bootstrap-state-bucket:
     @bash tofu/bootstrap-state-bucket.sh
@@ -46,9 +36,9 @@ tofu-authentik *args:
 tofu-openbao *args:
     @bash tofu/openbao/tofu.sh "$@"
 
-# Validate, preview (default), or apply the Nautobot stack on kosmos-a.
+# Validate, preview (default), or apply the Nautobot stack.
 nautobot action="preview":
-    @bash omni/nautobot/deploy.sh "$@"
+    @bash k8s/apps/nautobot/deploy.sh "$@"
 
 # Manage Google Cloud foundation and write-only secrets with OpenTofu.
 tofu-gcp *args:
@@ -56,7 +46,7 @@ tofu-gcp *args:
 
 # Encrypt or rotate the Argo CD GitHub App secret payload into tofu/gcp/argocd-repo-github-app.sops.json.
 argocd-encrypt-repo-secret app-id installation-id pem-path:
-    @bash omni/argocd/encrypt-repo-secret.sh "$@"
+    @bash k8s/bootstrap/argocd/encrypt-repo-secret.sh "$@"
 
 # Encrypt or rotate a foundation secret payload into tofu/gcp/*.sops.json.
 gcp-encrypt-secret *args:

@@ -1,0 +1,136 @@
+# Permanent Layer-0 bootstrap DAG owned exclusively by Flux (k8s/bootstrap/).
+# Argo CD owns Layer-1 workloads (k8s/apps/) and is explicitly barred from
+# reconciling any Layer-0 namespace (LAB-58, ADR 0001).
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: bootstrap-secrets-tls
+  namespace: flux-system
+spec:
+  interval: 5m
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  wait: true
+  force: false
+  sourceRef:
+    kind: OCIRepository
+    name: homelab-manifests
+  path: ./k8s/bootstrap/waves/wave1-secrets-tls
+  healthChecks:
+    - apiVersion: apps/v1
+      kind: Deployment
+      name: external-secrets
+      namespace: external-secrets
+    - apiVersion: apps/v1
+      kind: Deployment
+      name: cert-manager
+      namespace: cert-manager
+    - apiVersion: apps/v1
+      kind: Deployment
+      name: trust-manager
+      namespace: trust-manager
+    - apiVersion: apps/v1
+      kind: Deployment
+      name: google-cas-issuer
+      namespace: cert-manager
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: bootstrap-piraeus
+  namespace: flux-system
+spec:
+  interval: 5m
+  retryInterval: 1m
+  timeout: 8m
+  prune: true
+  wait: true
+  force: false
+  dependsOn:
+    - name: bootstrap-secrets-tls
+  sourceRef:
+    kind: OCIRepository
+    name: homelab-manifests
+  path: ./k8s/bootstrap/waves/wave2-piraeus
+  healthChecks:
+    - apiVersion: apps/v1
+      kind: Deployment
+      name: piraeus-operator-controller-manager
+      namespace: piraeus-datastore
+    - apiVersion: apps/v1
+      kind: Deployment
+      name: linstor-controller
+      namespace: piraeus-datastore
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: bootstrap-core-runtime
+  namespace: flux-system
+spec:
+  interval: 5m
+  retryInterval: 1m
+  timeout: 8m
+  prune: true
+  wait: true
+  force: false
+  dependsOn:
+    - name: bootstrap-piraeus
+  sourceRef:
+    kind: OCIRepository
+    name: homelab-manifests
+  path: ./k8s/bootstrap/waves/wave3-core-runtime
+  healthChecks:
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      name: openbao
+      namespace: openbao
+    - apiVersion: gateway.networking.k8s.io/v1
+      kind: Gateway
+      name: private-workloads
+      namespace: workload-gateway
+    - apiVersion: apps/v1
+      kind: DaemonSet
+      name: kured
+      namespace: kured
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: bootstrap-operators-argocd
+  namespace: flux-system
+spec:
+  interval: 5m
+  retryInterval: 1m
+  timeout: 10m
+  prune: true
+  wait: true
+  force: false
+  dependsOn:
+    - name: bootstrap-core-runtime
+  sourceRef:
+    kind: OCIRepository
+    name: homelab-manifests
+  path: ./k8s/bootstrap/waves/wave4-operators-argocd
+  healthChecks:
+    - apiVersion: apps/v1
+      kind: Deployment
+      name: cnpg-controller-manager
+      namespace: cnpg-system
+    - apiVersion: apps/v1
+      kind: Deployment
+      name: barman-cloud
+      namespace: cnpg-system
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      name: argocd-application-controller
+      namespace: argocd
+    - apiVersion: apps/v1
+      kind: Deployment
+      name: argocd-repo-server
+      namespace: argocd
+    - apiVersion: apps/v1
+      kind: Deployment
+      name: argocd-server
+      namespace: argocd

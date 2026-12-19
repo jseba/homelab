@@ -1,0 +1,211 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: source-controller
+  namespace: flux-system
+  labels:
+    app: source-controller
+    app.kubernetes.io/part-of: flux
+spec:
+  type: ClusterIP
+  selector:
+    app: source-controller
+  ports:
+    - name: http
+      port: 80
+      protocol: TCP
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: source-controller
+  namespace: flux-system
+  labels:
+    app: source-controller
+    app.kubernetes.io/component: source-controller
+    app.kubernetes.io/part-of: flux
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: source-controller
+  template:
+    metadata:
+      labels:
+        app: source-controller
+        app.kubernetes.io/component: source-controller
+        app.kubernetes.io/part-of: flux
+    spec:
+      serviceAccountName: source-controller
+      terminationGracePeriodSeconds: 10
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: manager
+          image: ghcr.io/fluxcd/source-controller:v1.10.3@sha256:dc7bf833dc2351d7f625e17d8d7475624f321d65b7c9c5b93b526dea0fbe80f8
+          imagePullPolicy: IfNotPresent
+          args:
+            - --events-addr=
+            - --watch-all-namespaces=false
+            - --log-level=info
+            - --log-encoding=json
+            - --enable-leader-election
+            - --storage-path=/data
+            - --storage-adv-addr=source-controller.$(RUNTIME_NAMESPACE).svc.cluster.local.
+          env:
+            - name: RUNTIME_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: TUF_ROOT
+              value: /tmp/.sigstore
+            - name: GOOGLE_APPLICATION_CREDENTIALS
+              value: /var/run/secrets/google-wif/credential-configuration.json
+          ports:
+            - name: http
+              containerPort: 9090
+              protocol: TCP
+            - name: http-prom
+              containerPort: 8080
+              protocol: TCP
+            - name: healthz
+              containerPort: 9440
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: healthz
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+            - name: google-wif
+              mountPath: /var/run/secrets/google-wif
+              readOnly: true
+            - name: google-token
+              mountPath: /var/run/secrets/google
+              readOnly: true
+      volumes:
+        - name: data
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+        - name: google-wif
+          configMap:
+            name: flux-gcp-wif
+        - name: google-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: //iam.googleapis.com/projects/194267936710/locations/global/workloadIdentityPools/kosmos-a/providers/kubernetes
+                  expirationSeconds: 3600
+                  path: token
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kustomize-controller
+  namespace: flux-system
+  labels:
+    app: kustomize-controller
+    app.kubernetes.io/component: kustomize-controller
+    app.kubernetes.io/part-of: flux
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: kustomize-controller
+  template:
+    metadata:
+      labels:
+        app: kustomize-controller
+        app.kubernetes.io/component: kustomize-controller
+        app.kubernetes.io/part-of: flux
+    spec:
+      serviceAccountName: kustomize-controller
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: manager
+          image: ghcr.io/fluxcd/kustomize-controller:v1.10.3@sha256:3023a4dd21ff4892bc694e30dacf7a260c6cbeec1c947d807194b195e7856ad9
+          imagePullPolicy: IfNotPresent
+          args:
+            - --events-addr=
+            - --watch-all-namespaces=false
+            - --log-level=info
+            - --log-encoding=json
+            - --enable-leader-election
+            - --concurrent=4
+          env:
+            - name: RUNTIME_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+          ports:
+            - name: http-prom
+              containerPort: 8080
+              protocol: TCP
+            - name: healthz
+              containerPort: 9440
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: healthz
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: healthz
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: temp
+              mountPath: /tmp
+      volumes:
+        - name: temp
+          emptyDir: {}

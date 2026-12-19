@@ -1,0 +1,12 @@
+# Lock down the built-in default AppProject so Applications must explicitly opt into a scoped project.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: default
+  namespace: argocd
+spec:
+  description: Locked-down default project (no permitted sources or destinations)
+  sourceRepos: []
+  destinations: []
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist: []

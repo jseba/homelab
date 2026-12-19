@@ -1,0 +1,79 @@
+# Scoped Layer-1 AppProject reconciled by Argo CD from the GAR OCI artifact.
+# Every Layer-0 Flux-owned namespace is explicitly denied to prevent circular self-management (LAB-58).
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: core-services
+  namespace: argocd
+spec:
+  description: Layer-1 platform and application workloads from GAR OCI (Layer-0 namespaces explicitly denied)
+  sourceRepos:
+    - oci://us-central1-docker.pkg.dev/project-1ddac4e9-eb29-4bf1-b5b/kosmos-gitops/homelab-manifests
+  sourceNamespaces:
+    - argocd
+  destinations:
+    # Explicitly permitted Layer-1 workload namespaces:
+    - server: https://kubernetes.default.svc
+      namespace: logging
+    - server: https://kubernetes.default.svc
+      namespace: logging-agents
+    - server: https://kubernetes.default.svc
+      namespace: monitoring
+    - server: https://kubernetes.default.svc
+      namespace: monitoring-node-exporter
+    - server: https://kubernetes.default.svc
+      namespace: authentik
+    - server: https://kubernetes.default.svc
+      namespace: authentik-restore
+    - server: https://kubernetes.default.svc
+      namespace: nautobot
+    - server: https://kubernetes.default.svc
+      namespace: nautobot-restore
+    - server: https://kubernetes.default.svc
+      namespace: seaweedfs
+    - server: https://kubernetes.default.svc
+      namespace: seaweedfs-restore
+    # Explicit denies for every Layer-0 Flux-managed foundation namespace:
+    - server: "*"
+      namespace: "!flux-system"
+    - server: "*"
+      namespace: "!argocd"
+    - server: "*"
+      namespace: "!kube-system"
+    - server: "*"
+      namespace: "!openbao"
+    - server: "*"
+      namespace: "!openbao-admin"
+    - server: "*"
+      namespace: "!external-secrets"
+    - server: "*"
+      namespace: "!cert-manager"
+    - server: "*"
+      namespace: "!trust-manager"
+    - server: "*"
+      namespace: "!piraeus-datastore"
+    - server: "*"
+      namespace: "!cluster-secrets"
+    - server: "*"
+      namespace: "!workload-gateway"
+    - server: "*"
+      namespace: "!cnpg-system"
+    - server: "*"
+      namespace: "!kured"
+  clusterResourceWhitelist:
+    - group: admissionregistration.k8s.io
+      kind: ValidatingAdmissionPolicy
+    - group: admissionregistration.k8s.io
+      kind: ValidatingAdmissionPolicyBinding
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRole
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRoleBinding
+  namespaceResourceWhitelist:
+    - group: "*"
+      kind: "*"
+  namespaceResourceBlacklist:
+    - group: ""
+      kind: ResourceQuota
+    - group: ""
+      kind: LimitRange

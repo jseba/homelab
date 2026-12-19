@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kured
+  labels:
+    # kured watches /var/run/reboot-required and triggers host systemd reboots for transactional-update.
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/audit: restricted

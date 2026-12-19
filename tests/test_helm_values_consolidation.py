@@ -23,9 +23,9 @@ def yq_doc(path: Path) -> dict:
 class HelmValuesConsolidationTests(unittest.TestCase):
     def test_overlay_values_files_removed_and_unreferenced(self):
         removed = (
-            "omni/workload-endpoints/https/cert-manager-values.yaml",
-            "omni/monitoring/grafana-authentik-pilot-values.yaml",
-            "omni/monitoring/grafana-victorialogs-values.yaml",
+            "k8s/bootstrap/workload-endpoints/https/cert-manager-values.yaml",
+            "k8s/apps/monitoring/grafana-authentik-pilot-values.yaml",
+            "k8s/apps/monitoring/grafana-victorialogs-values.yaml",
         )
         for rel in removed:
             self.assertFalse((ROOT / rel).exists(), f"obsolete overlay still exists: {rel}")
@@ -35,7 +35,7 @@ class HelmValuesConsolidationTests(unittest.TestCase):
             "grafana-authentik-pilot-values.yaml",
             "grafana-victorialogs-values.yaml",
         )
-        for path in (ROOT / "omni").rglob("*"):
+        for path in (ROOT / "k8s").rglob("*"):
             if not path.is_file():
                 continue
             text = path.read_text(encoding="utf-8", errors="ignore")
@@ -43,7 +43,7 @@ class HelmValuesConsolidationTests(unittest.TestCase):
                 self.assertNotIn(ref, text, f"{path.relative_to(ROOT)} still references {ref}")
 
     def test_cert_manager_values_consolidated_and_bootstrap_tolerant(self):
-        vals = yq_doc(ROOT / "omni/secrets/cert-manager-values.yaml")
+        vals = yq_doc(ROOT / "k8s/bootstrap/secrets/cert-manager-values.yaml")
         self.assertEqual(vals["crds"], {"enabled": True, "keep": True})
         self.assertIn("--issuer-ambient-credentials=true", vals["extraArgs"])
         self.assertIn("--cluster-issuer-ambient-credentials=false", vals["extraArgs"])
@@ -61,11 +61,11 @@ class HelmValuesConsolidationTests(unittest.TestCase):
         self.assertEqual(cm_source, {"name": "pilot-acme-wif", "optional": True})
 
     def test_prometheus_stack_values_consolidated_with_optional_oidc_secret(self):
-        vals = yq_doc(ROOT / "omni/monitoring/values.yaml")
+        vals = yq_doc(ROOT / "k8s/apps/monitoring/values.yaml")
         self.assertEqual(vals["fullnameOverride"], "prometheus-stack")
         self.assertEqual(
-            vals["prometheus"]["prometheusSpec"]["nodeSelector"],
-            {"k8s.jseba.dev/prometheus": "true"},
+            vals["prometheus"]["prometheusSpec"]["storageSpec"]["volumeClaimTemplate"]["spec"]["storageClassName"],
+            "piraeus-replicated",
         )
 
         grafana = vals["grafana"]

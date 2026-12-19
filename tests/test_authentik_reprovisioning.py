@@ -7,9 +7,9 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-OPENTOFU_BP = ROOT / "omni/authentik/opentofu-blueprint.yaml"
-RBAC_BP = ROOT / "omni/authentik/rbac-blueprint.yaml"
-AUTHENTIK_VALUES = ROOT / "omni/authentik/values.yaml"
+OPENTOFU_BP = ROOT / "k8s/apps/authentik/opentofu-blueprint.yaml"
+RBAC_BP = ROOT / "k8s/apps/authentik/rbac-blueprint.yaml"
+AUTHENTIK_VALUES = ROOT / "k8s/apps/authentik/values.yaml"
 TOFU_AUTHENTIK = ROOT / "tofu/authentik"
 
 
@@ -160,9 +160,9 @@ class AuthentikReprovisioningBoundaryTests(unittest.TestCase):
             self.assertEqual(res.returncode, 0, res.stderr)
 
         # 4. trust-manager Bundle/openbao-ca distributes openbao-ca to labeled monitoring and nautobot namespaces.
-        pinned_ca = (ROOT / "omni/secrets/openbao-ca.pem").read_text(encoding="utf-8").strip()
+        pinned_ca = (ROOT / "k8s/bootstrap/secrets/openbao-ca.pem").read_text(encoding="utf-8").strip()
         res_trust = subprocess.run(
-            ["yq", "eval-all", "-o=json", "[.]", str(ROOT / "omni/secrets/openbao-trust.yaml")],
+            ["yq", "eval-all", "-o=json", "[.]", str(ROOT / "k8s/bootstrap/secrets/openbao-trust.yaml")],
             cwd=ROOT,
             capture_output=True,
             text=True,
@@ -180,8 +180,8 @@ class AuthentikReprovisioningBoundaryTests(unittest.TestCase):
             {"k8s.jseba.dev/openbao-ca": "true"},
         )
         for ns_path, ns_name in (
-            (ROOT / "omni/monitoring/namespaces.yaml", "monitoring"),
-            (ROOT / "omni/nautobot/namespaces.yaml", "nautobot"),
+            (ROOT / "k8s/apps/monitoring/namespaces.yaml", "monitoring"),
+            (ROOT / "k8s/apps/nautobot/namespaces.yaml", "nautobot"),
         ):
             res_ns = subprocess.run(
                 ["yq", "eval-all", "-o=json", "[.]", str(ns_path)],
@@ -197,7 +197,7 @@ class AuthentikReprovisioningBoundaryTests(unittest.TestCase):
         # 5. Grafana and Nautobot ESO manifests sync cleanly from OpenBao oidc/ mount.
         for manifest, ns, role, es_name, target_key, remote_key in (
             (
-                ROOT / "omni/monitoring/grafana-oidc-secret.yaml",
+                ROOT / "k8s/apps/monitoring/grafana-oidc-secret.yaml",
                 "monitoring",
                 "eso-openbao-monitoring",
                 "grafana-authentik-pilot",
@@ -205,7 +205,7 @@ class AuthentikReprovisioningBoundaryTests(unittest.TestCase):
                 "grafana",
             ),
             (
-                ROOT / "omni/nautobot/oidc-secret.yaml",
+                ROOT / "k8s/apps/nautobot/oidc-secret.yaml",
                 "nautobot",
                 "eso-openbao-nautobot",
                 "nautobot-oidc",

@@ -33,10 +33,10 @@ class FoundationSecretsTests(unittest.TestCase):
             TOFU_GCP / "encrypt-secret.sh",
             ROOT / "tofu/openbao/tofu.sh",
             ROOT / "tofu/authentik/tofu.sh",
-            ROOT / "omni/nautobot/render.sh",
-            ROOT / "omni/nautobot/deploy.sh",
-            ROOT / "omni/secrets/openbao-backup.sh",
-            ROOT / "omni/secrets/google-cas-issuer-post-render/post-render.sh",
+            ROOT / "k8s/apps/nautobot/render.sh",
+            ROOT / "k8s/apps/nautobot/deploy.sh",
+            ROOT / "k8s/bootstrap/secrets/openbao-backup.sh",
+            ROOT / "k8s/bootstrap/secrets/google-cas-issuer-post-render/post-render.sh",
         ):
             res = subprocess.run(
                 ["bash", "-n", str(script)],
@@ -78,7 +78,7 @@ class FoundationSecretsTests(unittest.TestCase):
 
     def test_eso_manifests_track_active_alias(self):
         # 1. ACME account keys in workload-gateway
-        acme_docs = yq_docs(ROOT / "omni/workload-endpoints/https/acme-accounts.yaml")
+        acme_docs = yq_docs(ROOT / "k8s/bootstrap/workload-endpoints/https/acme-accounts.yaml")
         stores = [d for d in acme_docs if d.get("kind") == "SecretStore"]
         self.assertEqual(len(stores), 1)
         self.assertEqual(stores[0]["metadata"]["namespace"], "workload-gateway")
@@ -119,20 +119,20 @@ class FoundationSecretsTests(unittest.TestCase):
             )
 
         # 2. Piraeus internal TLS
-        self.assertFalse((ROOT / "omni/secrets/tls-versions.json").exists())
-        piraeus_docs = yq_docs(ROOT / "omni/secrets/bootstrap-external-secrets.yaml")
+        self.assertFalse((ROOT / "k8s/bootstrap/secrets/tls-versions.json").exists())
+        piraeus_docs = yq_docs(ROOT / "k8s/bootstrap/secrets/bootstrap-external-secrets.yaml")
         self.assertEqual(len(piraeus_docs), 2)
         for doc in piraeus_docs:
             self.assertEqual(doc["spec"]["dataFrom"][0]["extract"]["version"], "active")
 
         # 3. Authentik signing key
-        auth_doc = yq_docs(ROOT / "omni/secrets/authentik-signing-key.yaml")[0]
+        auth_doc = yq_docs(ROOT / "k8s/bootstrap/secrets/authentik-signing-key.yaml")[0]
         self.assertEqual(auth_doc["spec"]["data"][0]["remoteRef"]["version"], "active")
 
         # 4. Nautobot secret key
-        naut_doc = yq_docs(ROOT / "omni/nautobot/secret-key.yaml")[0]
+        naut_doc = yq_docs(ROOT / "k8s/apps/nautobot/secret-key.yaml")[0]
         self.assertEqual(naut_doc["spec"]["data"][0]["remoteRef"]["version"], "active")
-        naut_versions = json.loads((ROOT / "omni/nautobot/secret-versions.json").read_text(encoding="utf-8"))
+        naut_versions = json.loads((ROOT / "k8s/apps/nautobot/secret-versions.json").read_text(encoding="utf-8"))
         self.assertNotIn("secret_key_version", naut_versions)
 
     def test_openbao_and_google_stores_are_directly_deployable(self):
@@ -142,9 +142,10 @@ class FoundationSecretsTests(unittest.TestCase):
             "locations/global/workloadIdentityPools/kosmos-a/providers/kubernetes"
         )
 
-        openbao_text = (ROOT / "omni/secrets/openbao-values.yaml").read_text(encoding="utf-8")
+        openbao_text = (ROOT / "k8s/bootstrap/secrets/openbao-values.yaml").read_text(encoding="utf-8")
         self.assertNotIn("RENDER_REQUIRED", openbao_text)
-        openbao_values = yq_docs(ROOT / "omni/secrets/openbao-values.yaml")[0]
+        openbao_values = yq_docs(ROOT / "k8s/bootstrap/secrets/openbao-values.yaml")[0]
+        self.assertEqual(openbao_values["server"]["dataStorage"]["storageClass"], "piraeus-replicated")
         volumes = {v["name"]: v for v in openbao_values["server"]["volumes"]}
         self.assertEqual(
             volumes["google-token"]["projected"]["sources"][0]["serviceAccountToken"]["audience"],
@@ -162,8 +163,8 @@ class FoundationSecretsTests(unittest.TestCase):
             self.assertIn(expected_line, raft_cfg)
 
         store_expectations = [
-            (ROOT / "omni/secrets/google-stores.yaml", {"openbao", "piraeus-datastore"}),
-            (ROOT / "omni/secrets/authentik-store.yaml", {"authentik"}),
+            (ROOT / "k8s/bootstrap/secrets/google-stores.yaml", {"openbao", "piraeus-datastore"}),
+            (ROOT / "k8s/bootstrap/secrets/authentik-store.yaml", {"authentik"}),
         ]
         for path, expected_namespaces in store_expectations:
             stores = [d for d in yq_docs(path) if d.get("kind") == "SecretStore"]
@@ -176,8 +177,8 @@ class FoundationSecretsTests(unittest.TestCase):
                 self.assertEqual(wif["serviceAccountRef"]["audiences"], [expected_audience])
 
         for path, ns, name in (
-            (ROOT / "omni/secrets/google-cas-issuer-wif.yaml", "cert-manager", "google-cas-issuer-wif"),
-            (ROOT / "omni/secrets/openbao-gcp-wif.yaml", "openbao", "openbao-gcp-wif"),
+            (ROOT / "k8s/bootstrap/secrets/google-cas-issuer-wif.yaml", "cert-manager", "google-cas-issuer-wif"),
+            (ROOT / "k8s/bootstrap/secrets/openbao-gcp-wif.yaml", "openbao", "openbao-gcp-wif"),
         ):
             docs = yq_docs(path)
             self.assertEqual(len(docs), 1)
@@ -193,11 +194,11 @@ class FoundationSecretsTests(unittest.TestCase):
 
         self.assertNotIn(
             "create-cred-config",
-            (ROOT / "omni/secrets/README.md").read_text(encoding="utf-8"),
+            (ROOT / "k8s/bootstrap/secrets/README.md").read_text(encoding="utf-8"),
         )
 
         # google-cas-issuer post-renderer defaults WIF_AUDIENCE when unset and fails closed on mismatch.
-        post_renderer = ROOT / "omni/secrets/google-cas-issuer-post-render/post-render.sh"
+        post_renderer = ROOT / "k8s/bootstrap/secrets/google-cas-issuer-post-render/post-render.sh"
         sample_deploy = """apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -256,20 +257,20 @@ spec:
         self.assertNotEqual(res_bad.returncode, 0)
 
     def test_trust_manager_distributes_openbao_ca_bundle_to_labeled_namespaces(self):
-        tm_values = yq_docs(ROOT / "omni/secrets/trust-manager-values.yaml")[0]
+        tm_values = yq_docs(ROOT / "k8s/bootstrap/secrets/trust-manager-values.yaml")[0]
         self.assertTrue(tm_values["crds"]["enabled"])
         self.assertTrue(tm_values["crds"]["keep"])
         self.assertFalse(tm_values["defaultPackage"]["enabled"])
         self.assertFalse(tm_values["secretTargets"]["enabled"])
         self.assertEqual(tm_values["app"]["trust"]["namespace"], "trust-manager")
 
-        trust_docs = yq_docs(ROOT / "omni/secrets/openbao-trust.yaml")
+        trust_docs = yq_docs(ROOT / "k8s/bootstrap/secrets/openbao-trust.yaml")
         self.assertEqual(len(trust_docs), 1, "openbao-trust.yaml must define only Bundle/openbao-ca")
         bundle = trust_docs[0]
         self.assertEqual(bundle["apiVersion"], "trust.cert-manager.io/v1alpha1")
         self.assertEqual(bundle["kind"], "Bundle")
         self.assertEqual(bundle["metadata"]["name"], "openbao-ca")
-        pinned_ca = (ROOT / "omni/secrets/openbao-ca.pem").read_text(encoding="utf-8").strip()
+        pinned_ca = (ROOT / "k8s/bootstrap/secrets/openbao-ca.pem").read_text(encoding="utf-8").strip()
         self.assertEqual(bundle["spec"]["sources"][0]["inLine"].strip(), pinned_ca)
         self.assertEqual(bundle["spec"]["target"]["configMap"]["key"], "ca.crt")
         self.assertEqual(
@@ -278,12 +279,12 @@ spec:
         )
 
         expected_labeled_namespaces = [
-            (ROOT / "omni/secrets/namespaces.yaml", "openbao"),
-            (ROOT / "omni/secrets/openbao-identities.yaml", "cluster-secrets"),
-            (ROOT / "omni/authentik/namespaces.yaml", "authentik"),
-            (ROOT / "omni/seaweedfs/namespace.yaml", "seaweedfs"),
-            (ROOT / "omni/monitoring/namespaces.yaml", "monitoring"),
-            (ROOT / "omni/nautobot/namespaces.yaml", "nautobot"),
+            (ROOT / "k8s/bootstrap/secrets/namespaces.yaml", "openbao"),
+            (ROOT / "k8s/bootstrap/secrets/openbao-identities.yaml", "cluster-secrets"),
+            (ROOT / "k8s/apps/authentik/namespaces.yaml", "authentik"),
+            (ROOT / "k8s/apps/seaweedfs/namespace.yaml", "seaweedfs"),
+            (ROOT / "k8s/apps/monitoring/namespaces.yaml", "monitoring"),
+            (ROOT / "k8s/apps/nautobot/namespaces.yaml", "nautobot"),
         ]
         for path, ns_name in expected_labeled_namespaces:
             ns_docs = {
@@ -300,7 +301,7 @@ spec:
 
         tm_ns = {
             d["metadata"]["name"]: d
-            for d in yq_docs(ROOT / "omni/secrets/namespaces.yaml")
+            for d in yq_docs(ROOT / "k8s/bootstrap/secrets/namespaces.yaml")
             if d.get("kind") == "Namespace"
         }["trust-manager"]
         self.assertEqual(tm_ns["metadata"]["labels"]["pod-security.kubernetes.io/enforce"], "restricted")
@@ -315,13 +316,13 @@ spec:
         )
 
         for removed in (
-            "omni/authentik/render.sh",
-            "omni/authentik/cnpg-backup-patch.yaml",
-            "omni/authentik/cnpg-restore-patch.yaml",
+            "k8s/apps/authentik/render.sh",
+            "k8s/apps/authentik/cnpg-backup-patch.yaml",
+            "k8s/apps/authentik/cnpg-restore-patch.yaml",
         ):
             self.assertFalse((ROOT / removed).exists(), f"{removed} should be removed")
 
-        creds_docs = yq_docs(ROOT / "omni/authentik/backup-credentials.yaml")
+        creds_docs = yq_docs(ROOT / "k8s/apps/authentik/backup-credentials.yaml")
         self.assertEqual({d["metadata"]["namespace"] for d in creds_docs}, {"authentik", "authentik-restore"})
         for doc in creds_docs:
             self.assertEqual(doc["kind"], "Secret")
@@ -332,7 +333,7 @@ spec:
             self.assertEqual(payload["audience"], expected_audience)
             self.assertEqual(payload["credential_source"]["file"], "/projected/google-wif/token")
 
-        backup_docs = yq_docs(ROOT / "omni/authentik/backup.yaml")
+        backup_docs = yq_docs(ROOT / "k8s/apps/authentik/backup.yaml")
         stores = {
             d["metadata"]["namespace"]: d
             for d in backup_docs
@@ -352,17 +353,19 @@ spec:
         self.assertEqual(len(scheduled), 1)
         self.assertEqual(scheduled[0]["metadata"]["name"], "authentik-daily")
 
-        pg = yq_docs(ROOT / "omni/authentik/postgres.yaml")[0]
+        pg = yq_docs(ROOT / "k8s/apps/authentik/postgres.yaml")[0]
+        self.assertEqual(pg["spec"]["storage"]["storageClass"], "piraeus-local-flash")
         self.assertEqual(
             pg["spec"]["projectedVolumeTemplate"]["sources"][0]["serviceAccountToken"]["audience"],
             expected_audience,
         )
         self.assertEqual(pg["spec"]["plugins"][0]["name"], "barman-cloud.cloudnative-pg.io")
         self.assertTrue(pg["spec"]["plugins"][0]["isWALArchiver"])
-        self.assertEqual(pg["spec"]["plugins"][0]["parameters"]["serverName"], "authentik-db-g1")
+        self.assertEqual(pg["spec"]["plugins"][0]["parameters"]["serverName"], "authentik-db-g2")
         self.assertEqual(pg["spec"]["postgresql"]["parameters"]["archive_timeout"], "5min")
 
-        pg_restore = yq_docs(ROOT / "omni/authentik/postgres-restore.yaml")[0]
+        pg_restore = yq_docs(ROOT / "k8s/apps/authentik/postgres-restore.yaml")[0]
+        self.assertEqual(pg_restore["spec"]["storage"]["storageClass"], "piraeus-local-flash")
         self.assertEqual(
             pg_restore["spec"]["projectedVolumeTemplate"]["sources"][0]["serviceAccountToken"]["audience"],
             expected_audience,
@@ -374,10 +377,10 @@ spec:
         )
         self.assertEqual(
             pg_restore["spec"]["externalClusters"][0]["plugin"]["parameters"]["serverName"],
-            "authentik-db-g1",
+            "authentik-db-g2",
         )
 
-        smoke = yq_docs(ROOT / "omni/authentik/backup-smoke.yaml")[0]
+        smoke = yq_docs(ROOT / "k8s/apps/authentik/backup-smoke.yaml")[0]
         pod_spec = smoke["spec"]["template"]["spec"]
         smoke_env = {e["name"]: e.get("value") for e in pod_spec["containers"][0]["env"]}
         self.assertEqual(smoke_env["GOOGLE_CLOUD_PROJECT"], expected_project)
@@ -387,16 +390,16 @@ spec:
             expected_audience,
         )
 
-        for readme in ("omni/secrets/README.md", "omni/authentik/README.md"):
+        for readme in ("k8s/bootstrap/secrets/README.md", "k8s/apps/authentik/README.md"):
             text = (ROOT / readme).read_text(encoding="utf-8")
             for stale in ("render.sh", "cnpg-backup-patch", "cnpg-restore-patch", "RENDER_REQUIRED"):
                 self.assertNotIn(stale, text, f"stale reference {stale} in {readme}")
 
     def test_cnpg_clusters_use_generation_suffixed_barman_server_names(self):
         cases = [
-            (ROOT / "omni/authentik/postgres.yaml", "authentik-db", "authentik-db-g1"),
-            (ROOT / "omni/nautobot/cnpg-backup-patch.yaml", "nautobot-db", "nautobot-db-g1"),
-            (ROOT / "omni/seaweedfs/postgres.yaml", "seaweedfs-db", "seaweedfs-db-g1"),
+            (ROOT / "k8s/apps/authentik/postgres.yaml", "authentik-db", "authentik-db-g2"),
+            (ROOT / "k8s/apps/nautobot/cnpg-backup-patch.yaml", "nautobot-db", "nautobot-db-g2"),
+            (ROOT / "k8s/apps/seaweedfs/postgres.yaml", "seaweedfs-db", "seaweedfs-db-g2"),
         ]
         for path, cluster_name, expected_server in cases:
             doc = yq_docs(path)[0]

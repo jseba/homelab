@@ -115,14 +115,14 @@ env | grep '^TF_VAR_' | sort || true
             (tmp / "tofu/lib").mkdir(parents=True)
             (tmp / "tofu/openbao").mkdir(parents=True)
             (tmp / "tofu/authentik").mkdir(parents=True)
-            (tmp / "omni/secrets").mkdir(parents=True)
+            (tmp / "k8s/bootstrap/secrets").mkdir(parents=True)
             bin_dir = tmp / "bin"
             bin_dir.mkdir()
 
             shutil.copy2(ROOT / "tofu/lib/tofu-common.sh", tmp / "tofu/lib/tofu-common.sh")
             shutil.copy2(ROOT / "tofu/openbao/tofu.sh", tmp / "tofu/openbao/tofu.sh")
             shutil.copy2(ROOT / "tofu/authentik/tofu.sh", tmp / "tofu/authentik/tofu.sh")
-            (tmp / "omni/secrets/openbao-ca.pem").write_text("DUMMY-CA\n", encoding="utf-8")
+            (tmp / "k8s/bootstrap/secrets/openbao-ca.pem").write_text("DUMMY-CA\n", encoding="utf-8")
             (tmp / "tofu/openbao/tfvars.sops.json").write_text(
                 json.dumps({"state_kms_key": "projects/p/locations/global/keyRings/r/cryptoKeys/openbao"}),
                 encoding="utf-8",

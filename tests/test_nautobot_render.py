@@ -1,4 +1,4 @@
-"""Validate omni/nautobot/render.sh and the embedded WIF smoke-check logic offline."""
+"""Validate k8s/apps/nautobot/render.sh and the embedded WIF smoke-check logic offline."""
 import ast
 import base64
 import contextlib
@@ -14,7 +14,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-RENDER_SCRIPT = ROOT / "omni" / "nautobot" / "render.sh"
+RENDER_SCRIPT = ROOT / "k8s" / "apps" / "nautobot" / "render.sh"
 PROJECT_ID = "project-1ddac4e9-eb29-4bf1-b5b"
 PROJECT_NUMBER = "194267936710"
 WIF_AUDIENCE = (
@@ -252,7 +252,7 @@ class NautobotRenderTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0, f"Unexpected success for {overrides}")
 
     def test_nautobot_stack_values_edge_and_monitoring_contracts(self):
-        values = load_yaml_docs(ROOT / "omni" / "nautobot" / "values.yaml")[0]
+        values = load_yaml_docs(ROOT / "k8s" / "apps" / "nautobot" / "values.yaml")[0]
         self.assertFalse(values["postgresql"]["enabled"])
         self.assertFalse(values["redis"]["enabled"])
         self.assertFalse(values["serviceAccount"]["automountServiceAccountToken"])
@@ -290,13 +290,13 @@ class NautobotRenderTests(unittest.TestCase):
         self.assertEqual(celery_secret_refs["NAUTOBOT_OIDC_CLIENT_SECRET"], "nautobot-oidc")
         self.assertEqual(values["workers"]["beat"]["replicaCount"], 1)
 
-        redis_docs = load_yaml_docs(ROOT / "omni" / "nautobot" / "redis.yaml")
+        redis_docs = load_yaml_docs(ROOT / "k8s" / "apps" / "nautobot" / "redis.yaml")
         self.assertEqual(len(redis_docs), 2)
-        netpol_docs = load_yaml_docs(ROOT / "omni" / "nautobot" / "network-policy.yaml")
+        netpol_docs = load_yaml_docs(ROOT / "k8s" / "apps" / "nautobot" / "network-policy.yaml")
         self.assertEqual(len(netpol_docs), 3)
 
-        ast.parse((ROOT / "omni" / "nautobot" / "monitoring" / "check.py").read_text())
-        rules_doc = load_yaml_docs(ROOT / "omni" / "nautobot" / "monitoring" / "rules.yaml")[0]
+        ast.parse((ROOT / "k8s" / "apps" / "nautobot" / "monitoring" / "check.py").read_text())
+        rules_doc = load_yaml_docs(ROOT / "k8s" / "apps" / "nautobot" / "monitoring" / "rules.yaml")[0]
         alert_names = {rule["alert"] for rule in rules_doc["spec"]["groups"][0]["rules"]}
         self.assertEqual(
             alert_names,
@@ -317,7 +317,7 @@ class NautobotRenderTests(unittest.TestCase):
                 "bash",
                 "-ceu",
                 r"""
-                eval "$(sed -n '/^paths=(/,/^)/p' omni/secrets/openbao-backup.sh)"
+                eval "$(sed -n '/^paths=(/,/^)/p' k8s/bootstrap/secrets/openbao-backup.sh)"
                 printf '%s\n' "${paths[@]}"
                 """,
             ],
@@ -333,7 +333,7 @@ class NautobotRenderTests(unittest.TestCase):
             self.assertTrue(target.is_file() and not target.is_symlink(), f"Invalid backup path: {rel}")
         expected_nautobot = {
             str(p.relative_to(ROOT))
-            for p in (ROOT / "omni" / "nautobot").rglob("*")
+            for p in (ROOT / "k8s" / "apps" / "nautobot").rglob("*")
             if p.is_file()
         }
         self.assertTrue(expected_nautobot.issubset(set(backup_paths_raw)))
@@ -371,7 +371,7 @@ class NautobotRenderTests(unittest.TestCase):
         self.assertEqual(default_secret_key["spec"]["data"][0]["remoteRef"]["version"], "active")
         self.assertTrue((default_out / "gar-pull-secret.yaml").exists())
 
-        deploy_script = ROOT / "omni" / "nautobot" / "deploy.sh"
+        deploy_script = ROOT / "k8s" / "apps" / "nautobot" / "deploy.sh"
         ok_validate = subprocess.run(
             ["bash", str(deploy_script), "validate"],
             cwd=ROOT,
@@ -383,7 +383,7 @@ class NautobotRenderTests(unittest.TestCase):
         self.assertEqual(ok_validate.returncode, 0, ok_validate.stderr)
 
         # Recovery mode without a distinct generation-suffixed NAUTOBOT_ARCHIVE_SERVER_NAME must fail closed.
-        for bad_server in ("", "nautobot-db", "nautobot-db-g1"):
+        for bad_server in ("", "nautobot-db", "nautobot-db-g2"):
             bad_env = dict(
                 clean_env,
                 NAUTOBOT_DB_BOOTSTRAP="recovery",
@@ -402,7 +402,7 @@ class NautobotRenderTests(unittest.TestCase):
         rec_env = dict(
             clean_env,
             NAUTOBOT_DB_BOOTSTRAP="recovery",
-            NAUTOBOT_ARCHIVE_SERVER_NAME="nautobot-db-g2",
+            NAUTOBOT_ARCHIVE_SERVER_NAME="nautobot-db-g3",
         )
         ok_rec = subprocess.run(
             ["bash", str(deploy_script), "validate"],
@@ -457,7 +457,7 @@ class NautobotRenderTests(unittest.TestCase):
                 "eval-all",
                 "-o=json",
                 "select(fileIndex == 0) * select(fileIndex == 1)",
-                str(ROOT / "omni" / "nautobot" / "postgres.yaml"),
+                str(ROOT / "k8s" / "apps" / "nautobot" / "postgres.yaml"),
                 str(out / "cnpg-backup-patch.yaml"),
             ],
             check=True,
@@ -470,7 +470,7 @@ class NautobotRenderTests(unittest.TestCase):
         self.assertEqual(prod["metadata"]["namespace"], "nautobot")
         self.assertEqual(prod["spec"]["instances"], 3)
         self.assertFalse(prod["spec"]["enableSuperuserAccess"])
-        self.assertEqual(prod["spec"]["storage"]["storageClass"], "local-path-ssd")
+        self.assertEqual(prod["spec"]["storage"]["storageClass"], "piraeus-local-flash")
         self.assertEqual(prod["spec"]["postgresql"]["pg_hba"], ["hostnossl all all all reject"])
         self.assertEqual(prod["spec"]["postgresql"]["parameters"]["archive_timeout"], "5min")
         self.assertEqual(
@@ -483,7 +483,7 @@ class NautobotRenderTests(unittest.TestCase):
         )
         self.assertEqual(
             prod["spec"]["plugins"][0]["parameters"]["serverName"],
-            "nautobot-db-g1",
+            "nautobot-db-g2",
         )
 
         env = dict(os.environ, BACKUP_ID="20261211T040000", RESTORE_POINT="nautobot_pitr_drill")
@@ -493,7 +493,7 @@ class NautobotRenderTests(unittest.TestCase):
                 "eval-all",
                 "-o=json",
                 '(select(fileIndex == 0) * select(fileIndex == 1)) | .spec.bootstrap.recovery.recoveryTarget = {"backupID": strenv(BACKUP_ID), "targetName": strenv(RESTORE_POINT)}',
-                str(ROOT / "omni" / "nautobot" / "postgres-restore.yaml"),
+                str(ROOT / "k8s" / "apps" / "nautobot" / "postgres-restore.yaml"),
                 str(out / "cnpg-restore-patch.yaml"),
             ],
             check=True,
@@ -521,12 +521,12 @@ class NautobotRenderTests(unittest.TestCase):
         )
         self.assertEqual(
             restore["spec"]["externalClusters"][0]["plugin"]["parameters"]["serverName"],
-            "nautobot-db-g1",
+            "nautobot-db-g2",
         )
 
-        net_docs = load_yaml_docs(ROOT / "omni" / "nautobot" / "postgres-network.yaml")
+        net_docs = load_yaml_docs(ROOT / "k8s" / "apps" / "nautobot" / "postgres-network.yaml")
         self.assertEqual(len(net_docs), 3)
-        check_doc = load_yaml_docs(ROOT / "omni" / "nautobot" / "postgres-check.yaml")[0]
+        check_doc = load_yaml_docs(ROOT / "k8s" / "apps" / "nautobot" / "postgres-check.yaml")[0]
         self.assertEqual(
             check_doc["spec"]["template"]["metadata"]["labels"],
             {"app.kubernetes.io/name": "nautobot"},
@@ -537,7 +537,7 @@ class NautobotRenderTests(unittest.TestCase):
         )
 
     def test_embedded_smoke_script_enforces_writer_and_readonly_restore_semantics(self):
-        smoke_doc = load_yaml_docs(ROOT / "omni" / "nautobot" / "backup-smoke.yaml")[0]
+        smoke_doc = load_yaml_docs(ROOT / "k8s" / "apps" / "nautobot" / "backup-smoke.yaml")[0]
         script = smoke_doc["spec"]["template"]["spec"]["containers"][0]["args"][0]
         ast.parse(script)
 

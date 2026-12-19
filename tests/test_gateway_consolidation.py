@@ -7,7 +7,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-GATEWAY_YAML = ROOT / "omni/workload-endpoints/gateway.yaml"
+GATEWAY_YAML = ROOT / "k8s/bootstrap/workload-endpoints/gateway.yaml"
 
 
 def yq_docs(path: Path) -> list[dict]:
@@ -24,10 +24,10 @@ def yq_docs(path: Path) -> list[dict]:
 
 class GatewayConsolidationTests(unittest.TestCase):
     def test_no_partial_gateway_listener_manifests_or_per_listener_field_managers(self):
-        partials = list((ROOT / "omni").rglob("gateway-listener.yaml"))
+        partials = list((ROOT / "k8s").rglob("gateway-listener.yaml"))
         self.assertEqual(partials, [], f"unexpected partial gateway-listener manifests: {partials}")
 
-        for path in (ROOT / "omni").rglob("*"):
+        for path in (ROOT / "k8s").rglob("*"):
             if not path.is_file():
                 continue
             text = path.read_text(encoding="utf-8", errors="ignore")

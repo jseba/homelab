@@ -5,7 +5,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SEAWEEDFS_DIR = ROOT / "omni/seaweedfs"
+SEAWEEDFS_DIR = ROOT / "k8s/apps/seaweedfs"
 
 
 def yq(expr: str, path: Path) -> str:
@@ -27,7 +27,7 @@ class SeaweedfsFoundationManifestTests(unittest.TestCase):
         self.assertEqual(yq(".metadata.name", pg), "seaweedfs-db")
         self.assertEqual(yq(".metadata.namespace", pg), "seaweedfs")
         self.assertEqual(yq(".spec.instances", pg), "3")
-        self.assertEqual(yq(".spec.storage.storageClass", pg), "local-path-ssd")
+        self.assertEqual(yq(".spec.storage.storageClass", pg), "piraeus-local-flash")
         self.assertEqual(yq(".spec.affinity.podAntiAffinityType", pg), "required")
         self.assertEqual(yq(".spec.enableSuperuserAccess", pg), "false")
         self.assertIn("@sha256:", yq(".spec.imageName", pg))
@@ -35,7 +35,7 @@ class SeaweedfsFoundationManifestTests(unittest.TestCase):
         self.assertIn("hostnossl all all all reject", yq(".spec.postgresql.pg_hba[0]", pg))
         self.assertEqual(yq(".spec.plugins[0].name", pg), "barman-cloud.cloudnative-pg.io")
         self.assertEqual(yq(".spec.plugins[0].parameters.barmanObjectName", pg), "seaweedfs-backups")
-        self.assertEqual(yq(".spec.plugins[0].parameters.serverName", pg), "seaweedfs-db-g1")
+        self.assertEqual(yq(".spec.plugins[0].parameters.serverName", pg), "seaweedfs-db-g2")
         self.assertIn("@sha256:", yq(".spec.plugins[0].parameters.sidecarImage", pg))
 
     def test_postgres_backup_and_network_manifests(self):
@@ -93,9 +93,9 @@ class SeaweedfsFoundationManifestTests(unittest.TestCase):
         )
         bundle_ca = yq(
             'select(.kind == "Bundle" and .metadata.name == "openbao-ca") | .spec.sources[0].inLine',
-            ROOT / "omni/secrets/openbao-trust.yaml",
+            ROOT / "k8s/bootstrap/secrets/openbao-trust.yaml",
         )
-        pinned_ca = (ROOT / "omni/secrets/openbao-ca.pem").read_text().strip()
+        pinned_ca = (ROOT / "k8s/bootstrap/secrets/openbao-ca.pem").read_text().strip()
         self.assertEqual(bundle_ca, pinned_ca)
         self.assertEqual(
             yq('.metadata.labels["k8s.jseba.dev/openbao-ca"]', SEAWEEDFS_DIR / "namespace.yaml"),
@@ -104,3 +104,7 @@ class SeaweedfsFoundationManifestTests(unittest.TestCase):
         tpl = yq('select(.kind == "ExternalSecret") | .spec.target.template.data["s3.json"]', sec)
         for identity in ('"name": "admin"', '"name": "backups"', '"name": "observability"'):
             self.assertIn(identity, tpl)
+
+        ns_text = (SEAWEEDFS_DIR / "namespace.yaml").read_text(encoding="utf-8")
+        self.assertIn("/srv/k8s-hdd-01/seaweedfs", ns_text)
+        self.assertIn("khdd01", ns_text)

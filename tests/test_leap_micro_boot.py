@@ -119,7 +119,7 @@ class LeapMicroBootTests(unittest.TestCase):
         self.assertEqual(self.leap_micro_defaults["leap_micro_image_flavor"], "Default-SelfInstall")
         self.assertEqual(self.leap_micro_defaults["leap_micro_build"], "Build12.9")
         self.assertFalse(self.leap_micro_defaults["router_services_leap_micro_boot_enabled"])
-        self.assertFalse(self.router_host_vars["router_services_leap_micro_boot_enabled"])
+        self.assertTrue(self.router_host_vars["router_services_leap_micro_boot_enabled"])
         self.assertFalse(self.router_host_vars["router_services_ipv6_ra_enabled"])
 
         trusted = trust_recursive(self.leap_micro_defaults, self.trust_as_template)
@@ -157,9 +157,12 @@ class LeapMicroBootTests(unittest.TestCase):
         nginx_on = self.render_template(nginx_tpl, {"router_services_leap_micro_boot_enabled": True})
         self.assertIn("autoindex off;", nginx_on)
         self.assertIn("location = /leap-micro/boot.ipxe", nginx_on)
-        self.assertIn("location ~ ^/leap-micro/images/(vmlinuz|initrd|image\\.xz|image\\.md5)$", nginx_on)
         self.assertIn(
-            "location ~ ^/leap-micro/hosts/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/(config\\.ign|combustion\\.sh)$",
+            "location ~ ^/leap-micro/images/(vmlinuz|initrd|image\\.(xz|sha256|kernel|initrd|config\\.bootoptions))$",
+            nginx_on,
+        )
+        self.assertIn(
+            'location ~ "^/leap-micro/hosts/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/(config\\.ign|combustion\\.sh)$"',
             nginx_on,
         )
         dnsmasq_on = self.render_template(dnsmasq_tpl, {"router_services_leap_micro_boot_enabled": True})
@@ -175,6 +178,7 @@ class LeapMicroBootTests(unittest.TestCase):
             "kernel ${base}/images/vmlinuz initrd=initrd rd.kiwi.install.pxe "
             "rd.kiwi.install.image=${base}/images/image.xz ${disk_opts} "
             "rd.kiwi.install.pass.bootparam rd.neednet=1 ip=dhcp "
+            "security=selinux selinux=1 "
             "ignition.config.url=${base}/hosts/${host_uuid}/config.ign "
             "combustion.url=${base}/hosts/${host_uuid}/combustion.sh "
             "console=tty0 console=ttyS0,115200n8",

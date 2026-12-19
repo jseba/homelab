@@ -62,3 +62,18 @@ output "seaweedfs_backups_bucket" {
   description = "Private Google Cloud Storage bucket for SeaweedFS PostgreSQL metadata backups."
   value       = google_storage_bucket.seaweedfs_backups.name
 }
+
+output "gitops_oci_repository" {
+  description = "Private Google Artifact Registry OCI repository for Kubernetes GitOps manifests."
+  value       = "${google_artifact_registry_repository.gitops.location}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.gitops.repository_id}"
+}
+
+output "github_actions_wif_provider" {
+  description = "GCP Workload Identity Provider resource name for GitHub Actions OIDC publishing."
+  value       = google_iam_workload_identity_pool_provider.github_actions.name
+}
+
+output "argocd_registry_reader_email" {
+  description = "Federated Google service account impersonated by ESO to mint short-lived GAR pull tokens for Argo CD."
+  value       = google_service_account.argocd_registry_reader.email
+}

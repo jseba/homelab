@@ -1,0 +1,90 @@
+name: Publish GitOps OCI Manifests
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "k8s/**"
+      - ".github/workflows/publish-gitops-oci.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: publish-gitops-oci-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  GAR_REGISTRY: us-central1-docker.pkg.dev
+  GAR_REPOSITORY: us-central1-docker.pkg.dev/project-1ddac4e9-eb29-4bf1-b5b/kosmos-gitops/homelab-manifests
+  WIF_PROVIDER: projects/194267936710/locations/global/workloadIdentityPools/github-actions/providers/github
+
+jobs:
+  publish:
+    name: Package and push k8s/ OCI artifact
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+
+      - name: Verify k8s/ tree contains no plaintext private keys
+        shell: bash
+        run: |
+          set -euo pipefail
+          if grep -rnE -- "-----BEGIN ([A-Z0-9 ]+ )?PRIVATE KEY-----" k8s/; then
+            echo "ERROR: plaintext private key detected under k8s/; refusing to publish OCI artifact." >&2
+            exit 1
+          fi
+
+      - name: Authenticate to Google Cloud via keyless WIF
+        id: gcp_auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/cloud-platform
+
+      - name: Install ORAS CLI
+        uses: oras-project/setup-oras@5e2f2482b30b0cb3e14e67f89a80c88c659a7c63 # v2.0.3
+        with:
+          version: "1.2.3"
+
+      - name: Package k8s/ and push OCI artifact to GAR
+        shell: bash
+        env:
+          GAR_ACCESS_TOKEN: ${{ steps.gcp_auth.outputs.access_token }}
+          GIT_SHA: ${{ github.sha }}
+          GIT_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          short_sha="${GIT_SHA:0:12}"
+          created="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          work="$(mktemp -d)"
+          trap 'rm -rf -- "$work"' EXIT
+
+          tar \
+            --sort=name \
+            --mtime='@0' \
+            --owner=0 \
+            --group=0 \
+            --numeric-owner \
+            -czf "$work/homelab-manifests.tar.gz" \
+            k8s
+
+          printf '%s' "$GAR_ACCESS_TOKEN" | oras login "$GAR_REGISTRY" \
+            --username oauth2accesstoken \
+            --password-stdin
+
+          (
+            cd "$work"
+            oras push \
+              "${GAR_REPOSITORY}:sha-${short_sha},main" \
+              --annotation "org.opencontainers.image.source=https://github.com/${GIT_REPO}" \
+              --annotation "org.opencontainers.image.revision=${GIT_SHA}" \
+              --annotation "org.opencontainers.image.created=${created}" \
+              "homelab-manifests.tar.gz:application/vnd.oci.image.layer.v1.tar+gzip"
+          )

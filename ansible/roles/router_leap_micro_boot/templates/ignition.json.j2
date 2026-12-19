@@ -3,6 +3,7 @@
 {% set sudoers_content = leap_micro_ssh_user ~ ' ALL=(ALL) NOPASSWD: ALL\n' %}
 {% set link_content = '[Match]\nDriver=mlx5_core\nPath=' ~ (leap_micro_r640_mlx5_pci_paths | join(' ')) ~ '\nMACAddress=' ~ (h.idrac_boot_mac | lower) ~ '\n\n[Link]\nName=' ~ h.k8s_boot_uplink_interface ~ '\n' %}
 {% set nm_content = '[connection]\nid=uplink\ntype=ethernet\ninterface-name=' ~ h.k8s_boot_uplink_interface ~ '\nautoconnect=true\n\n[ethernet]\nmac-address=' ~ (h.idrac_boot_mac | upper) ~ '\n\n[ipv4]\nmethod=auto\ndhcp-client-id=mac\nroute-metric=1024\nmay-fail=false\n\n[ipv6]\nmethod=disabled\n' %}
+{% set nm_no_auto_default = '[main]\nno-auto-default=*\n' %}
 {% set files = [
   {
     'path': '/etc/hostname',
@@ -27,6 +28,14 @@
     'contents': {
       'source': 'data:text/plain;charset=utf-8;base64,' ~ (nm_content | b64encode)
     }
+  },
+  {
+    'path': '/etc/NetworkManager/conf.d/10-no-auto-default.conf',
+    'mode': 420,
+    'overwrite': true,
+    'contents': {
+      'source': 'data:text/plain;charset=utf-8;base64,' ~ (nm_no_auto_default | b64encode)
+    }
   }
 ] %}
 {% if h.k8s_boot_uplink_interface == 'r640-uplink' %}
@@ -41,21 +50,38 @@
   }
 ] %}
 {% endif %}
+{% set storage = {
+  'files': files,
+  'links': [
+    {
+      'path': '/etc/udev/rules.d/71-biosdevname.rules',
+      'target': '/dev/null',
+      'overwrite': true
+    }
+  ]
+} %}
+{% if h.k8s_boot_disk_mode == 'btrfs_raid1' %}
+{% set _ = storage.update({
+  'disks': [
+    {
+      'device': h.k8s_boot_disk_mirror,
+      'wipeTable': true
+    }
+  ]
+}) %}
+{% endif %}
 {% set config = {
   'ignition': {
     'version': '3.4.0'
   },
-  'passwd': {
-    'users': [
+  'storage': storage,
+  'systemd': {
+    'units': [
       {
-        'name': leap_micro_ssh_user,
-        'groups': ['wheel'],
-        'sshAuthorizedKeys': [leap_micro_resolved_ssh_pubkey]
+        'name': 'sshd.service',
+        'enabled': true
       }
     ]
-  },
-  'storage': {
-    'files': files
   }
 } %}
 {{ config | to_nice_json(indent=2) }}

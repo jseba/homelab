@@ -2,9 +2,10 @@
 # combustion: network
 # Managed by Ansible (roles/router_leap_micro_boot).
 # Host: {{ leap_micro_target_host.k8s_hostname }} ({{ leap_micro_target_inventory_host }}, U{{ leap_micro_target_host.rack_u }})
-set -euo pipefail
+set -Eeuo pipefail
 
-exec > >(exec tee -a /dev/tty0 /dev/ttyS0 2>/dev/null || cat) 2>&1
+exec >> /dev/tty0 2>&1
+trap 'rc=$?; echo "[combustion] FAILED (rc=${rc}) at line ${LINENO}: ${BASH_COMMAND}" >&2' ERR
 
 HOST_NAME="{{ leap_micro_target_host.k8s_hostname }}"
 HOST_UUID="{{ leap_micro_target_host.idrac_system_uuid | lower }}"
@@ -16,9 +17,10 @@ echo "[combustion] Starting first-boot bootstrap for ${HOST_NAME} (${HOST_UUID},
 
 ROOT_SRC="$(findmnt -no SOURCE /)"
 ROOT_PART="${ROOT_SRC%%\[*}"
-ROOT_PKNAME="$(lsblk -no PKNAME "${ROOT_PART}")"
+ROOT_PKNAME="$(lsblk -rno PKNAME "${ROOT_PART}" | head -n1 | tr -d '[:space:]')"
 ROOT_DISK="$(readlink -f "/dev/${ROOT_PKNAME}")"
 ROOT_DISK_BYTES="$(blockdev --getsize64 "${ROOT_DISK}")"
+echo "[combustion] Resolved root=${ROOT_DISK} part=${ROOT_PART} bytes=${ROOT_DISK_BYTES}"
 
 if [ ! -b "${ROOT_DISK}" ]; then
   echo "[combustion] ERROR: resolved root disk ${ROOT_DISK} is not a block device" >&2
@@ -36,6 +38,7 @@ MIRROR_DISK="{{ leap_micro_target_host.k8s_boot_disk_mirror }}"
 
 PRIMARY_REAL="$(readlink -f "${PRIMARY_DISK}")"
 MIRROR_REAL="$(readlink -f "${MIRROR_DISK}")"
+echo "[combustion] Resolved primary=${PRIMARY_REAL} mirror=${MIRROR_REAL}"
 
 if [ ! -b "${PRIMARY_REAL}" ] || [ ! -b "${MIRROR_REAL}" ]; then
   echo "[combustion] ERROR: both boot WWIDs (${PRIMARY_DISK}, ${MIRROR_DISK}) must exist as block devices" >&2
@@ -68,29 +71,70 @@ if blkid -o value -s TYPE "${MIRROR_REAL}" "${MIRROR_REAL}"?* 2>/dev/null | grep
   exit 1
 fi
 
-EFI_SRC="$(findmnt -no SOURCE /boot/efi)"
-EFI_PARTNUM="$(lsblk -no PARTN "${EFI_SRC}")"
-ROOT_PARTNUM="$(lsblk -no PARTN "${ROOT_PART}")"
+EFI_SRC="$(lsblk -rno PATH,PARTTYPE "${ROOT_DISK}" | awk 'tolower($2)=="c12a7328-f81f-11d2-ba4b-00a0c93ec93b"{print $1; exit}')"
+if [ -z "${EFI_SRC}" ] || [ ! -b "${EFI_SRC}" ]; then
+  if ! mountpoint -q /boot/efi; then
+    mount /boot/efi
+  fi
+  EFI_SRC="$(findmnt -no SOURCE /boot/efi)"
+else
+  if ! mountpoint -q /boot/efi; then
+    mount "${EFI_SRC}" /boot/efi
+  fi
+fi
+EFI_PARTNUM="$(cat "/sys/class/block/$(basename "${EFI_SRC}")/partition" 2>/dev/null | tr -d '[:space:]')"
+ROOT_PARTNUM="$(cat "/sys/class/block/$(basename "${ROOT_PART}")/partition" 2>/dev/null | tr -d '[:space:]')"
+if [ -z "${EFI_PARTNUM}" ]; then
+  EFI_PARTNUM="$(lsblk -rno PARTN "${EFI_SRC}" | head -n1 | tr -d '[:space:]')"
+fi
+if [ -z "${ROOT_PARTNUM}" ]; then
+  ROOT_PARTNUM="$(lsblk -rno PARTN "${ROOT_PART}" | head -n1 | tr -d '[:space:]')"
+fi
+echo "[combustion] Resolved efi=${EFI_SRC} (part ${EFI_PARTNUM}) root_part=${ROOT_PARTNUM}"
 
 if [ -z "${EFI_PARTNUM}" ] || [ -z "${ROOT_PARTNUM}" ]; then
   echo "[combustion] ERROR: unable to determine EFI (${EFI_PARTNUM}) or root (${ROOT_PARTNUM}) partition numbers" >&2
   exit 1
 fi
 
+echo "[combustion] Expanding primary root partition ${PRIMARY_REAL} part ${ROOT_PARTNUM} before mirroring"
+sgdisk -e "${PRIMARY_REAL}" || true
+growpart "${PRIMARY_REAL}" "${ROOT_PARTNUM}" || true
+partprobe "${PRIMARY_REAL}" || partx -u "${PRIMARY_REAL}" || true
+udevadm settle --timeout=15 || true
+btrfs filesystem resize 1:max /
+
 echo "[combustion] Replicating GPT layout from ${PRIMARY_DISK} to ${MIRROR_DISK} with fresh GUIDs"
 sgdisk --zap-all "${MIRROR_REAL}"
 sgdisk --replicate="${MIRROR_REAL}" "${PRIMARY_REAL}"
 sgdisk --randomize-guids "${MIRROR_REAL}"
-partprobe "${MIRROR_REAL}"
-udevadm settle
+partprobe "${MIRROR_REAL}" || partx -u "${MIRROR_REAL}" || true
+udevadm settle --timeout=15 || true
 
-MIRROR_EFI_PART="${MIRROR_DISK}-part${EFI_PARTNUM}"
-MIRROR_ROOT_PART="${MIRROR_DISK}-part${ROOT_PARTNUM}"
+# Resolve direct kernel partition paths: udevadm settle is a no-op inside Combustion chroot,
+# so /dev/disk/by-id/...-partN symlinks can briefly disappear while udev re-processes partprobe.
+case "${MIRROR_REAL}" in
+  *[0-9]) MIRROR_PART_PREFIX="${MIRROR_REAL}p" ;;
+  *) MIRROR_PART_PREFIX="${MIRROR_REAL}" ;;
+esac
+MIRROR_EFI_PART="${MIRROR_PART_PREFIX}${EFI_PARTNUM}"
+MIRROR_ROOT_PART="${MIRROR_PART_PREFIX}${ROOT_PARTNUM}"
+
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  [ -b "${MIRROR_EFI_PART}" ] && [ -b "${MIRROR_ROOT_PART}" ] && break
+  sleep 0.5
+done
 
 if [ ! -b "${MIRROR_EFI_PART}" ] || [ ! -b "${MIRROR_ROOT_PART}" ]; then
   echo "[combustion] ERROR: expected mirror partitions ${MIRROR_EFI_PART} and ${MIRROR_ROOT_PART} not found" >&2
   exit 1
 fi
+
+echo "[combustion] Clearing any stale filesystem signatures on mirror partitions (${MIRROR_EFI_PART}, ${MIRROR_ROOT_PART})"
+wipefs -a "${MIRROR_EFI_PART}" || true
+wipefs -a "${MIRROR_ROOT_PART}" || true
+dd if=/dev/zero of="${MIRROR_ROOT_PART}" bs=1M count=2 conv=fsync status=none
+sync
 
 echo "[combustion] Converting Btrfs root / to RAID1 across ${PRIMARY_DISK} and ${MIRROR_DISK}"
 btrfs device add -f "${MIRROR_ROOT_PART}" /
@@ -100,11 +144,17 @@ btrfs balance start -dconvert=raid1 -mconvert=raid1 /
 if ! grep -Eq '^[^#]+[[:space:]]+/[[:space:]]+btrfs[[:space:]]+[^[:space:]]*degraded' /etc/fstab; then
   sed -i -E 's|^([^#]+[[:space:]]+/[[:space:]]+btrfs[[:space:]]+)([^[:space:]]+)|\1\2,degraded|' /etc/fstab
 fi
+GRUB_CHANGED=0
+if [ -f /etc/default/grub ] && ! grep -q 'biosdevname=0' /etc/default/grub; then
+  sed -i -E 's|^(GRUB_CMDLINE_LINUX_DEFAULT="[^"]*)"|\1 biosdevname=0"|' /etc/default/grub
+  GRUB_CHANGED=1
+fi
 if [ -f /etc/default/grub ] && ! grep -q 'rootflags=.*degraded' /etc/default/grub; then
   sed -i -E 's|^(GRUB_CMDLINE_LINUX_DEFAULT="[^"]*)"|\1 rootflags=degraded"|' /etc/default/grub
-  if command -v grub2-mkconfig >/dev/null 2>&1 && [ -f /boot/grub2/grub.cfg ]; then
-    grub2-mkconfig -o /boot/grub2/grub.cfg
-  fi
+  GRUB_CHANGED=1
+fi
+if [ "${GRUB_CHANGED}" -eq 1 ] && command -v grub2-mkconfig >/dev/null 2>&1 && [ -f /boot/grub2/grub.cfg ]; then
+  grub2-mkconfig -o /boot/grub2/grub.cfg
 fi
 
 echo "[combustion] Formatting independent secondary ESP ${MIRROR_EFI_PART} and syncing /boot/efi"
@@ -130,7 +180,35 @@ if command -v efibootmgr >/dev/null 2>&1; then
   efibootmgr --create --disk "${MIRROR_REAL}" --part "${EFI_PARTNUM}" \
     --label "openSUSE Leap Micro (Backup ESP)" --loader "${LOADER_PATH}" || true
 fi
+umount /boot/efi-backup || true
+umount /boot/efi || true
+{% else %}
+if [ -f /etc/default/grub ] && ! grep -q 'biosdevname=0' /etc/default/grub; then
+  sed -i -E 's|^(GRUB_CMDLINE_LINUX_DEFAULT="[^"]*)"|\1 biosdevname=0"|' /etc/default/grub
+  if command -v grub2-mkconfig >/dev/null 2>&1 && [ -f /boot/grub2/grub.cfg ]; then
+    grub2-mkconfig -o /boot/grub2/grub.cfg
+  fi
+fi
 {% endif %}
+
+SSH_USER="{{ leap_micro_ssh_user }}"
+if ! mountpoint -q /home; then
+  mount /home
+fi
+getent group wheel >/dev/null 2>&1 || groupadd -r wheel
+if ! id -u "${SSH_USER}" >/dev/null 2>&1; then
+  useradd -m -U -G wheel -s /bin/bash "${SSH_USER}"
+fi
+SSH_GROUP="$(id -gn "${SSH_USER}")"
+install -d -m 0700 -o "${SSH_USER}" -g "${SSH_GROUP}" "/home/${SSH_USER}/.ssh"
+cat > "/home/${SSH_USER}/.ssh/authorized_keys" <<'EOF_SSH_KEY'
+{{ leap_micro_resolved_ssh_pubkey }}
+EOF_SSH_KEY
+chown "${SSH_USER}:${SSH_GROUP}" "/home/${SSH_USER}/.ssh/authorized_keys"
+chmod 0600 "/home/${SSH_USER}/.ssh/authorized_keys"
+if command -v restorecon >/dev/null 2>&1; then
+  restorecon -RF "/home/${SSH_USER}" 2>/dev/null || true
+fi
 
 systemctl enable sshd.service
 

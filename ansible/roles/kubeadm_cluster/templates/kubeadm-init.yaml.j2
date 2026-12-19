@@ -1,0 +1,99 @@
+# Managed by Ansible (roles/kubeadm_cluster).
+apiVersion: kubeadm.k8s.io/v1beta4
+kind: InitConfiguration
+localAPIEndpoint:
+  advertiseAddress: {{ ansible_host }}
+  bindPort: {{ kubeadm_control_plane_port }}
+skipPhases:
+  - addon/kube-proxy
+nodeRegistration:
+  name: {{ inventory_hostname }}
+  criSocket: {{ kubeadm_cri_socket }}
+  kubeletExtraArgs:
+    - name: node-ip
+      value: {{ ansible_host }}
+    - name: node-labels
+      value: "{{ kubeadm_node_labels_list | join(',') }}"
+    - name: system-reserved
+      value: "cpu={{ kubeadm_system_reserved_cpu }},memory={{ kubeadm_system_reserved_memory }}"
+    - name: kube-reserved
+      value: "cpu={{ kubeadm_kube_reserved_cpu }},memory={{ kubeadm_kube_reserved_memory }}"
+---
+apiVersion: kubeadm.k8s.io/v1beta4
+kind: ClusterConfiguration
+kubernetesVersion: {{ kubeadm_kubernetes_version }}
+clusterName: {{ kubeadm_cluster_name }}
+controlPlaneEndpoint: "{{ kubeadm_control_plane_endpoint }}"
+networking:
+  podSubnet: {{ kubeadm_pod_subnet }}
+  serviceSubnet: {{ kubeadm_service_subnet }}
+apiServer:
+  certSANs:
+{% for san in kubeadm_api_server_cert_sans %}
+    - {{ san }}
+{% endfor %}
+  extraArgs:
+    - name: encryption-provider-config
+      value: {{ kubeadm_encryption_config_path }}
+    - name: encryption-provider-config-automatic-reload
+      value: "true"
+    - name: service-account-issuer
+      value: {{ kubeadm_service_account_issuer }}
+    - name: service-account-signing-key-file
+      value: /etc/kubernetes/pki/sa.key
+    - name: service-account-key-file
+      value: /etc/kubernetes/pki/sa.pub
+{% for extra_key in kubeadm_sa_extra_key_files %}
+    - name: service-account-key-file
+      value: {{ extra_key }}
+{% endfor %}
+{% if kubeadm_oidc_enabled | bool %}
+    - name: oidc-issuer-url
+      value: {{ kubeadm_oidc_issuer_url }}
+    - name: oidc-client-id
+      value: {{ kubeadm_oidc_client_id }}
+    - name: oidc-username-claim
+      value: {{ kubeadm_oidc_username_claim }}
+    - name: oidc-groups-claim
+      value: {{ kubeadm_oidc_groups_claim }}
+    - name: oidc-username-prefix
+      value: "{{ kubeadm_oidc_username_prefix }}"
+    - name: oidc-groups-prefix
+      value: "{{ kubeadm_oidc_groups_prefix }}"
+{% endif %}
+  extraVolumes:
+    - name: encryption-config
+      hostPath: {{ kubeadm_encryption_config_dir }}
+      mountPath: {{ kubeadm_encryption_config_dir }}
+      readOnly: true
+      pathType: Directory
+controllerManager:
+  extraArgs:
+    - name: bind-address
+      value: 0.0.0.0
+scheduler:
+  extraArgs:
+    - name: bind-address
+      value: 0.0.0.0
+etcd:
+  local:
+    extraArgs:
+      - name: heartbeat-interval
+        value: "{{ kubeadm_etcd_heartbeat_interval }}"
+      - name: election-timeout
+        value: "{{ kubeadm_etcd_election_timeout }}"
+      - name: listen-metrics-urls
+        value: "http://127.0.0.1:2381,http://{{ ansible_host }}:2381"
+---
+apiVersion: kubelet.config.k8s.io/v1beta1
+kind: KubeletConfiguration
+cgroupDriver: systemd
+volumePluginDir: {{ kubeadm_volume_plugin_dir }}
+rotateCertificates: true
+serverTLSBootstrap: true
+systemReserved:
+  cpu: "{{ kubeadm_system_reserved_cpu }}"
+  memory: "{{ kubeadm_system_reserved_memory }}"
+kubeReserved:
+  cpu: "{{ kubeadm_kube_reserved_cpu }}"
+  memory: "{{ kubeadm_kube_reserved_memory }}"

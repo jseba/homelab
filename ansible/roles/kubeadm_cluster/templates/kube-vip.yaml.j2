@@ -1,0 +1,76 @@
+# Managed by Ansible (roles/kubeadm_cluster).
+apiVersion: v1
+kind: Pod
+metadata:
+  name: kube-vip
+  namespace: kube-system
+spec:
+  hostNetwork: true
+  hostAliases:
+    - hostnames:
+        - kubernetes
+      ip: 127.0.0.1
+  securityContext:
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: kube-vip
+      image: {{ kubeadm_kube_vip_image }}
+      imagePullPolicy: IfNotPresent
+      args:
+        - manager
+      env:
+        - name: vip_arp
+          value: "true"
+        - name: port
+          value: "{{ kubeadm_control_plane_port }}"
+        - name: vip_interface
+          value: "{{ uplink_interface }}"
+        - name: vip_cidr
+          value: "32"
+        - name: dns_mode
+          value: first
+        - name: cp_enable
+          value: "true"
+        - name: cp_namespace
+          value: kube-system
+        - name: svc_enable
+          value: "false"
+        - name: vip_leaderelection
+          value: "true"
+        - name: vip_leasename
+          value: plndr-cp-lock
+        - name: vip_leaseduration
+          value: "5"
+        - name: vip_renewdeadline
+          value: "3"
+        - name: vip_retryperiod
+          value: "1"
+        - name: address
+          value: "{{ kubeadm_control_plane_vip }}"
+        - name: prometheus_server
+          value: ":2112"
+      resources:
+        requests:
+          cpu: 25m
+          memory: 32Mi
+        limits:
+          memory: 128Mi
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop:
+            - ALL
+          add:
+            - NET_ADMIN
+            - NET_RAW
+      volumeMounts:
+        - name: kubeconfig
+          mountPath: /etc/kubernetes/admin.conf
+          readOnly: true
+  volumes:
+    - name: kubeconfig
+      hostPath:
+        path: {{ kubeadm_kube_vip_kubeconfig_path }}
+        type: File

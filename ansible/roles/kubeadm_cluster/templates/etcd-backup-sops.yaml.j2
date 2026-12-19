@@ -1,0 +1,6 @@
+# Managed by Ansible (roles/kubeadm_cluster).
+# Public age recipients only (zero private keys stored on control-plane hosts).
+creation_rules:
+  - path_regex: '\.sops\.json$'
+    age: >-
+      {{ kubeadm_etcd_backup_age_recipients | join(', ') }}

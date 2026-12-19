@@ -1,0 +1,33 @@
+---
+- name: Bootstrap primary control-plane node (kcp01)
+  hosts: kcp01
+  any_errors_fatal: true
+  become: true
+  roles:
+    - role: kubeadm_cluster
+
+- name: Join secondary control-plane nodes (kcp02, kcp03) serially
+  hosts: k8s_cp:!kcp01
+  serial: 1
+  any_errors_fatal: true
+  become: true
+  roles:
+    - role: kubeadm_cluster
+
+- name: Enforce converged control-plane hostPath guardrail and untaint CPs
+  hosts: kcp01
+  any_errors_fatal: true
+  become: true
+  tasks:
+    - name: Run converged control-plane hardening tasks
+      ansible.builtin.include_role:
+        name: kubeadm_cluster
+        tasks_from: converged_hardening.yml
+
+- name: Join always-on storage and worker nodes serially
+  hosts: k8s_storage_ssd:k8s_storage_hdd:k8s_worker_elastic
+  serial: 1
+  any_errors_fatal: true
+  become: true
+  roles:
+    - role: kubeadm_cluster

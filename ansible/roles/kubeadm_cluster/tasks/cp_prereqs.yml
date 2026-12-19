@@ -1,0 +1,61 @@
+---
+- name: Create control-plane encryption, manifests, and backup config directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ kubeadm_encryption_config_dir }}", mode: "0700" }
+    - { path: /etc/kubernetes/manifests, mode: "0755" }
+    - { path: /etc/k8s-storage, mode: "0750" }
+
+- name: Install kube-apiserver at-rest Secret EncryptionConfiguration
+  ansible.builtin.template:
+    src: encryption-config.yaml.j2
+    dest: "{{ kubeadm_encryption_config_path }}"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  when: (kubeadm_encryption_key_secret | length) > 0
+
+- name: Install etcd cgroup v2 io.weight script and systemd timer
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - { src: etcd-io-weight.sh.j2, dest: /usr/local/sbin/etcd-io-weight.sh, mode: "0755" }
+    - { src: etcd-io-weight.service.j2, dest: /etc/systemd/system/etcd-io-weight.service, mode: "0644" }
+    - { src: etcd-io-weight.timer.j2, dest: /etc/systemd/system/etcd-io-weight.timer, mode: "0644" }
+  notify: Reload systemd daemon
+
+- name: Install SOPS/age encrypted etcd GCS backup config, script, and systemd timer
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - { src: etcd-backup-sops.yaml.j2, dest: "{{ kubeadm_etcd_backup_sops_config }}", mode: "0640" }
+    - { src: etcd-backup.sh.j2, dest: /usr/local/sbin/etcd-backup.sh, mode: "0755" }
+    - { src: etcd-backup.service.j2, dest: /etc/systemd/system/etcd-backup.service, mode: "0644" }
+    - { src: etcd-backup.timer.j2, dest: /etc/systemd/system/etcd-backup.timer, mode: "0644" }
+  notify: Reload systemd daemon
+
+- name: Flush systemd daemon reload before enabling control-plane timers
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable etcd io.weight and daily encrypted etcd backup timers
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop:
+    - etcd-io-weight.timer
+    - etcd-backup.timer

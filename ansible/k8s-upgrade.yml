@@ -1,0 +1,132 @@
+---
+- name: Rolling Kubernetes upgrade gated on 3-voter etcd Raft quorum health
+  hosts: k8s_nodes
+  serial: 1
+  any_errors_fatal: true
+  become: true
+  vars:
+    kubeadm_upgrade_target_version: "{{ kubeadm_kubernetes_version | default('v1.36.6') }}"
+    kubeadm_upgrade_rpm_version: "{{ kubeadm_upgrade_target_version | regex_replace('^v', '') }}"
+    kubeadm_etcd_endpoints: >-
+      https://172.16.80.1:2379,https://172.16.80.2:2379,https://172.16.80.3:2379
+    kubeadm_upgrade_packages:
+      - kubeadm
+      - kubelet
+      - kubectl
+      - cri-tools
+  tasks:
+    - name: Gate node maintenance on all 3 etcd Raft voters reporting healthy
+      ansible.builtin.shell: >-
+        set -euo pipefail;
+        health_json="$(ETCDCTL_API=3 etcdctl
+          --endpoints={{ kubeadm_etcd_endpoints }}
+          --cacert=/etc/kubernetes/pki/etcd/ca.crt
+          --cert=/etc/kubernetes/pki/etcd/server.crt
+          --key=/etc/kubernetes/pki/etcd/server.key
+          endpoint health --cluster --write-out=json)";
+        healthy_count="$(printf '%s' "$health_json" | jq '[.[] | select(.health == true)] | length')";
+        test "$healthy_count" -eq 3
+      args:
+        executable: /bin/bash
+      delegate_to: kcp01
+      changed_when: false
+      check_mode: false
+
+    - name: Unlock Kubernetes RPMs for explicit upgrade transaction
+      ansible.builtin.command:
+        argv: [zypper, --non-interactive, removelock, "{{ item }}"]
+      failed_when: false
+      changed_when: true
+      loop: "{{ kubeadm_upgrade_packages }}"
+
+    - name: Stage upgraded Kubernetes RPMs in a transactional-update snapshot
+      ansible.builtin.command:
+        argv:
+          - transactional-update
+          - --non-interactive
+          - --continue
+          - run
+          - zypper
+          - --non-interactive
+          - install
+          - "--oldpackage"
+          - "kubeadm={{ kubeadm_upgrade_rpm_version }}"
+          - "kubelet={{ kubeadm_upgrade_rpm_version }}"
+          - "kubectl={{ kubeadm_upgrade_rpm_version }}"
+      changed_when: true
+
+    - name: Re-lock Kubernetes RPMs after staging upgrade
+      ansible.builtin.command:
+        argv: [zypper, --non-interactive, addlock, "{{ item }}"]
+      changed_when: true
+      loop: "{{ kubeadm_upgrade_packages }}"
+
+    - name: Cordon and drain node before upgrade reboot and kubeadm upgrade
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - --kubeconfig=/etc/kubernetes/admin.conf
+          - drain
+          - "{{ inventory_hostname }}"
+          - --ignore-daemonsets
+          - --delete-emptydir-data
+          - --timeout=300s
+      delegate_to: kcp01
+      changed_when: true
+
+    - name: Reboot node into new transactional Btrfs snapshot
+      ansible.builtin.reboot:
+        reboot_timeout: 600
+        test_command: systemctl is-active containerd.service
+
+    - name: Apply kubeadm upgrade on primary control plane
+      ansible.builtin.command:
+        argv:
+          - kubeadm
+          - upgrade
+          - apply
+          - "{{ kubeadm_upgrade_target_version }}"
+          - --yes
+      when: inventory_hostname == 'kcp01'
+      changed_when: true
+
+    - name: Apply kubeadm upgrade on secondary control planes and workers
+      ansible.builtin.command:
+        argv:
+          - kubeadm
+          - upgrade
+          - node
+      when: inventory_hostname != 'kcp01'
+      changed_when: true
+
+    - name: Restart kubelet after kubeadm upgrade
+      ansible.builtin.systemd_service:
+        name: kubelet.service
+        state: restarted
+
+    - name: Uncordon upgraded node
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - --kubeconfig=/etc/kubernetes/admin.conf
+          - uncordon
+          - "{{ inventory_hostname }}"
+      delegate_to: kcp01
+      changed_when: true
+
+    - name: Verify all 3 etcd Raft voters remain healthy after node upgrade
+      ansible.builtin.shell: >-
+        set -euo pipefail;
+        health_json="$(ETCDCTL_API=3 etcdctl
+          --endpoints={{ kubeadm_etcd_endpoints }}
+          --cacert=/etc/kubernetes/pki/etcd/ca.crt
+          --cert=/etc/kubernetes/pki/etcd/server.crt
+          --key=/etc/kubernetes/pki/etcd/server.key
+          endpoint health --cluster --write-out=json)";
+        healthy_count="$(printf '%s' "$health_json" | jq '[.[] | select(.health == true)] | length')";
+        test "$healthy_count" -eq 3
+      args:
+        executable: /bin/bash
+      delegate_to: kcp01
+      changed_when: false
+      check_mode: false

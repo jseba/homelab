@@ -1,0 +1,86 @@
+#!/bin/bash
+# Managed by Ansible (roles/kubeadm_cluster).
+# Take a consistent etcd snapshot on the Raft leader, encrypt with SOPS/age
+# (public recipients only), and upload conditionally to GCS.
+set -euo pipefail
+umask 077
+
+export ETCDCTL_API=3
+ETCD_ENDPOINT="${ETCD_ENDPOINT:-https://127.0.0.1:2379}"
+ETCD_CACERT="${ETCD_CACERT:-/etc/kubernetes/pki/etcd/ca.crt}"
+ETCD_CERT="${ETCD_CERT:-/etc/kubernetes/pki/etcd/server.crt}"
+ETCD_KEY="${ETCD_KEY:-/etc/kubernetes/pki/etcd/server.key}"
+SOPS_CONFIG="${ETCD_BACKUP_SOPS_CONFIG:-{{ kubeadm_etcd_backup_sops_config }}}"
+BACKUP_BUCKET="${ETCD_BACKUP_BUCKET:-{{ kubeadm_etcd_backup_bucket }}}"
+GCP_PROJECT="${ETCD_BACKUP_GCP_PROJECT:-{{ kubeadm_etcd_backup_project }}}"
+FORCE_RUN="${ETCD_BACKUP_FORCE:-0}"
+
+if [ "${1:-}" = "--force" ]; then
+  FORCE_RUN=1
+fi
+
+for cmd in etcdctl sops jq gcloud; do
+  if ! command -v "${cmd}" >/dev/null 2>&1; then
+    echo "[etcd-backup] ERROR: missing required command '${cmd}'" >&2
+    exit 1
+  fi
+done
+
+if [ ! -f "${SOPS_CONFIG}" ]; then
+  echo "[etcd-backup] ERROR: missing SOPS recipient config ${SOPS_CONFIG}" >&2
+  exit 1
+fi
+
+if [ "${FORCE_RUN}" != "1" ]; then
+  status_json="$(etcdctl \
+    --endpoints="${ETCD_ENDPOINT}" \
+    --cacert="${ETCD_CACERT}" \
+    --cert="${ETCD_CERT}" \
+    --key="${ETCD_KEY}" \
+    endpoint status --write-out=json)"
+  is_leader="$(printf '%s' "${status_json}" | jq -r '.[0].Status | (.header.member_id == .leader)')"
+  if [ "${is_leader}" != "true" ]; then
+    echo "[etcd-backup] node $(hostname -s) is not the etcd Raft leader; skipping snapshot"
+    exit 0
+  fi
+fi
+
+work="$(mktemp -d "${TMPDIR:-/tmp}/etcd-backup.XXXXXXXX")"
+cleanup() {
+  rm -rf -- "${work}"
+}
+trap cleanup EXIT
+
+stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+host_short="$(hostname -s)"
+artifact_name="etcd-${host_short}-${stamp}.db.sops.json"
+
+etcdctl \
+  --endpoints="${ETCD_ENDPOINT}" \
+  --cacert="${ETCD_CACERT}" \
+  --cert="${ETCD_CERT}" \
+  --key="${ETCD_KEY}" \
+  snapshot save "${work}/etcd.db"
+
+if command -v etcdutl >/dev/null 2>&1; then
+  etcdutl snapshot status "${work}/etcd.db" --write-out=json >/dev/null
+fi
+
+unset SOPS_AGE_RECIPIENTS SOPS_KMS_ARN SOPS_PGP_FP SOPS_GCP_KMS_IDS SOPS_AZURE_KEYVAULT_URLS
+sops --config "${SOPS_CONFIG}" encrypt \
+  --filename-override etcd-snapshot.sops.json \
+  --input-type binary \
+  --output-type json \
+  "${work}/etcd.db" > "${work}/${artifact_name}"
+
+rm -f -- "${work}/etcd.db"
+
+jq -e 'has("sops") and (.data | type == "string" and length > 0)' "${work}/${artifact_name}" >/dev/null
+
+gcloud storage cp \
+  --project="${GCP_PROJECT}" \
+  --if-generation-match=0 \
+  "${work}/${artifact_name}" \
+  "${BACKUP_BUCKET}/${artifact_name}"
+
+echo "[etcd-backup] uploaded encrypted snapshot ${BACKUP_BUCKET}/${artifact_name}"

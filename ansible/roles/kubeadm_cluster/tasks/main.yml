@@ -1,0 +1,33 @@
+---
+- name: Validate kubeadm cluster inventory and security contracts
+  ansible.builtin.include_tasks: validate.yml
+  tags: [always]
+
+- name: Ensure kubelet volumePluginDir exists on read-only root host
+  ansible.builtin.file:
+    path: "{{ kubeadm_volume_plugin_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [kubeadm_prereqs]
+
+- name: Configure control-plane encryption, etcd io.weight, and encrypted etcd backups
+  ansible.builtin.include_tasks: cp_prereqs.yml
+  when: inventory_hostname in groups['k8s_cp']
+  tags: [kubeadm_cp_prereqs]
+
+- name: Bootstrap primary control-plane node with kubeadm init and kube-vip
+  ansible.builtin.include_tasks: init_primary_cp.yml
+  when: inventory_hostname == kubeadm_primary_cp_host
+  tags: [kubeadm_init]
+
+- name: Join secondary control-plane and worker nodes
+  ansible.builtin.include_tasks: join_nodes.yml
+  when: inventory_hostname != kubeadm_primary_cp_host
+  tags: [kubeadm_join]
+
+- name: Enforce hostPath ValidatingAdmissionPolicy before untainting converged control planes
+  ansible.builtin.include_tasks: converged_hardening.yml
+  when: inventory_hostname == kubeadm_primary_cp_host
+  tags: [kubeadm_hardening]

@@ -1,0 +1,31 @@
+---
+- name: Validate kubelet node-ip stays on management 172.16.0.0/16 and never VLAN 240
+  ansible.builtin.assert:
+    that:
+      - ansible_host is match('^172\.16\.\d+\.\d+$')
+      - ansible_host is not match('^192\.168\.240\.')
+      - kubeadm_control_plane_vip == '172.16.80.16'
+      - kubeadm_control_plane_dns == 'k8s.int.jseba.dev'
+    fail_msg: >-
+      Host {{ inventory_hostname }} has invalid management node-ip {{ ansible_host }}
+      or control-plane VIP mismatch.
+
+- name: Validate l2-announcer label is strictly pinned to always-on control-plane nodes
+  ansible.builtin.assert:
+    that:
+      - >-
+        (inventory_hostname in groups['k8s_cp'] and 'k8s.jseba.dev/l2-announcer=true' in kubeadm_node_labels_list)
+        or (inventory_hostname not in groups['k8s_cp'] and 'k8s.jseba.dev/l2-announcer=true' not in kubeadm_node_labels_list)
+    fail_msg: >-
+      k8s.jseba.dev/l2-announcer=true must be pinned exclusively to k8s_cp nodes (not {{ inventory_hostname }}).
+
+- name: Require at-rest Secret encryption key on control-plane nodes when applying
+  ansible.builtin.assert:
+    that:
+      - (kubeadm_encryption_key_secret | length) >= 32
+    fail_msg: >-
+      kubeadm_encryption_key_secret (32-byte base64 AES-GCM key from SOPS) must be provided
+      before converging control-plane node {{ inventory_hostname }}.
+  when:
+    - inventory_hostname in groups['k8s_cp']
+    - not ansible_check_mode

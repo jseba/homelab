@@ -11,8 +11,7 @@ spec:
     matchLabels:
       k8s.jseba.dev/l2-announcer: "true"
   interfaces:
-    - "^r640-uplink$"
     - "^eno1np0$"
-    - "^ens6f1np1$"
+    - "^enp24s0f1np1$"
   externalIPs: false
   loadBalancerIPs: true

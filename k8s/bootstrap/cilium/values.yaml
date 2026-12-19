@@ -13,7 +13,7 @@ k8sServiceHost: k8s.int.jseba.dev
 k8sServicePort: 6443
 # Exclude VLAN 240 storage interfaces from Cilium native devices while keeping
 # uplink auto-detection and bypassing BPF filtering on VLAN 240 from first boot.
-devices: "!ens6f1np1.240 !eno1np0.240"
+devices: "!vlan240 !eno1np0.240"
 forceDeviceDetection: true
 bpf:
   datapathMode: veth

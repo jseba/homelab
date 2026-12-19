@@ -1,16 +1,16 @@
 ---
 - name: Validate OpenZFS host storage inventory contracts
-  ansible.builtin.include_tasks: validate.yml
+  ansible.builtin.import_tasks: validate.yml
   tags: [always]
 
 - name: Configure openSUSE filesystems/16.0 repository, ZFS RPMs, and module options
-  ansible.builtin.include_tasks: packages.yml
+  ansible.builtin.import_tasks: packages.yml
   tags: [zfs_packages]
 
 - name: Install ZFS reconciler and reconcile declared pools and datasets
-  ansible.builtin.include_tasks: reconcile.yml
+  ansible.builtin.import_tasks: reconcile.yml
   tags: [zfs_reconcile]
 
 - name: Enable OpenZFS cache import, mount, ZED, and monthly scrub timers
-  ansible.builtin.include_tasks: services_and_timers.yml
+  ansible.builtin.import_tasks: services_and_timers.yml
   tags: [zfs_services]

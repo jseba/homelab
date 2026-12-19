@@ -34,11 +34,46 @@
     group: root
     mode: "0644"
 
+- name: Check whether /sys/fs/bpf is already mounted as bpf by systemd
+  ansible.builtin.command:
+    argv: [findmnt, -no, FSTYPE, /sys/fs/bpf]
+  register: leap_micro_bpf_fstype
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Install persistent sys-fs-bpf.mount unit when /sys/fs/bpf is not mounted
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/sys-fs-bpf.mount
+    content: |
+      # Managed by Ansible (roles/leap_micro_node).
+      [Unit]
+      Description=Cilium BPF filesystem
+      DefaultDependencies=no
+      Before=local-fs.target umount.target
+      After=swap.target
+
+      [Mount]
+      Type=bpf
+      What=bpffs
+      Where=/sys/fs/bpf
+      Options=rw,nosuid,nodev,noexec,relatime,mode=700
+
+      [Install]
+      WantedBy=multi-user.target
+    owner: root
+    group: root
+    mode: "0644"
+  when: leap_micro_bpf_fstype.stdout | trim != 'bpf'
+  notify: Reload systemd daemon
+
 - name: Ensure BPF filesystem mount unit is enabled and active for Cilium
   ansible.builtin.systemd_service:
     name: sys-fs-bpf.mount
     enabled: true
     state: started
+    daemon_reload: true
+  when: leap_micro_bpf_fstype.stdout | trim != 'bpf'
 
 - name: Ensure /etc/containerd directory exists
   ansible.builtin.file:
@@ -57,10 +92,20 @@
     mode: "0644"
   notify: Restart containerd
 
-- name: Ensure containerd service is enabled
+- name: Check whether containerd.service is present in the booted snapshot
+  ansible.builtin.command:
+    argv: [systemctl, list-unit-files, containerd.service, --no-legend]
+  register: leap_micro_containerd_unit
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Ensure containerd service is enabled and active once installed
   ansible.builtin.systemd_service:
     name: containerd.service
     enabled: true
+    state: started
+  when: "'containerd.service' in leap_micro_containerd_unit.stdout"
 
 - name: Pre-create Btrfs nodatacow host directories for etcd and Vector logs
   ansible.builtin.file:

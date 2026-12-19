@@ -5,7 +5,8 @@
       - inventory_hostname is match('^[a-z0-9][a-z0-9-]{0,62}\\Z')
       - boot_mac is match('^[0-9A-Fa-f][02468aAcCeE](:[0-9A-Fa-f]{2}){5}\\Z')
       - uplink_interface is match('^[a-z0-9][a-z0-9_-]{0,14}\\Z')
-      - storage_vlan_interface in ['eno1np0.240', 'ens6f1np1.240']
+      - storage_vlan_interface | length <= 15
+      - storage_vlan_interface in ['eno1np0.240', 'vlan240']
       - storage_vlan_ipv4 is match('^192\\.168\\.240\\.(?:[1-9]|1[0-4])\\Z')
       - leap_micro_storage_vlan_id == 240
       - leap_micro_storage_vlan_prefix == 28

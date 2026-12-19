@@ -9,22 +9,23 @@ data "google_project" "this" {
 locals {
   pool_name = "projects/${data.google_project.this.number}/locations/global/workloadIdentityPools/kosmos-a"
   subjects = {
-    openbao              = "system:serviceaccount:openbao:openbao"
-    openbao_eso          = "system:serviceaccount:openbao:eso-gcpsm"
-    piraeus_eso          = "system:serviceaccount:piraeus-datastore:eso-gcpsm"
-    cas_issuer           = "system:serviceaccount:cert-manager:google-cas-issuer"
-    pilot_acme           = "system:serviceaccount:cert-manager:cert-manager"
-    pilot_external_dns   = "system:serviceaccount:workload-gateway:pilot-external-dns"
-    workload_gateway_eso = "system:serviceaccount:workload-gateway:eso-gcpsm"
-    authentik_eso        = "system:serviceaccount:authentik:eso-gcpsm"
-    authentik_backup     = "system:serviceaccount:authentik:authentik-db"
-    authentik_restore    = "system:serviceaccount:authentik-restore:authentik-db-restore"
-    nautobot_eso         = "system:serviceaccount:nautobot:eso-gcpsm"
-    nautobot_backup      = "system:serviceaccount:nautobot:nautobot-db"
-    nautobot_restore     = "system:serviceaccount:nautobot-restore:nautobot-db-restore"
-    argocd_eso           = "system:serviceaccount:argocd:eso-gcpsm"
-    seaweedfs_backup     = "system:serviceaccount:seaweedfs:seaweedfs-db"
-    seaweedfs_restore    = "system:serviceaccount:seaweedfs-restore:seaweedfs-db-restore"
+    openbao                = "system:serviceaccount:openbao:openbao"
+    openbao_eso            = "system:serviceaccount:openbao:eso-gcpsm"
+    piraeus_eso            = "system:serviceaccount:piraeus-datastore:eso-gcpsm"
+    cas_issuer             = "system:serviceaccount:cert-manager:google-cas-issuer"
+    pilot_acme             = "system:serviceaccount:cert-manager:cert-manager"
+    pilot_external_dns     = "system:serviceaccount:workload-gateway:pilot-external-dns"
+    workload_gateway_eso   = "system:serviceaccount:workload-gateway:eso-gcpsm"
+    authentik_eso          = "system:serviceaccount:authentik:eso-gcpsm"
+    authentik_backup       = "system:serviceaccount:authentik:authentik-db"
+    authentik_restore      = "system:serviceaccount:authentik-restore:authentik-db-restore"
+    nautobot_eso           = "system:serviceaccount:nautobot:eso-gcpsm"
+    nautobot_backup        = "system:serviceaccount:nautobot:nautobot-db"
+    nautobot_restore       = "system:serviceaccount:nautobot-restore:nautobot-db-restore"
+    argocd_eso             = "system:serviceaccount:argocd:eso-gcpsm"
+    flux_source_controller = "system:serviceaccount:flux-system:source-controller"
+    seaweedfs_backup       = "system:serviceaccount:seaweedfs:seaweedfs-db"
+    seaweedfs_restore      = "system:serviceaccount:seaweedfs-restore:seaweedfs-db-restore"
   }
   principals = { for name, subject in local.subjects : name => "principal://iam.googleapis.com/${local.pool_name}/subject/${subject}" }
 }
@@ -55,6 +56,7 @@ resource "google_iam_workload_identity_pool_provider" "kubernetes" {
     local.subjects.nautobot_backup,
     local.subjects.nautobot_restore,
     local.subjects.argocd_eso,
+    local.subjects.flux_source_controller,
     local.subjects.seaweedfs_backup,
     local.subjects.seaweedfs_restore,
   ])}']"

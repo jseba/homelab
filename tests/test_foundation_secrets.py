@@ -73,7 +73,10 @@ class FoundationSecretsTests(unittest.TestCase):
             self.assertIn('--update-version-aliases=\\"active=$SECRET_VERSION\\"', text, f"{tf_file} missing active alias update")
 
         fed_text = (TOFU_GCP / "federation.tf").read_text(encoding="utf-8")
-        self.assertIn('workload_gateway_eso = "system:serviceaccount:workload-gateway:eso-gcpsm"', fed_text)
+        self.assertRegex(
+            fed_text,
+            r'workload_gateway_eso\s+=\s+"system:serviceaccount:workload-gateway:eso-gcpsm"',
+        )
         self.assertIn("local.subjects.workload_gateway_eso,", fed_text)
 
     def test_eso_manifests_track_active_alias(self):

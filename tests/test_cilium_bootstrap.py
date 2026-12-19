@@ -55,7 +55,7 @@ class CiliumBootstrapTests(unittest.TestCase):
         self.assertTrue(values["kubeProxyReplacement"])
         self.assertEqual(values["k8sServiceHost"], "k8s.int.jseba.dev")
         self.assertEqual(values["k8sServicePort"], 6443)
-        self.assertEqual(values["devices"], "!ens6f1np1.240 !eno1np0.240")
+        self.assertEqual(values["devices"], "!vlan240 !eno1np0.240")
         self.assertTrue(values["forceDeviceDetection"])
         self.assertEqual(values["bpf"]["vlanBypass"], [240])
         self.assertFalse(values["bpf"]["autoMount"]["enabled"])

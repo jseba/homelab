@@ -150,7 +150,7 @@ class KubeadmClusterRoleTests(unittest.TestCase):
             env = {e["name"]: e["value"] for e in c["env"]}
             self.assertEqual(env["address"], "172.16.80.16")
             self.assertEqual(env["port"], "6443")
-            self.assertEqual(env["vip_interface"], "r640-uplink")
+            self.assertEqual(env["vip_interface"], "eno1np0")
             self.assertEqual(env["cp_enable"], "true")
             self.assertEqual(env["svc_enable"], "false")
             self.assertEqual(env["vip_leaderelection"], "true")

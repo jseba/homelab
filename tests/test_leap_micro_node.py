@@ -107,7 +107,7 @@ class LeapMicroNodeRoleTests(unittest.TestCase):
             self.assertEqual(kv["boot_disk_mode"], iv["k8s_boot_disk_mode"])
 
             if name == "kssd01":
-                self.assertEqual(kv["storage_vlan_interface"], "ens6f1np1.240")
+                self.assertEqual(kv["storage_vlan_interface"], "vlan240")
                 self.assertEqual(kv["zfs_pools"], ["k8s-ssd-01"])
             elif name == "khdd01":
                 self.assertEqual(kv["storage_vlan_interface"], "eno1np0.240")
@@ -149,11 +149,7 @@ class LeapMicroNodeRoleTests(unittest.TestCase):
                 self.assertIn("may-fail=false\n", vlan_nm)
 
                 if kv["chassis_model"] == "R640":
-                    link_cfg = self.render_for_host(name, "10-r640-uplink.link.j2")
-                    self.assertIn("Driver=mlx5_core\n", link_cfg)
-                    self.assertIn("Path=pci-0000:19:00.0* pci-0000:1a:00.0*\n", link_cfg)
-                    self.assertIn(f"MACAddress={kv['boot_mac'].lower()}\n", link_cfg)
-                    self.assertIn("Name=r640-uplink\n", link_cfg)
+                    self.assertEqual(kv["uplink_interface"], "eno1np0")
 
                 kubelet_dropin = self.render_for_host(name, "kubelet-network-ordering.conf.j2")
                 self.assertIn("After=NetworkManager-wait-online.service\n", kubelet_dropin)

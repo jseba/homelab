@@ -177,8 +177,9 @@ class LeapMicroBootTests(unittest.TestCase):
         self.assertIn(
             "kernel ${base}/images/vmlinuz initrd=initrd rd.kiwi.install.pxe "
             "rd.kiwi.install.image=${base}/images/image.xz ${disk_opts} "
-            "rd.kiwi.install.pass.bootparam rd.neednet=1 ip=dhcp "
+            "rd.kiwi.install.pass.bootparam rd.neednet=1 ip=dhcp biosdevname=0 "
             "security=selinux selinux=1 "
+            "ignition.firstboot combustion.firstboot "
             "ignition.config.url=${base}/hosts/${host_uuid}/config.ign "
             "combustion.url=${base}/hosts/${host_uuid}/combustion.sh "
             "console=tty0 console=ttyS0,115200n8",
@@ -204,8 +205,7 @@ class LeapMicroBootTests(unittest.TestCase):
             elif name == "khdd01":
                 self.assertIn("rd.kiwi.oem.installdevice=/dev/disk/by-id/wwn-0x500a07511f92a076", stanza)
             else:
-                self.assertIn("rd.kiwi.oem.maxdisk=850G rd.kiwi.oem.unattended=1", stanza)
-                self.assertNotIn("rd.kiwi.oem.installdevice=", stanza)
+                self.assertIn("rd.kiwi.oem.installdevice=/dev/disk/by-path/pci-0000:18:00.0-scsi-0:2:0:0", stanza)
 
         for protected_wwid in ALL_PROTECTED_DATA_WWIDS:
             self.assertNotIn(protected_wwid, rendered, f"Protected data disk {protected_wwid} leaked into boot.ipxe")
@@ -238,12 +238,7 @@ class LeapMicroBootTests(unittest.TestCase):
                 )
                 doc = json.loads(raw)
                 self.assertEqual(doc["ignition"]["version"], "3.4.0")
-                self.assertEqual(len(doc["passwd"]["users"]), 1)
-                user = doc["passwd"]["users"][0]
-                self.assertEqual(user["name"], "ansible")
-                self.assertEqual(user["groups"], ["wheel"])
-                self.assertEqual(user["sshAuthorizedKeys"], [SYNTHETIC_SSH_PUBKEY])
-                self.assertNotIn("passwordHash", user)
+                self.assertNotIn("passwd", doc)
 
                 files_by_path = {entry["path"]: entry for entry in doc["storage"]["files"]}
                 self.assertEqual(decode_data_uri(files_by_path["/etc/hostname"]["contents"]["source"]), f"{name}\n")
@@ -262,16 +257,27 @@ class LeapMicroBootTests(unittest.TestCase):
                 self.assertIn("route-metric=1024\n", nm_text)
                 self.assertIn("[ipv6]\nmethod=disabled\n", nm_text)
 
-                if h["idrac_model"] == "R640":
-                    link_file = files_by_path["/etc/systemd/network/10-r640-uplink.link"]
-                    self.assertEqual(link_file["mode"], 0o644)
-                    link_text = decode_data_uri(link_file["contents"]["source"])
-                    self.assertIn("Driver=mlx5_core\n", link_text)
-                    self.assertIn("Path=pci-0000:19:00.0* pci-0000:1a:00.0*\n", link_text)
-                    self.assertIn(f"MACAddress={h['idrac_boot_mac'].lower()}\n", link_text)
-                    self.assertIn("Name=r640-uplink\n", link_text)
+                self.assertNotIn("/etc/systemd/network/10-r640-uplink.link", files_by_path)
+
+                self.assertEqual(
+                    doc["storage"]["links"],
+                    [{"path": "/etc/udev/rules.d/71-biosdevname.rules", "target": "/dev/null", "overwrite": True}],
+                )
+                if h["k8s_boot_disk_mode"] == "btrfs_raid1":
+                    self.assertEqual(
+                        doc["storage"]["disks"],
+                        [{"device": h["k8s_boot_disk_mirror"], "wipeTable": True}],
+                    )
                 else:
-                    self.assertNotIn("/etc/systemd/network/10-r640-uplink.link", files_by_path)
+                    self.assertNotIn("disks", doc["storage"])
+                self.assertEqual(
+                    decode_data_uri(files_by_path["/etc/NetworkManager/conf.d/10-no-auto-default.conf"]["contents"]["source"]),
+                    "[main]\nno-auto-default=*\n",
+                )
+                self.assertEqual(
+                    doc["systemd"]["units"],
+                    [{"name": "sshd.service", "enabled": True}],
+                )
 
                 for protected_wwid in ALL_PROTECTED_DATA_WWIDS:
                     self.assertNotIn(protected_wwid, raw)
@@ -299,6 +305,9 @@ class LeapMicroBootTests(unittest.TestCase):
                 self.assertIn("# combustion: network", script)
                 self.assertIn(f'HOST_NAME="{name}"', script)
                 self.assertIn(f'HOST_UUID="{h["idrac_system_uuid"].lower()}"', script)
+                self.assertIn('SSH_USER="ansible"', script)
+                self.assertIn("mount /home", script)
+                self.assertIn(SYNTHETIC_SSH_PUBKEY, script)
                 self.assertIn("systemctl enable sshd.service", script)
 
                 if name == "kssd01":

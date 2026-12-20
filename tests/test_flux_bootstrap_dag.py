@@ -218,7 +218,7 @@ class FluxBootstrapDagAndBoundaryTests(unittest.TestCase):
 
         # Verify every root Argo CD Application targets k8s/apps/ (never k8s/bootstrap/) and uses OCI URL.
         apps = yq_docs(ARGOCD_DIR / "applications/k8s-apps.yaml")
-        self.assertEqual(len(apps), 5)
+        self.assertEqual(len(apps), 6)
         for app in apps:
             self.assertEqual(app["kind"], "Application")
             self.assertEqual(app["spec"]["project"], "core-services")

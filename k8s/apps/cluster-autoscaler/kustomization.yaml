@@ -4,7 +4,14 @@ kind: Kustomization
 resources:
   - namespace.yaml
   - secrets.yaml
+  - gar-pull-secret.yaml
   - rbac.yaml
   - provider-config.yaml
   - provider-deployment.yaml
   - network-policy.yaml
+  - autoscaler-rbac.yaml
+  - autoscaler-config.yaml
+  - autoscaler-deployment.yaml
+  - autoscaler-network-policy.yaml
+  - maintenance-wake.yaml
+  - monitoring.yaml

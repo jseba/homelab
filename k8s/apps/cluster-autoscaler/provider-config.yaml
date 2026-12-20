@@ -11,8 +11,7 @@ data:
     shutdownTimeout: 3m
     pollInterval: 5s
     # Elastic R640 inventory strictly scoped to kew01 (U11), kew02 (U13), kew03 (U15).
-    # Template CPU/memory capacities should be reconciled against live `kubectl get node`
-    # output during initial elastic worker cutover (LAB-105).
+    # Template CPU/memory capacities reconciled against live `kubectl get node` output.
     nodes:
       - name: kew01
         rackU: 11
@@ -20,11 +19,11 @@ data:
         systemUUID: "4c4c4544-0046-3410-8043-b2c04f564433"
         model: "PowerEdge R640"
         insecureTLS: true
-        cpuCapacity: "56"
-        memoryCapacity: "128Gi"
-        cpuAllocatable: "55"
-        memoryAllocatable: "124Gi"
-        ephemeralStorage: "700Gi"
+        cpuCapacity: "80"
+        memoryCapacity: "131574512Ki"
+        cpuAllocatable: "79"
+        memoryAllocatable: "128326384Ki"
+        ephemeralStorage: "669Gi"
         maxPods: "110"
         labels:
           k8s.jseba.dev/elastic-wake-priority: "3"
@@ -34,11 +33,11 @@ data:
         systemUUID: "4c4c4544-0036-4a10-804b-c2c04f5a4333"
         model: "PowerEdge R640"
         insecureTLS: true
-        cpuCapacity: "56"
-        memoryCapacity: "128Gi"
-        cpuAllocatable: "55"
-        memoryAllocatable: "124Gi"
-        ephemeralStorage: "700Gi"
+        cpuCapacity: "80"
+        memoryCapacity: "131402796Ki"
+        cpuAllocatable: "79"
+        memoryAllocatable: "128154668Ki"
+        ephemeralStorage: "669Gi"
         maxPods: "110"
         labels:
           k8s.jseba.dev/elastic-wake-priority: "1"
@@ -49,10 +48,10 @@ data:
         model: "PowerEdge R640"
         insecureTLS: true
         cpuCapacity: "56"
-        memoryCapacity: "128Gi"
+        memoryCapacity: "131592716Ki"
         cpuAllocatable: "55"
-        memoryAllocatable: "124Gi"
-        ephemeralStorage: "700Gi"
+        memoryAllocatable: "128344588Ki"
+        ephemeralStorage: "669Gi"
         maxPods: "110"
         labels:
           k8s.jseba.dev/elastic-wake-priority: "2"

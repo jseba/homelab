@@ -195,6 +195,58 @@ class IdracExternalGrpcTests(unittest.TestCase):
         )
         self.assertEqual(res.returncode, 0, f"{res.stdout}\n{res.stderr}")
 
+    def test_cluster_autoscaler_hysteresis_priority_wake_and_alerts(self) -> None:
+        ca_docs = _load_yaml_docs(MANIFEST_DIR / "autoscaler-deployment.yaml")
+        deploys = [d for d in ca_docs if d["kind"] == "Deployment"]
+        self.assertEqual(len(deploys), 1)
+        pod_spec = deploys[0]["spec"]["template"]["spec"]
+        self.assertEqual(pod_spec["nodeSelector"], {"node-role.kubernetes.io/control-plane": ""})
+        cmd = set(pod_spec["containers"][0]["command"])
+        for required_flag in (
+            "--cloud-provider=externalgrpc",
+            "--expander=priority",
+            "--max-node-provision-time=10m",
+            "--scale-down-unneeded-time=30m",
+            "--scale-down-delay-after-add=30m",
+        ):
+            self.assertIn(required_flag, cmd)
+
+        cfg_docs = _load_yaml_docs(MANIFEST_DIR / "autoscaler-config.yaml")
+        prio_cm = next(d for d in cfg_docs if d["metadata"]["name"] == "cluster-autoscaler-priority-expander")
+        priorities = yaml.safe_load(prio_cm["data"]["priorities"])
+        self.assertEqual(priorities[30], ["^kew02$"])
+        self.assertEqual(priorities[20], ["^kew03$"])
+        self.assertEqual(priorities[10], ["^kew01$"])
+
+        wake_docs = _load_yaml_docs(MANIFEST_DIR / "maintenance-wake.yaml")
+        cronjobs = {d["metadata"]["name"]: d for d in wake_docs if d["kind"] == "CronJob"}
+        self.assertEqual(set(cronjobs.keys()), {"elastic-wake-kew01", "elastic-wake-kew02", "elastic-wake-kew03"})
+        for name, cj in cronjobs.items():
+            self.assertEqual(cj["spec"]["jobTemplate"]["spec"]["activeDeadlineSeconds"], 1200)
+            target = name.removeprefix("elastic-wake-")
+            ns = cj["spec"]["jobTemplate"]["spec"]["template"]["spec"]["nodeSelector"]
+            self.assertEqual(ns["kubernetes.io/hostname"], target)
+            self.assertEqual(ns["k8s.jseba.dev/elastic"], "true")
+
+        mon_docs = _load_yaml_docs(MANIFEST_DIR / "monitoring.yaml")
+        sm_names = {d["metadata"]["name"] for d in mon_docs if d["kind"] == "ServiceMonitor"}
+        self.assertEqual(sm_names, {"idrac-externalgrpc", "cluster-autoscaler"})
+        rules_doc = next(d for d in mon_docs if d["kind"] == "PrometheusRule")
+        alert_names = {r["alert"] for r in rules_doc["spec"]["groups"][0]["rules"]}
+        self.assertTrue(
+            {
+                "IdracExternalGrpcStuckScaleDown",
+                "IdracExternalGrpcActiveJobAbort",
+                "IdracExternalGrpcProvisionTimeout",
+                "ClusterAutoscalerFailedScaleUp",
+            }
+            <= alert_names
+        )
+
+        apps_docs = _load_yaml_docs(REPO_ROOT / "k8s" / "bootstrap" / "argocd" / "applications" / "k8s-apps.yaml")
+        app_names = {d["metadata"]["name"] for d in apps_docs if d["kind"] == "Application"}
+        self.assertIn("cluster-autoscaler", app_names)
+
 
 if __name__ == "__main__":
     unittest.main()

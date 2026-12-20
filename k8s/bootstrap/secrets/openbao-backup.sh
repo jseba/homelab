@@ -134,6 +134,7 @@ paths=(
   k8s/bootstrap/workload-endpoints/monitoring/kustomization.yaml
   k8s/bootstrap/workload-endpoints/monitoring/external-dns-metrics.yaml
   k8s/apps/nautobot/README.md k8s/apps/nautobot/chart.lock k8s/apps/nautobot/namespaces.yaml
+  k8s/apps/nautobot/kustomization.yaml k8s/apps/nautobot/nautobot-redis-secret.yaml
   k8s/apps/nautobot/secret-versions.json k8s/apps/nautobot/render.sh k8s/apps/nautobot/deploy.sh
   k8s/apps/nautobot/secret-store.yaml k8s/apps/nautobot/secret-key.yaml
   k8s/apps/nautobot/gar-pull-secret.yaml k8s/apps/nautobot/oidc-secret.yaml
@@ -142,7 +143,15 @@ paths=(
   k8s/apps/nautobot/postgres.yaml k8s/apps/nautobot/postgres-network.yaml
   k8s/apps/nautobot/postgres-restore.yaml k8s/apps/nautobot/postgres-check.yaml
   k8s/apps/nautobot/redis.yaml k8s/apps/nautobot/network-policy.yaml k8s/apps/nautobot/values.yaml
+  k8s/apps/nautobot/rendered/nautobot.yaml
+  k8s/apps/nautobot/rendered-config/kustomization.yaml
+  k8s/apps/nautobot/rendered-config/secret-store.yaml k8s/apps/nautobot/rendered-config/gar-pull-secret.yaml
+  k8s/apps/nautobot/rendered-config/secret-key.yaml k8s/apps/nautobot/rendered-config/oidc-secret.yaml
+  k8s/apps/nautobot/rendered-config/backup-adc.yaml k8s/apps/nautobot/rendered-config/restore-adc.yaml
+  k8s/apps/nautobot/rendered-config/object-store.yaml k8s/apps/nautobot/rendered-config/restore-object-store.yaml
+  k8s/apps/nautobot/rendered-config/postgres.yaml k8s/apps/nautobot/rendered-config/scheduled-backup.yaml
   k8s/apps/nautobot/image/Dockerfile k8s/apps/nautobot/image/requirements.txt
+  k8s/apps/nautobot/edge/kustomization.yaml
   k8s/apps/nautobot/edge/issuers.yaml k8s/apps/nautobot/edge/certificate-staging.yaml
   k8s/apps/nautobot/edge/certificate.yaml
   k8s/apps/nautobot/edge/route.yaml

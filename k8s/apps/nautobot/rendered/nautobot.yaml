@@ -1,0 +1,1127 @@
+---
+# Source: nautobot/templates/service-account.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: nautobot
+  namespace: "nautobot"
+  labels:
+    app.kubernetes.io/name: nautobot
+    helm.sh/chart: nautobot-3.2.0
+    app.kubernetes.io/instance: nautobot
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "3.0"
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+automountServiceAccountToken: false
+---
+# Source: nautobot/templates/secret.yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: nautobot-env
+  namespace: "nautobot"
+  labels:
+    app.kubernetes.io/name: nautobot
+    helm.sh/chart: nautobot-3.2.0
+    app.kubernetes.io/instance: nautobot
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "3.0"
+    app.kubernetes.io/component: nautobot
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+type: Opaque
+data: {}
+# Create secret if bitnami-packaged redis is not used, and a secret is not created
+---
+# Source: nautobot/templates/configmap.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nautobot-env
+  namespace: "nautobot"
+  labels:
+    app.kubernetes.io/name: nautobot
+    helm.sh/chart: nautobot-3.2.0
+    app.kubernetes.io/instance: nautobot
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "3.0"
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+data:
+  NAUTOBOT_ALLOWED_HOSTS: "nautobot.apps.jseba.dev nautobot-default nautobot-default.nautobot.svc nautobot-default.nautobot.svc.cluster.local localhost 127.0.0.1"
+  NAUTOBOT_CREATE_SUPERUSER: "false"
+  NAUTOBOT_DB_ENGINE: "django_prometheus.db.backends.postgresql"
+  NAUTOBOT_DB_HOST: "nautobot-db-rw.nautobot.svc.cluster.local"
+  NAUTOBOT_DB_NAME: "nautobot"
+  NAUTOBOT_DB_PORT: "5432"
+  NAUTOBOT_DB_TIMEOUT: "300"
+  NAUTOBOT_DEBUG: "False"
+  NAUTOBOT_LOG_LEVEL: "INFO"
+  NAUTOBOT_METRICS_ENABLED: "True"
+  NAUTOBOT_REDIS_HOST: "nautobot-redis.nautobot.svc.cluster.local"
+  NAUTOBOT_REDIS_PORT: "6379"
+  NAUTOBOT_REDIS_USERNAME: ""
+  NAUTOBOT_REDIS_SSL: "False"
+  NAUTOBOT_CELERY_HEALTH_PROBES_AS_FILES: "True"
+  NAUTOBOT_LOGIN_REQUIRED: "True"
+  NAUTOBOT_INSTALLATION_METRICS_ENABLED: "False"
+  NAUTOBOT_CSRF_TRUSTED_ORIGINS: "https://nautobot.apps.jseba.dev"
+  NAUTOBOT_OIDC_ENDPOINT: "https://sso.jseba-auth.dev/application/o/nautobot"
+  NAUTOBOT_OIDC_CLIENT_ID: "kosmos-nautobot"
+  PGSSLMODE: "verify-full"
+  PGSSLROOTCERT: "/etc/nautobot/postgres/ca.crt"
+---
+# Source: nautobot/templates/configmap.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nautobot-config
+  namespace: "nautobot"
+  labels:
+    app.kubernetes.io/name: nautobot
+    helm.sh/chart: nautobot-3.2.0
+    app.kubernetes.io/instance: nautobot
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "3.0"
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+data:
+  nautobot_config.py: |
+    import os
+
+    from nautobot.core.settings import *  # noqa: F403
+    from nautobot.core.settings_funcs import is_truthy
+
+    SECRET_KEY = os.environ["NAUTOBOT_SECRET_KEY"]
+    if len(SECRET_KEY) < 50:
+        raise RuntimeError("NAUTOBOT_SECRET_KEY must be at least 50 characters")
+
+    ALLOWED_HOSTS = [
+        host
+        for host in os.getenv("NAUTOBOT_ALLOWED_HOSTS", "").split(" ")
+        if host
+    ]
+    if os.getenv("NAUTOBOT_POD_IP"):
+        ALLOWED_HOSTS.append(os.environ["NAUTOBOT_POD_IP"])
+
+    CSRF_TRUSTED_ORIGINS = ["https://nautobot.apps.jseba.dev"]
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    USE_X_FORWARDED_HOST = True
+
+    LOGIN_REQUIRED = is_truthy(os.getenv("NAUTOBOT_LOGIN_REQUIRED", "True"))
+    EXEMPT_VIEW_PERMISSIONS = []
+    INSTALLATION_METRICS_ENABLED = False
+    RELEASE_CHECK_URL = ""
+
+    DATABASES["default"]["OPTIONS"] = {  # noqa: F405
+        "sslmode": "verify-full",
+        "sslrootcert": "/etc/nautobot/postgres/ca.crt",
+    }
+
+    class PrometheusMetricsAcceptMiddleware:
+        """Normalize Prometheus 3 Accept headers on /metrics/ so DRF PrometheusVersioning does not return 406."""
+
+        def __init__(self, get_response):
+            self.get_response = get_response
+
+        def __call__(self, request):
+            if request.path in ("/metrics", "/metrics/"):
+                request.META["HTTP_ACCEPT"] = "*/*"
+            return self.get_response(request)
+
+    MIDDLEWARE = ["nautobot_config.PrometheusMetricsAcceptMiddleware", *MIDDLEWARE]  # noqa: F405
+
+    def assign_default_oidc_readonly(backend, user=None, *args, **kwargs):
+        """Grant Authentik OIDC sign-ins default read-only view access (matching Grafana Viewer)."""
+        if user is None:
+            return
+        from django.contrib.auth.models import Group
+        from django.contrib.contenttypes.models import ContentType
+        from django.db import transaction
+        from django.db.models import Q
+        from nautobot.users.models import ObjectPermission
+
+        excluded_apps = (
+            "admin",
+            "auth",
+            "constance",
+            "contenttypes",
+            "django_celery_beat",
+            "django_celery_results",
+            "sessions",
+            "silk",
+            "social_django",
+            "taggit",
+            "users",
+        )
+        excluded_extras = ("secret", "secretsgroup", "secretsgroupassociation")
+        allowed_cts = list(
+            ContentType.objects.exclude(app_label__in=excluded_apps).exclude(
+                Q(app_label="extras", model__in=excluded_extras)
+            )
+        )
+        with transaction.atomic():
+            group, _ = Group.objects.get_or_create(name="OIDC Read-Only")
+            perm, _ = ObjectPermission.objects.get_or_create(
+                name="OIDC Default Read-Only",
+                defaults={
+                    "description": "Default read-only view access for Authentik OIDC users",
+                    "enabled": True,
+                    "actions": ["view"],
+                },
+            )
+            if perm.actions != ["view"] or not perm.enabled:
+                perm.actions = ["view"]
+                perm.enabled = True
+                perm.save(update_fields=["actions", "enabled"])
+            perm.groups.add(group)
+            perm.object_types.set(allowed_cts)
+            user.groups.add(group)
+
+    _oidc_secret = os.getenv("NAUTOBOT_OIDC_CLIENT_SECRET", "").strip()
+    if _oidc_secret:
+        from urllib.parse import urlsplit
+
+        AUTHENTICATION_BACKENDS = [
+            "social_core.backends.open_id_connect.OpenIdConnectAuth",
+            "nautobot.core.authentication.ObjectPermissionBackend",
+        ]
+        SOCIAL_AUTH_PIPELINE = (
+            "social_core.pipeline.social_auth.social_details",
+            "social_core.pipeline.social_auth.social_names",
+            "social_core.pipeline.social_auth.social_uid",
+            "social_core.pipeline.social_auth.auth_allowed",
+            "social_core.pipeline.social_auth.social_user",
+            "social_core.pipeline.user.get_username",
+            "social_core.pipeline.user.create_user",
+            "social_core.pipeline.social_auth.associate_user",
+            "social_core.pipeline.social_auth.load_extra_data",
+            "social_core.pipeline.user.user_details",
+            "nautobot_config.assign_default_oidc_readonly",
+        )
+        _oidc_base = os.getenv(
+            "NAUTOBOT_OIDC_ENDPOINT",
+            "https://sso.jseba-auth.dev/application/o/nautobot",
+        ).rstrip("/")
+        _parsed_oidc = urlsplit(_oidc_base)
+        _oidc_origin = f"{_parsed_oidc.scheme}://{_parsed_oidc.netloc}"
+        # Pin canonical HTTPS endpoints explicitly (matching grafana-authentik-pilot) so
+        # node-local Cilium Envoy hairpinning never downgrades discovery URLs to http://.
+        SOCIAL_AUTH_OIDC_OIDC_ENDPOINT = _oidc_base
+        SOCIAL_AUTH_OIDC_ID_TOKEN_ISSUER = f"{_oidc_base}/"
+        SOCIAL_AUTH_OIDC_AUTHORIZATION_URL = f"{_oidc_origin}/application/o/authorize/"
+        SOCIAL_AUTH_OIDC_ACCESS_TOKEN_URL = f"{_oidc_origin}/application/o/token/"
+        SOCIAL_AUTH_OIDC_REVOKE_TOKEN_URL = f"{_oidc_origin}/application/o/revoke/"
+        SOCIAL_AUTH_OIDC_USERINFO_URL = f"{_oidc_origin}/application/o/userinfo/"
+        SOCIAL_AUTH_OIDC_JWKS_URI = f"{_oidc_base}/jwks/"
+        SOCIAL_AUTH_OIDC_KEY = os.getenv("NAUTOBOT_OIDC_CLIENT_ID", "kosmos-nautobot")
+        SOCIAL_AUTH_OIDC_SECRET = _oidc_secret
+        SOCIAL_AUTH_OIDC_USERNAME_KEY = "preferred_username"
+        SOCIAL_AUTH_OIDC_USE_PKCE = True
+        SOCIAL_AUTH_REDIRECT_IS_HTTPS = True
+        del _oidc_base, _parsed_oidc, _oidc_origin
+    del _oidc_secret
+
+    PLUGINS = [
+        "nautobot_ssot",
+        "nautobot_plugin_nornir",
+        "nautobot_golden_config",
+        "nautobot_capacity_metrics",
+    ]
+    PLUGINS_CONFIG = {
+        "nautobot_ssot": {
+            "hide_example_jobs": True,
+        },
+        "nautobot_golden_config": {
+            "enable_backup": True,
+            "enable_compliance": True,
+            "enable_intended": True,
+            "enable_sotagg": True,
+            "enable_plan": True,
+            "enable_deploy": False,
+        },
+        "nautobot_capacity_metrics": {
+            "app_metrics": {
+                "models": {
+                    "dcim": {
+                        "Location": True,
+                        "Rack": True,
+                        "Device": True,
+                        "Interface": True,
+                        "Cable": True,
+                    },
+                    "ipam": {
+                        "Namespace": True,
+                        "Prefix": True,
+                        "IPAddress": True,
+                        "VLAN": True,
+                    },
+                    "virtualization": {
+                        "Cluster": True,
+                        "VirtualMachine": True,
+                    },
+                },
+                "jobs": True,
+                "gitrepositories": True,
+                "queues": True,
+                "versions": {
+                    "basic": True,
+                    "plugins": True,
+                },
+            },
+        },
+    }
+  uwsgi.ini: |
+    [uwsgi]
+    ; The IP address (typically localhost) and port that the WSGI process should listen on
+    http = 0.0.0.0:8080
+
+
+    ; Fail to start if any parameter in the configuration file isn’t explicitly understood by uWSGI
+    strict = true
+
+    ; Enable master process to gracefully re-spawn and pre-fork workers
+    master = true
+
+    ; Allow Python app-generated threads to run
+    enable-threads = true
+
+    ;Try to remove all of the generated file/sockets during shutdown
+    vacuum = true
+
+    ; Do not use multiple interpreters, allowing only Nautobot to run
+    single-interpreter = true
+
+    ; Shutdown when receiving SIGTERM (default is respawn)
+    die-on-term = true
+
+    ; Prevents uWSGI from starting if it is unable load Nautobot (usually due to errors)
+    need-app = true
+
+    ; By default, uWSGI has rather verbose logging that can be noisy
+    disable-logging = true
+
+    ; Assert that critical 4xx and 5xx errors are still logged
+    log-4xx = true
+    log-5xx = true
+
+    ; Enable HTTP 1.1 keepalive support
+    http-keepalive = 1
+
+    ;
+    ; Advanced settings (disabled by default)
+    ; Customize these for your environment if and only if you need them.
+    ; Ref: https://uwsgi-docs.readthedocs.io/en/latest/Options.html
+    ;
+
+    ; Number of uWSGI workers to spawn. This should typically be 2n+1, where n is the number of CPU cores present. Default 3 as n will be >= 1
+    processes = 2
+
+    ; Number of uWSGI threads each worker will be pre-forked into before starting
+    threads = 2
+
+    ; set the socket listen queue size, in production the suggested value is 1024, however RHEL based kernels have a max of 128 by default
+    ; you may need to increase the somaxconn parameter in your kernel
+    listen = 128
+
+    ; If using subdirectory hosting e.g. example.com/nautobot, you must uncomment this line. Otherwise you'll get double paths e.g. example.com/nautobot/nautobot/.
+    ; See: https://uwsgi-docs.readthedocs.io/en/latest/Changelog-2.0.11.html#fixpathinfo-routing-action
+    ; route-run = fixpathinfo:
+
+    ; If hosted behind a load balancer uncomment these lines, the harakiri timeout should be greater than your load balancer timeout.
+    ; Ref: https://uwsgi-docs.readthedocs.io/en/latest/HTTP.html?highlight=keepalive#http-keep-alive
+
+    ; harakiri = 65
+    ; Cap the detected max file descriptor number; uWSGI's http/https router allocates 8 bytes per allowed fd at boot
+    max-fd = 1048576
+    ; add-header = Connection: Keep-Alive
+    ; http-keepalive = 1
+
+    ; For larger installations, certain API calls (example: Relationships, GraphQL) can have a length of query parameters that go over uWSGI default limit.
+    ; Setting the buffer size to larger than default (4096) can have an impact on memory utilization, but can be set as high as the header limit of 65535.
+    buffer-size = 4096
+---
+# Source: nautobot/templates/nginx-configmap.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nautobot-nginx-config
+  namespace: "nautobot"
+  labels:
+    app.kubernetes.io/name: nautobot
+    helm.sh/chart: nautobot-3.2.0
+    app.kubernetes.io/instance: nautobot
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "3.0"
+    app.kubernetes.io/component: nautobot-nginx
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+data:
+  nautobot.conf: |-
+
+    server {
+        listen 8443 ssl default_server;
+        listen [::]:8443 ssl default_server;
+
+        http2 on;
+
+        server_name _;
+
+        ssl_certificate /opt/nautobot_certs/nautobot.crt;
+        ssl_certificate_key /opt/nautobot_certs/nautobot.key;
+
+        client_max_body_size 25m;
+
+        location /static/ {
+            alias /opt/nautobot/static/;
+        }
+
+        location / {
+            include uwsgi_params;
+            uwsgi_pass  127.0.0.1:8001;
+            uwsgi_param Host $host;
+            uwsgi_param X-Real-IP $remote_addr;
+            uwsgi_param X-Forwarded-For $proxy_add_x_forwarded_for;
+            uwsgi_param X-Forwarded-Proto $http_x_forwarded_proto;
+        }
+    }
+
+    server {
+        listen 8080 default_server;
+        listen [::]:8080 default_server;
+
+        server_name _;
+
+        client_max_body_size 25m;
+
+        location /static/ {
+            alias /opt/nautobot/static/;
+        }
+
+        location / {
+            include uwsgi_params;
+            uwsgi_pass  127.0.0.1:8001;
+            uwsgi_param Host $host;
+            uwsgi_param X-Real-IP $remote_addr;
+            uwsgi_param X-Forwarded-For $proxy_add_x_forwarded_for;
+            uwsgi_param X-Forwarded-Proto $http_x_forwarded_proto;
+        }
+    }
+    server {
+        listen 8002;
+        location / {
+            stub_status;
+        }
+    }
+---
+# Source: nautobot/templates/service.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: nautobot-default
+  namespace: "nautobot"
+  labels:
+    app.kubernetes.io/name: nautobot
+    helm.sh/chart: nautobot-3.2.0
+    app.kubernetes.io/instance: nautobot
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "3.0"
+    app.kubernetes.io/component: nautobot-default
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  type: ClusterIP
+  ports:
+    - protocol: "TCP"
+      port: 443
+      targetPort: "https"
+      name: "https"
+    - protocol: "TCP"
+      port: 80
+      targetPort: "http"
+      name: "http"
+  selector:
+    app.kubernetes.io/name: nautobot
+    app.kubernetes.io/instance: nautobot
+    app.kubernetes.io/component: nautobot-default
+---
+# Source: nautobot/templates/service.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: nautobot-celery-default-headless
+  namespace: "nautobot"
+  labels:
+    app.kubernetes.io/name: nautobot
+    helm.sh/chart: nautobot-3.2.0
+    app.kubernetes.io/instance: nautobot
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "3.0"
+    app.kubernetes.io/component: nautobot-celery-default
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  clusterIP: "None"
+  ports:
+    - protocol: "TCP"
+      port: 8080
+      targetPort: "workermetrics"
+      name: "workermetrics"
+  selector:
+    app.kubernetes.io/name: nautobot
+    app.kubernetes.io/instance: nautobot
+    app.kubernetes.io/component: nautobot-celery-default
+---
+# Source: nautobot/templates/celery-deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nautobot-celery-beat
+  namespace: "nautobot"
+  labels:
+    app.kubernetes.io/name: nautobot
+    helm.sh/chart: nautobot-3.2.0
+    app.kubernetes.io/instance: nautobot
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "3.0"
+    app.kubernetes.io/component: nautobot-celery-beat
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: nautobot
+      app.kubernetes.io/instance: nautobot
+      app.kubernetes.io/component: nautobot-celery-beat
+  template:
+    metadata:
+      annotations:
+        checksum/config: 70cf5bb663d34999f4046a257a899911b8fabbaf23881bd51d82c8b4ce69a13a
+        checksum/config-env: a4ce0b8ccfe5d8e5d07b2ebacfbe3d256b586dd0ad8fa5b141186f167dea0488
+      labels:
+        app.kubernetes.io/name: nautobot
+        helm.sh/chart: nautobot-3.2.0
+        app.kubernetes.io/instance: nautobot
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/version: "3.0"
+        app.kubernetes.io/component: nautobot-celery-beat
+    spec:
+      serviceAccountName: nautobot
+      imagePullSecrets:
+        - name: nautobot-gar-pull
+      affinity:
+        podAffinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/instance: nautobot
+                    app.kubernetes.io/name: nautobot
+                    app.kubernetes.io/component: nautobot-celery-beat
+                topologyKey: kubernetes.io/hostname
+              weight: 1
+        nodeAffinity:
+      securityContext:
+        fsGroup: 999
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+      containers:
+        - name: nautobot-celery
+          tty: true
+          image: us-central1-docker.pkg.dev/project-1ddac4e9-eb29-4bf1-b5b/kosmos-nautobot/nautobot@sha256:1143518cd95bc7c03be575f333b3c55cf737e397812222959b811b7f1592c830
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: false
+            runAsGroup: 999
+            runAsNonRoot: true
+            runAsUser: 999
+          command:
+            - nautobot-server
+            - celery
+            - beat
+            - --loglevel
+            - $(NAUTOBOT_LOG_LEVEL)
+          env:
+            - name: "NAUTOBOT_K8S_COMPONENT"
+              value: "nautobot-celery-beat"
+            - name: NAUTOBOT_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  key: NAUTOBOT_SECRET_KEY
+                  name: nautobot-secret-key
+            - name: NAUTOBOT_OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  key: NAUTOBOT_OIDC_CLIENT_SECRET
+                  name: nautobot-oidc
+                  optional: true
+            - name: NAUTOBOT_DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: "nautobot-db-app"
+                  key: "username"
+            - name: NAUTOBOT_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: "nautobot-db-app"
+                  key: "password"
+            - name: NAUTOBOT_REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nautobot-redis
+                  key: redis-password
+          envFrom:
+            - configMapRef:
+                name: nautobot-env
+            - secretRef:
+                name: nautobot-env
+          resources:
+            limits:
+              cpu: 500m
+              memory: 768Mi
+            requests:
+              cpu: 25m
+              memory: 256Mi
+          livenessProbe:
+            exec:
+              command:
+                - bash
+                - -c
+                - '[ $(find /tmp/nautobot_celery_beat_heartbeat -mmin -0.1 | wc -l) -eq 1 ] || false'
+            failureThreshold: 3
+            initialDelaySeconds: 10
+            periodSeconds: 60
+            successThreshold: 1
+            timeoutSeconds: 10
+          volumeMounts:
+            - name: "git-repos"
+              mountPath: "/opt/nautobot/git"
+            - name: "nautobot-config"
+              mountPath: "/opt/nautobot/nautobot_config.py"
+              subPath: "nautobot_config.py"
+            - mountPath: /etc/nautobot/postgres
+              name: postgres-ca
+              readOnly: true
+      terminationGracePeriodSeconds: 30
+      volumes:
+        - name: "git-repos"
+          emptyDir: {}
+        - name: "nautobot-config"
+          configMap:
+            name: nautobot-config
+        - name: postgres-ca
+          secret:
+            defaultMode: 288
+            items:
+              - key: ca.crt
+                path: ca.crt
+            secretName: nautobot-db-ca
+---
+# Source: nautobot/templates/celery-deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nautobot-celery-default
+  namespace: "nautobot"
+  labels:
+    app.kubernetes.io/name: nautobot
+    helm.sh/chart: nautobot-3.2.0
+    app.kubernetes.io/instance: nautobot
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "3.0"
+    app.kubernetes.io/component: nautobot-celery-default
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: nautobot
+      app.kubernetes.io/instance: nautobot
+      app.kubernetes.io/component: nautobot-celery-default
+  template:
+    metadata:
+      annotations:
+        checksum/config: 70cf5bb663d34999f4046a257a899911b8fabbaf23881bd51d82c8b4ce69a13a
+        checksum/config-env: a4ce0b8ccfe5d8e5d07b2ebacfbe3d256b586dd0ad8fa5b141186f167dea0488
+      labels:
+        app.kubernetes.io/name: nautobot
+        helm.sh/chart: nautobot-3.2.0
+        app.kubernetes.io/instance: nautobot
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/version: "3.0"
+        app.kubernetes.io/component: nautobot-celery-default
+    spec:
+      serviceAccountName: nautobot
+      imagePullSecrets:
+        - name: nautobot-gar-pull
+      affinity:
+        podAffinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/instance: nautobot
+                    app.kubernetes.io/name: nautobot
+                    app.kubernetes.io/component: nautobot-celery-default
+                topologyKey: kubernetes.io/hostname
+              weight: 1
+        nodeAffinity:
+      securityContext:
+        fsGroup: 999
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+      containers:
+        - name: nautobot-celery
+          tty: true
+          image: us-central1-docker.pkg.dev/project-1ddac4e9-eb29-4bf1-b5b/kosmos-nautobot/nautobot@sha256:1143518cd95bc7c03be575f333b3c55cf737e397812222959b811b7f1592c830
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: false
+            runAsGroup: 999
+            runAsNonRoot: true
+            runAsUser: 999
+          command:
+            - nautobot-server
+            - celery
+            - worker
+            - --loglevel
+            - $(NAUTOBOT_LOG_LEVEL)
+            - --queues
+            - $(CELERY_TASK_QUEUES)
+            - --events
+            - --concurrency
+            - "2"
+          env:
+            - name: "NAUTOBOT_K8S_COMPONENT"
+              value: "nautobot-celery-default"
+            - name: "CELERY_TASK_QUEUES"
+              value: "default"
+            - name: "NAUTOBOT_CELERY_WORKER_PREFETCH_MULTIPLIER"
+              value: "1"
+            - name: "NAUTOBOT_CELERY_WORKER_PROMETHEUS_PORTS"
+              value: "8080"
+            - name: NAUTOBOT_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  key: NAUTOBOT_SECRET_KEY
+                  name: nautobot-secret-key
+            - name: NAUTOBOT_OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  key: NAUTOBOT_OIDC_CLIENT_SECRET
+                  name: nautobot-oidc
+                  optional: true
+            - name: NAUTOBOT_DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: "nautobot-db-app"
+                  key: "username"
+            - name: NAUTOBOT_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: "nautobot-db-app"
+                  key: "password"
+            - name: NAUTOBOT_REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nautobot-redis
+                  key: redis-password
+          envFrom:
+            - configMapRef:
+                name: nautobot-env
+            - secretRef:
+                name: nautobot-env
+          resources:
+            limits:
+              cpu: 1500m
+              memory: 2560Mi
+            requests:
+              cpu: 250m
+              memory: 768Mi
+          livenessProbe:
+            exec:
+              command:
+                - bash
+                - -c
+                - '[ $(find /tmp/nautobot_celery_worker_heartbeat -mmin -1 | wc -l) -eq 1 ] || false'
+            failureThreshold: 3
+            initialDelaySeconds: 10
+            periodSeconds: 60
+            successThreshold: 1
+            timeoutSeconds: 10
+          readinessProbe:
+            exec:
+              command:
+                - bash
+                - -c
+                - '[ $(find /tmp/nautobot_celery_worker_ready | wc -l) -eq 1 ] || false'
+            failureThreshold: 3
+            initialDelaySeconds: 10
+            periodSeconds: 60
+            successThreshold: 1
+            timeoutSeconds: 10
+          ports:
+            - name: "workermetrics"
+              containerPort: 8080
+          volumeMounts:
+            - name: "git-repos"
+              mountPath: "/opt/nautobot/git"
+            - name: "nautobot-config"
+              mountPath: "/opt/nautobot/nautobot_config.py"
+              subPath: "nautobot_config.py"
+            - mountPath: /etc/nautobot/postgres
+              name: postgres-ca
+              readOnly: true
+      terminationGracePeriodSeconds: 30
+      volumes:
+        - name: "git-repos"
+          emptyDir: {}
+        - name: "nautobot-config"
+          configMap:
+            name: nautobot-config
+        - name: postgres-ca
+          secret:
+            defaultMode: 288
+            items:
+              - key: ca.crt
+                path: ca.crt
+            secretName: nautobot-db-ca
+---
+# Source: nautobot/templates/nautobot-deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nautobot-default
+  namespace: "nautobot"
+  labels:
+    app.kubernetes.io/name: nautobot
+    helm.sh/chart: nautobot-3.2.0
+    app.kubernetes.io/instance: nautobot
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "3.0"
+    app.kubernetes.io/component: nautobot-default
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: nautobot
+      app.kubernetes.io/instance: nautobot
+      app.kubernetes.io/component: nautobot-default
+  template:
+    metadata:
+      annotations:
+        checksum/config: 70cf5bb663d34999f4046a257a899911b8fabbaf23881bd51d82c8b4ce69a13a
+        checksum/config-env: a4ce0b8ccfe5d8e5d07b2ebacfbe3d256b586dd0ad8fa5b141186f167dea0488
+      labels:
+        app.kubernetes.io/name: nautobot
+        helm.sh/chart: nautobot-3.2.0
+        app.kubernetes.io/instance: nautobot
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/version: "3.0"
+        app.kubernetes.io/component: nautobot-default
+    spec:
+      serviceAccountName: nautobot
+      imagePullSecrets:
+        - name: nautobot-gar-pull
+      affinity:
+        podAffinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/instance: nautobot
+                    app.kubernetes.io/name: nautobot
+                    app.kubernetes.io/component: nautobot-default
+                topologyKey: kubernetes.io/hostname
+              weight: 1
+        nodeAffinity:
+      securityContext:
+        fsGroup: 999
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # This init container will run post_upgrade which initializes/upgrades the DB as well as collects static files
+        - name: nautobot-init
+          image: us-central1-docker.pkg.dev/project-1ddac4e9-eb29-4bf1-b5b/kosmos-nautobot/nautobot@sha256:1143518cd95bc7c03be575f333b3c55cf737e397812222959b811b7f1592c830
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: false
+            runAsGroup: 999
+            runAsNonRoot: true
+            runAsUser: 999
+          args:
+            - "echo"
+            - "Nautobot Initialization Done"
+          env:
+            - name: NAUTOBOT_POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: NAUTOBOT_OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  key: NAUTOBOT_OIDC_CLIENT_SECRET
+                  name: nautobot-oidc
+                  optional: true
+            - name: NAUTOBOT_DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: "nautobot-db-app"
+                  key: "username"
+            - name: NAUTOBOT_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: "nautobot-db-app"
+                  key: "password"
+            - name: NAUTOBOT_REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nautobot-redis
+                  key: redis-password
+            - name: NAUTOBOT_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nautobot-secret-key
+                  key: NAUTOBOT_SECRET_KEY
+          envFrom:
+            - configMapRef:
+                name: nautobot-env
+            - secretRef:
+                name: nautobot-env
+          resources:
+            limits:
+              cpu: 1500m
+              memory: 3Gi
+            requests:
+              cpu: 300m
+              memory: 1Gi
+          volumeMounts:
+            - name: "nautobot-static"
+              mountPath: "/opt/nautobot/static"
+            - name: "git-repos"
+              mountPath: "/opt/nautobot/git"
+            - name: "nautobot-config"
+              mountPath: "/opt/nautobot/uwsgi.ini"
+              subPath: "uwsgi.ini"
+            - name: "nautobot-config"
+              mountPath: "/opt/nautobot/nautobot_config.py"
+              subPath: "nautobot_config.py"
+            - mountPath: /etc/nautobot/postgres
+              name: postgres-ca
+              readOnly: true
+      containers:
+        - name: nautobot
+          tty: true
+          image: us-central1-docker.pkg.dev/project-1ddac4e9-eb29-4bf1-b5b/kosmos-nautobot/nautobot@sha256:1143518cd95bc7c03be575f333b3c55cf737e397812222959b811b7f1592c830
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: false
+            runAsGroup: 999
+            runAsNonRoot: true
+            runAsUser: 999
+          command:
+            - nautobot-server
+            - start
+            - --ini
+            - /opt/nautobot/uwsgi.ini
+          env:
+            - name: "NAUTOBOT_K8S_COMPONENT"
+              value: "nautobot-default"
+            - name: NAUTOBOT_POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: NAUTOBOT_OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  key: NAUTOBOT_OIDC_CLIENT_SECRET
+                  name: nautobot-oidc
+                  optional: true
+            - name: NAUTOBOT_DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: "nautobot-db-app"
+                  key: "username"
+            - name: NAUTOBOT_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: "nautobot-db-app"
+                  key: "password"
+            - name: NAUTOBOT_REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nautobot-redis
+                  key: redis-password
+            - name: NAUTOBOT_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nautobot-secret-key
+                  key: NAUTOBOT_SECRET_KEY
+          envFrom:
+            - configMapRef:
+                name: nautobot-env
+            - secretRef:
+                name: nautobot-env
+          resources:
+            limits:
+              cpu: 1500m
+              memory: 3Gi
+            requests:
+              cpu: 300m
+              memory: 1Gi
+          livenessProbe:
+            exec:
+              command:
+                - bash
+                - -c
+                - nautobot-server health_check
+            failureThreshold: 3
+            initialDelaySeconds: 3
+            periodSeconds: 15
+            successThreshold: 1
+            timeoutSeconds: 15
+          readinessProbe:
+            failureThreshold: 3
+            httpGet:
+              path: /health/
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 10
+            successThreshold: 1
+            timeoutSeconds: 10
+          startupProbe:
+            failureThreshold: 36
+            httpGet:
+              path: /health/
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            successThreshold: 1
+            timeoutSeconds: 10
+          volumeMounts:
+            - name: "nautobot-static"
+              mountPath: "/opt/nautobot/static"
+            - name: "git-repos"
+              mountPath: "/opt/nautobot/git"
+            - name: "nautobot-config"
+              mountPath: "/opt/nautobot/uwsgi.ini"
+              subPath: "uwsgi.ini"
+            - name: "nautobot-config"
+              mountPath: "/opt/nautobot/nautobot_config.py"
+              subPath: "nautobot_config.py"
+            - mountPath: /etc/nautobot/postgres
+              name: postgres-ca
+              readOnly: true
+          ports:
+            - name: "http"
+              containerPort: 8080
+      terminationGracePeriodSeconds: 30
+      volumes:
+        - name: "nautobot-static"
+          emptyDir: {}
+        - name: "git-repos"
+          emptyDir: {}
+        - name: "nautobot-config"
+          configMap:
+            name: nautobot-config
+        - name: postgres-ca
+          secret:
+            defaultMode: 288
+            items:
+              - key: ca.crt
+                path: ca.crt
+            secretName: nautobot-db-ca
+---
+# Source: nautobot/templates/servicemonitor.yaml
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: nautobot-default
+  namespace: "nautobot"
+  labels:
+    app.kubernetes.io/name: nautobot
+    helm.sh/chart: nautobot-3.2.0
+    app.kubernetes.io/instance: nautobot
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "3.0"
+    app.kubernetes.io/component: "nautobot-default"
+    release: prometheus-stack
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: nautobot
+      app.kubernetes.io/instance: nautobot
+      app.kubernetes.io/component: nautobot-default
+  endpoints:
+    - port: http
+      interval: 30s
+      scrapeTimeout: 15s
+    - port: http
+      interval: 1m
+      scrapeTimeout: 30s
+      path: "/api/plugins/capacity-metrics/app-metrics"
+---
+# Source: nautobot/templates/servicemonitor.yaml
+apiVersion: "monitoring.coreos.com/v1"
+kind: "ServiceMonitor"
+metadata:
+  name: nautobot-celery-default
+  namespace: "nautobot"
+  labels:
+    app.kubernetes.io/name: nautobot
+    helm.sh/chart: nautobot-3.2.0
+    app.kubernetes.io/instance: nautobot
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "3.0"
+    app.kubernetes.io/component: nautobot-celery-default
+    release: prometheus-stack
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: nautobot
+      app.kubernetes.io/instance: nautobot
+      app.kubernetes.io/component: nautobot-celery-default
+  endpoints:
+    - port: "workermetrics"

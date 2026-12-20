@@ -2,6 +2,8 @@ apiVersion: v1
 kind: Namespace
 metadata:
   name: seaweedfs
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
   labels:
     # SeaweedFS Volume Server mounts /srv/k8s-hdd-01/seaweedfs via hostPath on khdd01.
     pod-security.kubernetes.io/enforce: privileged

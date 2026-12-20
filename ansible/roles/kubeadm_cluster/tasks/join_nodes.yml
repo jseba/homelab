@@ -21,13 +21,9 @@
       no_log: true
 
     - name: Compute discovery CA certificate SHA-256 hash on primary control plane
-      ansible.builtin.shell: >-
-        set -euo pipefail;
-        printf 'sha256:%s\n'
-        "$(openssl x509 -pubkey -in /etc/kubernetes/pki/ca.crt
-           | openssl rsa -pubin -outform der 2>/dev/null
-           | openssl dgst -sha256 -hex
-           | awk '{print $NF}')"
+      ansible.builtin.shell: |
+        set -euo pipefail
+        printf 'sha256:%s\n' "$(openssl x509 -pubkey -in /etc/kubernetes/pki/ca.crt | openssl rsa -pubin -outform der 2>/dev/null | openssl dgst -sha256 -hex | awk '{print $NF}')"
       args:
         executable: /bin/bash
       delegate_to: "{{ kubeadm_primary_cp_host }}"

@@ -1,5 +1,5 @@
 ---
-kubeadm_kubernetes_version: v1.36.6
+kubeadm_kubernetes_version: v1.36.8
 kubeadm_cluster_name: k8s
 kubeadm_control_plane_dns: k8s.int.jseba.dev
 kubeadm_control_plane_vip: 172.16.80.16
@@ -57,7 +57,7 @@ kubeadm_etcd_backup_age_recipients:
   - age1yubikey1q0nn4p5el8lkqtts8s3072hkzyp4xtvr7tdl6upx37zj86cvxy9zq06ny6k
   - age1mju766ldgsckve77429thwsfm59nkj3ref5qcm2nmuqqtyl72e9s4qttk3
 
-kubeadm_kube_vip_image: ghcr.io/kube-vip/kube-vip:v0.9.4
+kubeadm_kube_vip_image: ghcr.io/kube-vip/kube-vip:v1.3.2
 kubeadm_kube_vip_kubeconfig_path: /etc/kubernetes/admin.conf
 
 kubeadm_hostpath_allowed_namespaces:

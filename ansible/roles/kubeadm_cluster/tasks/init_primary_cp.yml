@@ -48,3 +48,11 @@
     mode: "0644"
   vars:
     kubeadm_kube_vip_kubeconfig_path: /etc/kubernetes/admin.conf
+
+- name: Wait for control-plane VIP endpoint to become reachable after kube-vip restart
+  ansible.builtin.wait_for:
+    host: "{{ kubeadm_control_plane_vip }}"
+    port: "{{ kubeadm_control_plane_port }}"
+    state: started
+    timeout: 60
+  when: not ansible_check_mode

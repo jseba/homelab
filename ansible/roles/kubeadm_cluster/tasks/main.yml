@@ -3,13 +3,43 @@
   ansible.builtin.include_tasks: validate.yml
   tags: [always]
 
-- name: Ensure kubelet volumePluginDir exists on read-only root host
+- name: Ensure kubelet volumePluginDir and /etc/kubernetes directories exist
   ansible.builtin.file:
-    path: "{{ kubeadm_volume_plugin_dir }}"
+    path: "{{ item }}"
     state: directory
     owner: root
     group: root
     mode: "0755"
+  loop:
+    - "{{ kubeadm_volume_plugin_dir }}"
+    - /etc/kubernetes
+  tags: [kubeadm_prereqs]
+
+- name: Inspect local SELinux fcontext rules for /etc/kubernetes
+  ansible.builtin.command:
+    argv: [semanage, fcontext, -l, -C]
+  register: kubeadm_semanage_local
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  tags: [kubeadm_prereqs]
+
+- name: Label /etc/kubernetes as container_file_t so SELinux Enforcing static pods can read PKI and kubeconfigs
+  ansible.builtin.command:
+    argv: [semanage, fcontext, -a, -t, container_file_t, "/etc/kubernetes(/.*)?"]
+  when:
+    - kubeadm_semanage_local.rc == 0
+    - "'/etc/kubernetes(/.*)?' not in kubeadm_semanage_local.stdout"
+  changed_when: true
+  tags: [kubeadm_prereqs]
+
+- name: Apply SELinux container_file_t contexts recursively to /etc/kubernetes
+  ansible.builtin.command:
+    argv: [restorecon, -RF, /etc/kubernetes]
+  when:
+    - not ansible_check_mode
+    - kubeadm_semanage_local.rc == 0
+  changed_when: false
   tags: [kubeadm_prereqs]
 
 - name: Configure control-plane encryption, etcd io.weight, and encrypted etcd backups

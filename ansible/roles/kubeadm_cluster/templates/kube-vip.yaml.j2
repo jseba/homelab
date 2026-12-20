@@ -9,6 +9,7 @@ spec:
   hostAliases:
     - hostnames:
         - kubernetes
+        - {{ kubeadm_control_plane_dns }}
       ip: 127.0.0.1
   securityContext:
     seccompProfile:

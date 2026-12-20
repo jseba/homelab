@@ -1,0 +1,64 @@
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: ScrapeConfig
+metadata:
+  name: kube-etcd
+  namespace: monitoring
+  labels:
+    release: prometheus-stack
+spec:
+  jobName: kube-etcd
+  scheme: HTTP
+  metricsPath: /metrics
+  staticConfigs:
+    - targets:
+        - 172.16.80.1:2381
+        - 172.16.80.2:2381
+        - 172.16.80.3:2381
+---
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: ScrapeConfig
+metadata:
+  name: kube-controller-manager
+  namespace: monitoring
+  labels:
+    release: prometheus-stack
+spec:
+  jobName: kube-controller-manager
+  scheme: HTTPS
+  metricsPath: /metrics
+  tlsConfig:
+    insecureSkipVerify: true
+  authorization:
+    type: Bearer
+    credentials:
+      name: prometheus-stack-prometheus-token
+      key: token
+  staticConfigs:
+    - targets:
+        - 172.16.80.1:10257
+        - 172.16.80.2:10257
+        - 172.16.80.3:10257
+---
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: ScrapeConfig
+metadata:
+  name: kube-scheduler
+  namespace: monitoring
+  labels:
+    release: prometheus-stack
+spec:
+  jobName: kube-scheduler
+  scheme: HTTPS
+  metricsPath: /metrics
+  tlsConfig:
+    insecureSkipVerify: true
+  authorization:
+    type: Bearer
+    credentials:
+      name: prometheus-stack-prometheus-token
+      key: token
+  staticConfigs:
+    - targets:
+        - 172.16.80.1:10259
+        - 172.16.80.2:10259
+        - 172.16.80.3:10259

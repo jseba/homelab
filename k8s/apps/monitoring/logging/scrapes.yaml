@@ -2,10 +2,13 @@ apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
   name: victoria-logs
-  namespace: logging
+  namespace: monitoring
   labels:
     release: prometheus-stack
 spec:
+  namespaceSelector:
+    matchNames:
+      - logging
   selector:
     matchLabels:
       app.kubernetes.io/name: victoria-logs-single
@@ -23,10 +26,13 @@ apiVersion: monitoring.coreos.com/v1
 kind: PodMonitor
 metadata:
   name: vector
-  namespace: logging-agents
+  namespace: monitoring
   labels:
     release: prometheus-stack
 spec:
+  namespaceSelector:
+    matchNames:
+      - logging-agents
   selector:
     matchLabels:
       app.kubernetes.io/name: vector
@@ -41,28 +47,3 @@ spec:
           replacement: vector
         - sourceLabels: [__meta_kubernetes_pod_node_name]
           targetLabel: node
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: vector-metrics
-  namespace: logging-agents
-spec:
-  podSelector:
-    matchLabels:
-      app.kubernetes.io/name: vector
-      app.kubernetes.io/instance: vector
-  policyTypes:
-    - Ingress
-  ingress:
-    - from:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: monitoring
-          podSelector:
-            matchLabels:
-              app.kubernetes.io/name: prometheus
-              app.kubernetes.io/instance: prometheus-stack-prometheus
-      ports:
-        - port: 9598
-          protocol: TCP

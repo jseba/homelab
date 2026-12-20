@@ -94,8 +94,8 @@ paths=(
   k8s/bootstrap/secrets/openbao-network.yaml k8s/bootstrap/secrets/openbao-identities.yaml
   k8s/bootstrap/secrets/openbao-store.yaml k8s/bootstrap/secrets/authentik-openbao-store.yaml
   k8s/bootstrap/secrets/openbao-ca.pem
-  k8s/bootstrap/secrets/namespaces.yaml k8s/bootstrap/secrets/trust-manager-values.yaml
-  k8s/bootstrap/secrets/google-cas-issuer-wif.yaml k8s/bootstrap/secrets/openbao-gcp-wif.yaml
+  k8s/bootstrap/secrets/operators/namespaces.yaml k8s/bootstrap/secrets/trust-manager-values.yaml
+  k8s/bootstrap/secrets/operators/google-cas-issuer-wif.yaml k8s/bootstrap/secrets/openbao-gcp-wif.yaml
   k8s/bootstrap/secrets/openbao-trust.yaml k8s/bootstrap/secrets/openbao-cas.yaml
   k8s/bootstrap/secrets/openbao-recover.py k8s/bootstrap/secrets/openbao-backup.sh
   k8s/bootstrap/secrets/cert-manager-values.yaml k8s/bootstrap/secrets/google-cas-issuer-values.yaml

@@ -345,7 +345,7 @@ metadata:
     app.kubernetes.io/name: linstor-storage-interfaces
 spec:
   backoffLimit: 3
-  activeDeadlineSeconds: 180
+  activeDeadlineSeconds: 300
   ttlSecondsAfterFinished: 3600
   template:
     metadata:
@@ -369,6 +369,8 @@ spec:
               value: http://linstor-controller.piraeus-datastore.svc:3370
             - name: CONFIG_PATH
               value: /etc/linstor-interfaces/interfaces.json
+            - name: WAIT_TIMEOUT
+              value: "240"
           resources:
             requests:
               cpu: 10m

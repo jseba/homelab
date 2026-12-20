@@ -104,7 +104,7 @@ class KubeadmClusterRoleTests(unittest.TestCase):
         etcd_args = {a["name"]: a["value"] for a in cluster_cfg["etcd"]["local"]["extraArgs"]}
         self.assertEqual(etcd_args["heartbeat-interval"], "250")
         self.assertEqual(etcd_args["election-timeout"], "2500")
-        self.assertEqual(etcd_args["listen-metrics-urls"], "http://127.0.0.1:2381,http://172.16.80.1:2381")
+        self.assertEqual(etcd_args["listen-metrics-urls"], "http://0.0.0.0:2381")
 
         self.assertEqual(kubelet_cfg["apiVersion"], "kubelet.config.k8s.io/v1beta1")
         self.assertEqual(kubelet_cfg["cgroupDriver"], "systemd")

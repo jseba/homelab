@@ -1,0 +1,113 @@
+# Layer-0 Gateway TLS Issuers and Certificates for workload-gateway listeners
+# (grafana-https, authentik-https, nautobot-https), managed by Flux Wave 3.
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: grafana-lets-encrypt
+  namespace: workload-gateway
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    disableAccountKeyGeneration: true
+    privateKeySecretRef:
+      name: pilot-lets-encrypt-account
+    solvers:
+      - selector:
+          dnsNames:
+            - grafana.apps.jseba.dev
+        dns01:
+          cloudDNS:
+            project: project-1ddac4e9-eb29-4bf1-b5b
+            hostedZoneName: kosmos-workload-apps
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: grafana
+  namespace: workload-gateway
+spec:
+  secretName: grafana-tls
+  dnsNames:
+    - grafana.apps.jseba.dev
+  issuerRef:
+    name: grafana-lets-encrypt
+    kind: Issuer
+  privateKey:
+    algorithm: RSA
+    size: 3072
+    rotationPolicy: Always
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: authentik-lets-encrypt
+  namespace: workload-gateway
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    disableAccountKeyGeneration: true
+    privateKeySecretRef:
+      name: pilot-lets-encrypt-account
+    solvers:
+      - selector:
+          dnsNames:
+            - sso.jseba-auth.dev
+        dns01:
+          cnameStrategy: Follow
+          cloudDNS:
+            project: project-1ddac4e9-eb29-4bf1-b5b
+            hostedZoneName: kosmos-workload-apps
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: authentik
+  namespace: workload-gateway
+spec:
+  secretName: authentik-tls
+  dnsNames:
+    - sso.jseba-auth.dev
+  issuerRef:
+    name: authentik-lets-encrypt
+    kind: Issuer
+  privateKey:
+    algorithm: RSA
+    size: 3072
+    rotationPolicy: Always
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: nautobot-lets-encrypt
+  namespace: workload-gateway
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    disableAccountKeyGeneration: true
+    privateKeySecretRef:
+      name: pilot-lets-encrypt-account
+    solvers:
+      - selector:
+          dnsNames:
+            - nautobot.apps.jseba.dev
+        dns01:
+          cloudDNS:
+            project: project-1ddac4e9-eb29-4bf1-b5b
+            hostedZoneName: kosmos-workload-apps
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: nautobot
+  namespace: workload-gateway
+spec:
+  secretName: nautobot-tls
+  dnsNames:
+    - nautobot.apps.jseba.dev
+  issuerRef:
+    name: nautobot-lets-encrypt
+    kind: Issuer
+  privateKey:
+    algorithm: RSA
+    size: 3072
+    rotationPolicy: Always

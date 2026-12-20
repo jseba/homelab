@@ -180,7 +180,7 @@ class FoundationSecretsTests(unittest.TestCase):
                 self.assertEqual(wif["serviceAccountRef"]["audiences"], [expected_audience])
 
         for path, ns, name in (
-            (ROOT / "k8s/bootstrap/secrets/google-cas-issuer-wif.yaml", "cert-manager", "google-cas-issuer-wif"),
+            (ROOT / "k8s/bootstrap/secrets/operators/google-cas-issuer-wif.yaml", "cert-manager", "google-cas-issuer-wif"),
             (ROOT / "k8s/bootstrap/secrets/openbao-gcp-wif.yaml", "openbao", "openbao-gcp-wif"),
         ):
             docs = yq_docs(path)
@@ -282,7 +282,7 @@ spec:
         )
 
         expected_labeled_namespaces = [
-            (ROOT / "k8s/bootstrap/secrets/namespaces.yaml", "openbao"),
+            (ROOT / "k8s/bootstrap/secrets/operators/namespaces.yaml", "openbao"),
             (ROOT / "k8s/bootstrap/secrets/openbao-identities.yaml", "cluster-secrets"),
             (ROOT / "k8s/apps/authentik/namespaces.yaml", "authentik"),
             (ROOT / "k8s/apps/seaweedfs/namespace.yaml", "seaweedfs"),
@@ -304,7 +304,7 @@ spec:
 
         tm_ns = {
             d["metadata"]["name"]: d
-            for d in yq_docs(ROOT / "k8s/bootstrap/secrets/namespaces.yaml")
+            for d in yq_docs(ROOT / "k8s/bootstrap/secrets/operators/namespaces.yaml")
             if d.get("kind") == "Namespace"
         }["trust-manager"]
         self.assertEqual(tm_ns["metadata"]["labels"]["pod-security.kubernetes.io/enforce"], "restricted")

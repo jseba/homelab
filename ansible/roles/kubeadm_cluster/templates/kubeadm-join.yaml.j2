@@ -26,3 +26,7 @@ nodeRegistration:
       value: "cpu={{ kubeadm_system_reserved_cpu }},memory={{ kubeadm_system_reserved_memory }}"
     - name: kube-reserved
       value: "cpu={{ kubeadm_kube_reserved_cpu }},memory={{ kubeadm_kube_reserved_memory }}"
+{% if inventory_hostname in groups['k8s_worker_elastic'] %}
+    - name: provider-id
+      value: "idrac://{{ inventory_hostname }}"
+{% endif %}

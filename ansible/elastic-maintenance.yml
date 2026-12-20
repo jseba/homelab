@@ -1,0 +1,68 @@
+---
+- name: Weekly maintenance window patching and health-checker verification for awake elastic R640s
+  hosts: k8s_worker_elastic
+  serial: 1
+  any_errors_fatal: true
+  become: true
+  vars:
+    elastic_maintenance_min_cert_days: 30
+  tasks:
+    - name: Verify elastic worker is reachable during maintenance wake window
+      ansible.builtin.wait_for_connection:
+        timeout: 60
+
+    - name: Verify health-checker passed on current boot snapshot
+      ansible.builtin.command:
+        argv: [health-checker, status]
+      register: elastic_health_status
+      changed_when: false
+
+    - name: Verify kubelet client certificate has at least {{ elastic_maintenance_min_cert_days }} days remaining
+      ansible.builtin.command:
+        argv:
+          - openssl
+          - x509
+          - -in
+          - /var/lib/kubelet/pki/kubelet-client-current.pem
+          - -checkend
+          - "{{ (elastic_maintenance_min_cert_days | int) * 86400 }}"
+          - -noout
+      changed_when: false
+
+    - name: Apply pending transactional-update OS patches (respecting zypper Kubernetes RPM locks)
+      ansible.builtin.command:
+        argv: [transactional-update, --non-interactive, up]
+      register: elastic_tu_up
+      changed_when: "'New default snapshot' in elastic_tu_up.stdout or 'Please reboot' in elastic_tu_up.stdout"
+      failed_when: elastic_tu_up.rc not in [0, 65]
+
+    - name: Drain, reboot into new Btrfs snapshot, verify health-checker, and uncordon when patches staged
+      when: elastic_tu_up.changed
+      block:
+        - name: Cordon and drain elastic worker before transactional reboot
+          ansible.builtin.command:
+            argv:
+              - kubectl
+              - --kubeconfig=/etc/kubernetes/admin.conf
+              - drain
+              - "{{ inventory_hostname }}"
+              - --ignore-daemonsets
+              - --delete-emptydir-data
+              - --timeout=300s
+          delegate_to: kcp01
+          changed_when: true
+
+        - name: Reboot elastic worker into newly staged Btrfs snapshot
+          ansible.builtin.reboot:
+            reboot_timeout: 600
+            test_command: health-checker status
+
+        - name: Uncordon elastic worker after healthy reboot
+          ansible.builtin.command:
+            argv:
+              - kubectl
+              - --kubeconfig=/etc/kubernetes/admin.conf
+              - uncordon
+              - "{{ inventory_hostname }}"
+          delegate_to: kcp01
+          changed_when: true

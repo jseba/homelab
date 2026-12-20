@@ -37,6 +37,8 @@ kubeadm_oidc_username_claim: preferred_username
 kubeadm_oidc_groups_claim: groups
 kubeadm_oidc_username_prefix: "oidc:"
 kubeadm_oidc_groups_prefix: "oidc:"
+kubeadm_oidc_ca_source: /var/lib/ca-certificates/ca-bundle.pem
+kubeadm_oidc_ca_file: /etc/kubernetes/pki/oidc-ca-bundle.pem
 
 kubeadm_encryption_config_dir: /etc/kubernetes/enc
 kubeadm_encryption_config_path: "{{ kubeadm_encryption_config_dir }}/encryption-config.yaml"

@@ -52,6 +52,8 @@ apiServer:
       value: {{ kubeadm_oidc_issuer_url }}
     - name: oidc-client-id
       value: {{ kubeadm_oidc_client_id }}
+    - name: oidc-ca-file
+      value: {{ kubeadm_oidc_ca_file }}
     - name: oidc-username-claim
       value: {{ kubeadm_oidc_username_claim }}
     - name: oidc-groups-claim

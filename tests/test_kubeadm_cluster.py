@@ -94,6 +94,7 @@ class KubeadmClusterRoleTests(unittest.TestCase):
         self.assertEqual(api_arg_map["encryption-provider-config"], "/etc/kubernetes/enc/encryption-config.yaml")
         self.assertEqual(api_arg_map["service-account-issuer"], "https://k8s.int.jseba.dev")
         self.assertEqual(api_arg_map["oidc-issuer-url"], "https://sso.jseba-auth.dev/application/o/kubernetes/")
+        self.assertEqual(api_arg_map["oidc-ca-file"], "/etc/kubernetes/pki/oidc-ca-bundle.pem")
         self.assertEqual(api_arg_map["oidc-username-claim"], "preferred_username")
 
         cm_args = {a["name"]: a["value"] for a in cluster_cfg["controllerManager"]["extraArgs"]}

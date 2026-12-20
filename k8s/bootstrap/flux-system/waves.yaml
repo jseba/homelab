@@ -206,7 +206,7 @@ spec:
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
-  name: bootstrap-operators-argocd
+  name: bootstrap-operators
   namespace: flux-system
 spec:
   interval: 5m
@@ -220,7 +220,7 @@ spec:
   sourceRef:
     kind: OCIRepository
     name: homelab-manifests
-  path: ./k8s/bootstrap/waves/wave4-operators-argocd
+  path: ./k8s/bootstrap/waves/wave4-operators
   healthChecks:
     - apiVersion: apps/v1
       kind: Deployment
@@ -230,6 +230,42 @@ spec:
       kind: Deployment
       name: barman-cloud
       namespace: cnpg-system
+    - apiVersion: external-secrets.io/v1
+      kind: ExternalSecret
+      name: repo-homelab-oci
+      namespace: argocd
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      name: argocd-application-controller
+      namespace: argocd
+    - apiVersion: apps/v1
+      kind: Deployment
+      name: argocd-repo-server
+      namespace: argocd
+    - apiVersion: apps/v1
+      kind: Deployment
+      name: argocd-server
+      namespace: argocd
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: bootstrap-operators-argocd
+  namespace: flux-system
+spec:
+  interval: 5m
+  retryInterval: 1m
+  timeout: 10m
+  prune: true
+  wait: true
+  force: false
+  dependsOn:
+    - name: bootstrap-operators
+  sourceRef:
+    kind: OCIRepository
+    name: homelab-manifests
+  path: ./k8s/bootstrap/waves/wave4-operators-argocd
+  healthChecks:
     - apiVersion: apps/v1
       kind: StatefulSet
       name: argocd-application-controller

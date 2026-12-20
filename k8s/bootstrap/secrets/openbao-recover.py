@@ -14,7 +14,7 @@ import urllib.request
 
 PRODUCTION_ADDR = "https://127.0.0.1:18200"
 RESTORE_ADDR = "https://127.0.0.1:18201"
-CA_FILE = "omni/secrets/openbao-ca.pem"
+CA_FILE = "k8s/bootstrap/secrets/openbao-ca.pem"
 ATTEMPT = "sys/generate-root-token/attempt"
 POLICY = "openbao-root-recovery"
 

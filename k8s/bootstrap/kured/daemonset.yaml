@@ -96,7 +96,7 @@ spec:
             - --end-time=05:00
             - --time-zone=UTC
             - --concurrency=1
-            - --drain-grace-period=120s
+            - --drain-grace-period=120
           env:
             - name: KURED_NODE_ID
               valueFrom:

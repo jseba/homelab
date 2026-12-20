@@ -7,3 +7,4 @@ resources:
   - gateway.yaml
   - https/acme-accounts.yaml
   - https/issuers.yaml
+  - tls-certs.yaml

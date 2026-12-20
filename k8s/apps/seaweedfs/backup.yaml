@@ -3,6 +3,8 @@ kind: Secret
 metadata:
   name: seaweedfs-backup-adc
   namespace: seaweedfs
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
 type: Opaque
 stringData:
   # Public WIF external_account configuration. The short-lived JWT is supplied
@@ -15,6 +17,8 @@ kind: ObjectStore
 metadata:
   name: seaweedfs-backups
   namespace: seaweedfs
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
 spec:
   configuration:
     destinationPath: gs://kosmos-a-seaweedfs-backups-194267936710/postgres
@@ -37,6 +41,8 @@ kind: ScheduledBackup
 metadata:
   name: seaweedfs-daily
   namespace: seaweedfs
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
 spec:
   schedule: "0 50 3 * * *"
   immediate: true

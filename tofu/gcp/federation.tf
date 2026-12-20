@@ -23,6 +23,7 @@ locals {
     nautobot_backup        = "system:serviceaccount:nautobot:nautobot-db"
     nautobot_restore       = "system:serviceaccount:nautobot-restore:nautobot-db-restore"
     argocd_eso             = "system:serviceaccount:argocd:eso-gcpsm"
+    cluster_autoscaler_eso = "system:serviceaccount:cluster-autoscaler:eso-gcpsm"
     flux_source_controller = "system:serviceaccount:flux-system:source-controller"
     seaweedfs_backup       = "system:serviceaccount:seaweedfs:seaweedfs-db"
     seaweedfs_restore      = "system:serviceaccount:seaweedfs-restore:seaweedfs-db-restore"
@@ -56,6 +57,7 @@ resource "google_iam_workload_identity_pool_provider" "kubernetes" {
     local.subjects.nautobot_backup,
     local.subjects.nautobot_restore,
     local.subjects.argocd_eso,
+    local.subjects.cluster_autoscaler_eso,
     local.subjects.flux_source_controller,
     local.subjects.seaweedfs_backup,
     local.subjects.seaweedfs_restore,

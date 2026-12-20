@@ -83,7 +83,7 @@ etcd:
       - name: election-timeout
         value: "{{ kubeadm_etcd_election_timeout }}"
       - name: listen-metrics-urls
-        value: "http://127.0.0.1:2381,http://{{ ansible_host }}:2381"
+        value: "http://0.0.0.0:2381"
 ---
 apiVersion: kubelet.config.k8s.io/v1beta1
 kind: KubeletConfiguration

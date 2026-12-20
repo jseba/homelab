@@ -107,3 +107,23 @@ resource "google_artifact_registry_repository_iam_member" "gitops_flux_source_co
 
   depends_on = [google_iam_workload_identity_pool_provider.kubernetes]
 }
+
+resource "google_service_account" "cluster_autoscaler_registry_reader" {
+  account_id   = "kosmos-ca-gar-reader"
+  display_name = "Cluster Autoscaler Artifact Registry reader"
+}
+
+resource "google_service_account_iam_member" "cluster_autoscaler_registry_reader_federation" {
+  service_account_id = google_service_account.cluster_autoscaler_registry_reader.name
+  role               = "roles/iam.workloadIdentityUser"
+  member             = local.principals.cluster_autoscaler_eso
+
+  depends_on = [google_iam_workload_identity_pool_provider.kubernetes]
+}
+
+resource "google_artifact_registry_repository_iam_member" "gitops_cluster_autoscaler_reader" {
+  location   = google_artifact_registry_repository.gitops.location
+  repository = google_artifact_registry_repository.gitops.name
+  role       = "roles/artifactregistry.reader"
+  member     = google_service_account.cluster_autoscaler_registry_reader.member
+}

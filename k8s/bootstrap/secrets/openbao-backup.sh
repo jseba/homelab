@@ -73,7 +73,8 @@ for rootdir in tofu/gcp tofu/openbao; do
     }
 done
 export BAO_TOKEN
-BAO_TOKEN=$(kubectl --context sebalabs-kosmos-a -n openbao-admin create token openbao-tofu --audience=openbao --duration=10m |
+kube_context=${KUBE_CONTEXT:-sebalabs-kosmos-a}
+BAO_TOKEN=$(kubectl --context "$kube_context" -n openbao-admin create token openbao-tofu --audience=openbao --duration=10m |
   bao write -format=json auth/kubernetes/login role=openbao-tofu jwt=- | jq -er '.auth.client_token | select(type == "string" and length > 0)')
 token_acquired=1
 bao operator raft snapshot save "$work/snapshot"

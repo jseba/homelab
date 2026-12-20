@@ -21,6 +21,8 @@ kind: HTTPRoute
 metadata:
   name: authentik
   namespace: authentik
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
 spec:
   parentRefs:
     - name: private-workloads

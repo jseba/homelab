@@ -145,6 +145,7 @@ class FluxBootstrapDagAndBoundaryTests(unittest.TestCase):
             "bootstrap-piraeus-operator",
             "bootstrap-piraeus",
             "bootstrap-core-runtime",
+            "bootstrap-operators",
             "bootstrap-operators-argocd",
         ]
         self.assertEqual(list(ks.keys()), expected_order)
@@ -238,6 +239,7 @@ class FluxBootstrapDagAndBoundaryTests(unittest.TestCase):
             ROOT / "k8s/bootstrap/waves/wave2-piraeus-operator",
             ROOT / "k8s/bootstrap/waves/wave2-piraeus",
             ROOT / "k8s/bootstrap/waves/wave3-core-runtime",
+            ROOT / "k8s/bootstrap/waves/wave4-operators",
             ROOT / "k8s/bootstrap/waves/wave4-operators-argocd",
         ]
         for target in targets:

@@ -21,6 +21,8 @@ kind: HTTPRoute
 metadata:
   name: nautobot
   namespace: nautobot
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
 spec:
   parentRefs:
     - name: private-workloads

@@ -3,6 +3,8 @@ kind: CronJob
 metadata:
   name: nautobot-https-check
   namespace: monitoring
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
 spec:
   schedule: "*/5 * * * *"
   concurrencyPolicy: Forbid

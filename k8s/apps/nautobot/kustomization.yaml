@@ -1,0 +1,12 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespaces.yaml
+  - nautobot-redis-secret.yaml
+  - rendered-config
+  - postgres-network.yaml
+  - network-policy.yaml
+  - redis.yaml
+  - rendered/nautobot.yaml
+  - edge
+  - monitoring

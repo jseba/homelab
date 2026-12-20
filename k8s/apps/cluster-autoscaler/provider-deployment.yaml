@@ -20,6 +20,8 @@ spec:
         app.kubernetes.io/part-of: cluster-autoscaler
     spec:
       serviceAccountName: idrac-externalgrpc
+      imagePullSecrets:
+        - name: cluster-autoscaler-gar-pull
       # Pin onto always-on converged control planes so the autoscaler provider never runs
       # on an elastic worker that it can power off.
       nodeSelector:
@@ -33,7 +35,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: idrac-externalgrpc
-          image: us-central1-docker.pkg.dev/project-1ddac4e9-eb29-4bf1-b5b/kosmos-gitops/idrac-externalgrpc:0.1.0
+          image: us-central1-docker.pkg.dev/project-1ddac4e9-eb29-4bf1-b5b/kosmos-gitops/idrac-externalgrpc:0.1.0@sha256:b258c84b14373a0caa2a43d2a12b1fe82ab21418401a88e83f184fae38093295
           imagePullPolicy: IfNotPresent
           args:
             - --config=/etc/idrac-externalgrpc/config.yaml

@@ -1,0 +1,30 @@
+# Thermal wake ordering across elastic R640s (U11-U15):
+#   Priority 30 (Wake 1st): kew02 (U13, idrac-B6JKZC3)
+#   Priority 20 (Wake 2nd): kew03 (U15, idrac-8WFD9T2)
+#   Priority 10 (Wake 3rd): kew01 (U11, idrac-2F4CVD3 — 1U cold buffer above U9-10 HDDs)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cluster-autoscaler-priority-expander
+  namespace: cluster-autoscaler
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+data:
+  priorities: |-
+    30:
+      - ^kew02$
+    20:
+      - ^kew03$
+    10:
+      - ^kew01$
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cluster-autoscaler-cloud-config
+  namespace: cluster-autoscaler
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+data:
+  cloud-config.yaml: |
+    address: "idrac-externalgrpc.cluster-autoscaler.svc:50051"

@@ -1,0 +1,123 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: idrac-externalgrpc
+  namespace: cluster-autoscaler
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  labels:
+    release: prometheus-stack
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: idrac-externalgrpc
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s
+      scrapeTimeout: 10s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: cluster-autoscaler
+  namespace: cluster-autoscaler
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  labels:
+    release: prometheus-stack
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: cluster-autoscaler
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s
+      scrapeTimeout: 10s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: cluster-autoscaler
+  namespace: monitoring
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  labels:
+    release: prometheus-stack
+spec:
+  groups:
+    - name: cluster-autoscaler
+      rules:
+        - alert: ClusterAutoscalerDown
+          expr: absent(up{job="cluster-autoscaler"} == 1)
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: cluster-autoscaler metrics target is down
+            description: Upstream cluster-autoscaler in namespace cluster-autoscaler has been unreachable for more than 5 minutes.
+        - alert: IdracExternalGrpcDown
+          expr: absent(up{job="idrac-externalgrpc"} == 1)
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: idrac-externalgrpc Redfish provider is down
+            description: The iDRAC9 Redfish externalgrpc cloud-provider service has been unreachable for more than 5 minutes.
+        - alert: IdracExternalGrpcStuckScaleDown
+          expr: idrac_externalgrpc_nodegroup_state{state="deleting"} == 1
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: Elastic node {{ $labels.node }} stuck in deleting state
+            description: Redfish graceful shutdown or Kubernetes Node deletion for {{ $labels.node }} has remained in deleting state for over 5 minutes.
+        - alert: IdracExternalGrpcProvisionTimeout
+          expr: idrac_externalgrpc_nodegroup_state{state="provisioning"} == 1
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: Elastic node {{ $labels.node }} exceeded 10m provision timeout
+            description: Elastic R640 {{ $labels.node }} powered on via Redfish but failed to become Ready within the 10-minute provision budget.
+        - alert: IdracExternalGrpcActiveJobAbort
+          expr: increase(idrac_externalgrpc_guard_aborts_total{reason="active_jobs"}[15m]) > 0
+          for: 0m
+          labels:
+            severity: warning
+          annotations:
+            summary: Redfish power write aborted on {{ $labels.node }} due to active iDRAC job
+            description: idrac-externalgrpc blocked {{ $labels.action }} on {{ $labels.node }} because a scheduled or running JID_* job was detected on iDRAC9.
+        - alert: IdracExternalGrpcBootOverrideAbort
+          expr: increase(idrac_externalgrpc_guard_aborts_total{reason="boot_override"}[15m]) > 0
+          for: 0m
+          labels:
+            severity: warning
+          annotations:
+            summary: Redfish power write aborted on {{ $labels.node }} due to armed BootSourceOverride
+            description: idrac-externalgrpc blocked {{ $labels.action }} on {{ $labels.node }} because BootSourceOverrideEnabled is not Disabled.
+        - alert: IdracExternalGrpcPowerOperationError
+          expr: increase(idrac_externalgrpc_power_operations_total{action=~"power_on|shutdown",result="error"}[15m]) > 0
+          for: 0m
+          labels:
+            severity: warning
+          annotations:
+            summary: Redfish {{ $labels.action }} error on elastic node {{ $labels.node }}
+            description: idrac-externalgrpc recorded a Redfish {{ $labels.action }} failure for {{ $labels.node }} in the last 15 minutes.
+        - alert: ClusterAutoscalerFailedScaleUp
+          expr: increase(cluster_autoscaler_failed_scale_ups_total[15m]) > 0
+          for: 0m
+          labels:
+            severity: warning
+          annotations:
+            summary: cluster-autoscaler recorded a failed scale-up
+            description: cluster-autoscaler failed to scale up an elastic R640 node group in the last 15 minutes.
+        - alert: ClusterAutoscalerUnschedulablePods
+          expr: cluster_autoscaler_unschedulable_pods_count > 0
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: Pods remain unschedulable for 15 minutes
+            description: cluster-autoscaler still reports {{ $value }} unschedulable pod(s) after 15 minutes (exceeding elastic cold-boot provision window).

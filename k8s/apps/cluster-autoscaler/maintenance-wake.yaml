@@ -1,0 +1,174 @@
+# Weekly 20-minute maintenance wake window for sleeping elastic R640s (Sunday 03:00-03:24 UTC).
+# Staggered by 2 minutes in thermal wake order (U13 kew02 -> U15 kew03 -> U11 kew01) to avoid
+# simultaneous cold-boot PSU inrush spikes. Each pod stays Pending when its node is off so
+# cluster-autoscaler powers the R640 on, letting kubelet rotate client certificates, health-checker
+# verify boot health, and ansible/elastic-maintenance.yml apply pending transactional-update patches.
+# After activeDeadlineSeconds (1200s = 20m), the pod exits and cluster-autoscaler returns idle nodes
+# to standby after the 30-minute scale-down cooldown.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: elastic-wake-kew02
+  namespace: cluster-autoscaler
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  labels:
+    app.kubernetes.io/name: elastic-maintenance-wake
+    app.kubernetes.io/part-of: cluster-autoscaler
+spec:
+  schedule: "0 3 * * 0"
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 1200
+      backoffLimit: 0
+      ttlSecondsAfterFinished: 3600
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: elastic-maintenance-wake
+            app.kubernetes.io/part-of: cluster-autoscaler
+            k8s.jseba.dev/wake-target: kew02
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          nodeSelector:
+            kubernetes.io/hostname: kew02
+            k8s.jseba.dev/elastic: "true"
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: hold-window
+              image: docker.io/library/busybox:1.37-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d
+              command: ["sh", "-c", "sleep 1200"]
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 16Mi
+                limits:
+                  cpu: 50m
+                  memory: 32Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: elastic-wake-kew03
+  namespace: cluster-autoscaler
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  labels:
+    app.kubernetes.io/name: elastic-maintenance-wake
+    app.kubernetes.io/part-of: cluster-autoscaler
+spec:
+  schedule: "2 3 * * 0"
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 1200
+      backoffLimit: 0
+      ttlSecondsAfterFinished: 3600
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: elastic-maintenance-wake
+            app.kubernetes.io/part-of: cluster-autoscaler
+            k8s.jseba.dev/wake-target: kew03
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          nodeSelector:
+            kubernetes.io/hostname: kew03
+            k8s.jseba.dev/elastic: "true"
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: hold-window
+              image: docker.io/library/busybox:1.37-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d
+              command: ["sh", "-c", "sleep 1200"]
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 16Mi
+                limits:
+                  cpu: 50m
+                  memory: 32Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: elastic-wake-kew01
+  namespace: cluster-autoscaler
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  labels:
+    app.kubernetes.io/name: elastic-maintenance-wake
+    app.kubernetes.io/part-of: cluster-autoscaler
+spec:
+  schedule: "4 3 * * 0"
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 1200
+      backoffLimit: 0
+      ttlSecondsAfterFinished: 3600
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: elastic-maintenance-wake
+            app.kubernetes.io/part-of: cluster-autoscaler
+            k8s.jseba.dev/wake-target: kew01
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          nodeSelector:
+            kubernetes.io/hostname: kew01
+            k8s.jseba.dev/elastic: "true"
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: hold-window
+              image: docker.io/library/busybox:1.37-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d
+              command: ["sh", "-c", "sleep 1200"]
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 16Mi
+                limits:
+                  cpu: 50m
+                  memory: 32Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]

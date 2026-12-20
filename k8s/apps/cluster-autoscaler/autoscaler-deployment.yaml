@@ -1,0 +1,112 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cluster-autoscaler
+  namespace: cluster-autoscaler
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  labels:
+    app.kubernetes.io/name: cluster-autoscaler
+    app.kubernetes.io/part-of: cluster-autoscaler
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: cluster-autoscaler
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: cluster-autoscaler
+        app.kubernetes.io/part-of: cluster-autoscaler
+    spec:
+      serviceAccountName: cluster-autoscaler
+      # Pin onto always-on converged control planes so cluster-autoscaler never runs
+      # on an elastic worker that it can power off.
+      nodeSelector:
+        node-role.kubernetes.io/control-plane: ""
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: cluster-autoscaler
+          image: registry.k8s.io/autoscaling/cluster-autoscaler:v1.36.2@sha256:40931a15d371437b7c85c27096816346c4549ff9b9d7077c0d6c6118220214c4
+          imagePullPolicy: IfNotPresent
+          command:
+            - /cluster-autoscaler
+            - --cloud-provider=externalgrpc
+            - --cloud-config=/etc/cluster-autoscaler/cloud-config.yaml
+            - --namespace=cluster-autoscaler
+            - --expander=priority
+            - --max-node-provision-time=10m
+            - --scale-down-unneeded-time=30m
+            - --scale-down-delay-after-add=30m
+            - --scale-down-delay-after-failure=5m
+            - --scale-down-utilization-threshold=0.5
+            - --balance-similar-node-groups=false
+            - --skip-nodes-with-local-storage=false
+            - --skip-nodes-with-system-pods=false
+            - --leader-elect=true
+            - --leader-elect-resource-lock=leases
+            - --v=2
+          ports:
+            - name: metrics
+              containerPort: 8085
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /health-check
+              port: metrics
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /health-check
+              port: metrics
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: cloud-config
+              mountPath: /etc/cluster-autoscaler
+              readOnly: true
+      volumes:
+        - name: cloud-config
+          configMap:
+            name: cluster-autoscaler-cloud-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cluster-autoscaler
+  namespace: cluster-autoscaler
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  labels:
+    app.kubernetes.io/name: cluster-autoscaler
+    app.kubernetes.io/part-of: cluster-autoscaler
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: cluster-autoscaler
+  ports:
+    - name: metrics
+      port: 8085
+      targetPort: metrics
+      protocol: TCP

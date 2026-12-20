@@ -3,6 +3,8 @@ kind: ObjectStore
 metadata:
   name: authentik-backups
   namespace: authentik
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
 spec:
   configuration:
     destinationPath: gs://kosmos-a-authentik-backups-194267936710/postgres
@@ -25,6 +27,8 @@ kind: ObjectStore
 metadata:
   name: authentik-backups
   namespace: authentik-restore
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
 spec:
   configuration:
     destinationPath: gs://kosmos-a-authentik-backups-194267936710/postgres
@@ -46,6 +50,8 @@ kind: ScheduledBackup
 metadata:
   name: authentik-daily
   namespace: authentik
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
 spec:
   schedule: "0 20 3 * * *"
   immediate: true

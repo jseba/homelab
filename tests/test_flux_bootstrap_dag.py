@@ -139,7 +139,10 @@ class FluxBootstrapDagAndBoundaryTests(unittest.TestCase):
         docs = yq_docs(FLUX_DIR / "waves.yaml")
         ks = {d["metadata"]["name"]: d for d in docs if d.get("kind") == "Kustomization"}
         expected_order = [
+            "bootstrap-secrets-tls-operators",
+            "bootstrap-trust-manager",
             "bootstrap-secrets-tls",
+            "bootstrap-piraeus-operator",
             "bootstrap-piraeus",
             "bootstrap-core-runtime",
             "bootstrap-operators-argocd",
@@ -229,7 +232,10 @@ class FluxBootstrapDagAndBoundaryTests(unittest.TestCase):
     def test_kustomize_builds_cleanly_for_flux_system_and_all_four_waves(self):
         targets = [
             FLUX_DIR,
+            ROOT / "k8s/bootstrap/waves/wave1-secrets-tls-operators",
+            ROOT / "k8s/bootstrap/waves/wave1-trust-manager",
             ROOT / "k8s/bootstrap/waves/wave1-secrets-tls",
+            ROOT / "k8s/bootstrap/waves/wave2-piraeus-operator",
             ROOT / "k8s/bootstrap/waves/wave2-piraeus",
             ROOT / "k8s/bootstrap/waves/wave3-core-runtime",
             ROOT / "k8s/bootstrap/waves/wave4-operators-argocd",

@@ -1,0 +1,243 @@
+---
+# Source: vector/templates/configmap.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: vector
+  namespace: "logging-agents"
+  labels:
+    helm.sh/chart: vector-0.63.0
+    app.kubernetes.io/name: vector
+    app.kubernetes.io/instance: vector
+    app.kubernetes.io/component: Agent
+    app.kubernetes.io/version: "0.63.0-distroless-libc"
+    app.kubernetes.io/managed-by: Helm
+data:
+  vector.yaml: |
+    data_dir: /vector-data-dir
+    sinks:
+      metrics:
+        address: 0.0.0.0:9598
+        inputs:
+        - vector_metrics
+        type: prometheus_exporter
+      victoria_logs:
+        buffer:
+          max_size: 536870912
+          type: disk
+          when_full: block
+        compression: gzip
+        encoding:
+          codec: json
+        framing:
+          method: newline_delimited
+        healthcheck:
+          enabled: false
+        inputs:
+        - normalize
+        method: post
+        request:
+          headers:
+            Content-Type: application/stream+json
+        type: http
+        uri: http://victoria-logs.logging.svc.cluster.local:9428/insert/jsonline?_stream_fields=cluster,namespace,pod,container,node&_msg_field=msg&_time_field=timestamp
+    sources:
+      pod_logs:
+        glob_minimum_cooldown_ms: 10000
+        type: kubernetes_logs
+      vector_metrics:
+        type: internal_metrics
+    transforms:
+      normalize:
+        inputs:
+        - pod_logs
+        source: |
+          raw = string(.message) ?? ""
+          parsed, parse_error = parse_json(raw)
+          log = {"msg": raw}
+          if parse_error == null && is_object(parsed) {
+            log.msg = string(parsed.msg) ?? string(parsed.message) ?? "structured log"
+            level = string(parsed.level) ?? null
+            if level != null {
+              log.level = level
+            }
+            trace_id = string(parsed.trace_id) ?? null
+            if trace_id != null {
+              log.trace_id = trace_id
+            }
+          }
+          log = redact(log, filters: [
+            r'(?i)\b(?:authorization\s*[:=]\s*bearer|bearer)\s+[^\s,;"\x27]+',
+            r'(?i)["\x27]?\b(?:password|passwd|client_secret|api[_-]?key|(?:access|refresh|auth|vault)[_-]?token|token)\b["\x27]?\s*[:=]\s*(?:"(?:\\.|[^"\\])*"|\x27(?:\\.|[^\x27\\])*\x27|[^\s,;"\x27}]+)',
+            r'\b(?:hvs|hvb|hvr)\.[A-Za-z0-9_-]+',
+          ])
+          log.timestamp = .timestamp
+          log.cluster = "kosmos-a"
+          log.namespace = .kubernetes.pod_namespace
+          log.pod = .kubernetes.pod_name
+          log.container = .kubernetes.container_name
+          log.node = .kubernetes.pod_node_name
+          . = log
+        type: remap
+---
+# Source: vector/templates/rbac.yaml
+# Permissions to use Kubernetes API.
+# Requires that RBAC authorization is enabled.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: vector
+  labels:
+    helm.sh/chart: vector-0.63.0
+    app.kubernetes.io/name: vector
+    app.kubernetes.io/instance: vector
+    app.kubernetes.io/component: Agent
+    app.kubernetes.io/version: "0.63.0-distroless-libc"
+    app.kubernetes.io/managed-by: Helm
+rules:
+  - apiGroups:
+      - ""
+    resources:
+      - namespaces
+      - nodes
+      - pods
+    verbs:
+      - list
+      - watch
+---
+# Source: vector/templates/rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: vector
+  labels:
+    helm.sh/chart: vector-0.63.0
+    app.kubernetes.io/name: vector
+    app.kubernetes.io/instance: vector
+    app.kubernetes.io/component: Agent
+    app.kubernetes.io/version: "0.63.0-distroless-libc"
+    app.kubernetes.io/managed-by: Helm
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: vector
+subjects:
+  - kind: ServiceAccount
+    name: vector
+    namespace: "logging-agents"
+---
+# Source: vector/templates/daemonset.yaml
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: vector
+  namespace: "logging-agents"
+  labels:
+    helm.sh/chart: vector-0.63.0
+    app.kubernetes.io/name: vector
+    app.kubernetes.io/instance: vector
+    app.kubernetes.io/component: Agent
+    app.kubernetes.io/version: "0.63.0-distroless-libc"
+    app.kubernetes.io/managed-by: Helm
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: vector
+      app.kubernetes.io/instance: vector
+      app.kubernetes.io/component: Agent
+  minReadySeconds: 0
+  template:
+    metadata:
+      annotations:
+        checksum/config: b9d9112a1b4e9e2fdad4bfa96f2434288f4699d6f0472af9e0247a65d2271104
+      labels:
+        app.kubernetes.io/name: vector
+        app.kubernetes.io/instance: vector
+        app.kubernetes.io/component: Agent
+        vector.dev/exclude: "true"
+    spec:
+      serviceAccountName: vector
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      dnsPolicy: ClusterFirst
+      containers:
+        - name: vector
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+            runAsGroup: 0
+            runAsUser: 0
+            seLinuxOptions:
+              level: s0
+              type: spc_t
+          image: "docker.io/timberio/vector:0.63.0-distroless-libc"
+          imagePullPolicy: IfNotPresent
+          args:
+            - --config-dir
+            - /etc/vector/
+          env:
+            - name: VECTOR_LOG
+              value: "info"
+            - name: VECTOR_THREADS
+              value: "2"
+            - name: VECTOR_SELF_NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: VECTOR_SELF_POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: VECTOR_SELF_POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: PROCFS_ROOT
+              value: "/host/proc"
+            - name: SYSFS_ROOT
+              value: "/host/sys"
+          ports:
+            - name: metrics
+              containerPort: 9598
+              protocol: TCP
+          resources:
+            limits:
+              memory: 1Gi
+            requests:
+              cpu: 100m
+              memory: 128Mi
+          volumeMounts:
+            - name: data
+              mountPath: "/vector-data-dir"
+            - name: config
+              mountPath: "/etc/vector/"
+              readOnly: true
+            - mountPath: /var/log/pods
+              name: pod-logs
+              readOnly: true
+      terminationGracePeriodSeconds: 60
+      nodeSelector:
+        kubernetes.io/os: linux
+      tolerations:
+        - effect: NoSchedule
+          key: node-role.kubernetes.io/control-plane
+          operator: Exists
+      volumes:
+        - name: config
+          projected:
+            sources:
+              - configMap:
+                  name: vector
+        - name: data
+          hostPath:
+            path: "/var/lib/vector-kubernetes-logs"
+        - hostPath:
+            path: /var/log/pods
+            type: Directory
+          name: pod-logs

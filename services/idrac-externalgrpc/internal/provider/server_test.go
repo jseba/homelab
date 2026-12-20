@@ -437,6 +437,19 @@ func TestGuardsBlockPowerWritesAndPreserveState(t *testing.T) {
 		t.Fatalf("expected FailedPrecondition on armed BootSourceOverride, got %v", err)
 	}
 
+	mRec := httptest.NewRecorder()
+	srv.MetricsHandler().ServeHTTP(mRec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	mBody, _ := io.ReadAll(mRec.Body)
+	for _, want := range []string{
+		`idrac_externalgrpc_guard_aborts_total{node="kew02",action="power_on",reason="active_jobs"} 1`,
+		`idrac_externalgrpc_guard_aborts_total{node="kew03",action="power_on",reason="boot_override"} 1`,
+		`idrac_externalgrpc_nodegroup_state{node="kew02",state="off"} 1`,
+	} {
+		if !strings.Contains(string(mBody), want) {
+			t.Fatalf("expected guard abort metrics to contain %q, got:\n%s", want, string(mBody))
+		}
+	}
+
 	// Scale up kew01, then verify NodeGroupDecreaseTargetSize cancels a stuck provisioning group
 	// while refusing to shrink an already-running group.
 	if _, err := client.NodeGroupIncreaseSize(ctx, &protos.NodeGroupIncreaseSizeRequest{Id: "kew01", Delta: 1}); err != nil {

@@ -55,10 +55,11 @@ type Server struct {
 	creds CredentialProvider
 	log   *slog.Logger
 
-	mu      sync.Mutex
-	groups  map[string]*groupRecord
-	order   []string
-	metrics map[metricKey]int64
+	mu          sync.Mutex
+	groups      map[string]*groupRecord
+	order       []string
+	metrics     map[metricKey]int64
+	guardAborts map[metricKey]int64
 }
 
 func NewServer(cfg *Config, power redfish.PowerController, nodes k8s.NodeClient, creds CredentialProvider, logger *slog.Logger) (*Server, error) {
@@ -69,14 +70,15 @@ func NewServer(cfg *Config, power redfish.PowerController, nodes k8s.NodeClient,
 		logger = slog.Default()
 	}
 	s := &Server{
-		cfg:     cfg,
-		power:   power,
-		nodes:   nodes,
-		creds:   creds,
-		log:     logger,
-		groups:  make(map[string]*groupRecord, len(cfg.Nodes)),
-		order:   make([]string, 0, len(cfg.Nodes)),
-		metrics: make(map[metricKey]int64),
+		cfg:         cfg,
+		power:       power,
+		nodes:       nodes,
+		creds:       creds,
+		log:         logger,
+		groups:      make(map[string]*groupRecord, len(cfg.Nodes)),
+		order:       make([]string, 0, len(cfg.Nodes)),
+		metrics:     make(map[metricKey]int64),
+		guardAborts: make(map[metricKey]int64),
 	}
 	for _, nc := range cfg.Nodes {
 		s.groups[nc.Name] = &groupRecord{
@@ -95,6 +97,15 @@ func ProviderIDFor(nodeName string) string {
 
 func (s *Server) recordMetricLocked(node, action, result string) {
 	s.metrics[metricKey{node: node, action: action, result: result}]++
+}
+
+func (s *Server) recordGuardAbortLocked(node, action string, err error) {
+	switch {
+	case errors.Is(err, redfish.ErrActiveJobs):
+		s.guardAborts[metricKey{node: node, action: action, result: "active_jobs"}]++
+	case errors.Is(err, redfish.ErrBootOverrideArmed):
+		s.guardAborts[metricKey{node: node, action: action, result: "boot_override"}]++
+	}
 }
 
 func (s *Server) targetFor(cfg ElasticNodeConfig) (redfish.Target, error) {
@@ -284,6 +295,7 @@ func (s *Server) NodeGroupIncreaseSize(ctx context.Context, req *protos.NodeGrou
 		s.mu.Lock()
 		s.groups[id].lastErr = err.Error()
 		s.recordMetricLocked(id, "power_on", "error")
+		s.recordGuardAbortLocked(id, "power_on", err)
 		s.mu.Unlock()
 		if errors.Is(err, redfish.ErrActiveJobs) || errors.Is(err, redfish.ErrBootOverrideArmed) {
 			return nil, status.Errorf(codes.FailedPrecondition, "power on blocked for %s: %v", id, err)
@@ -335,6 +347,7 @@ func (s *Server) NodeGroupDeleteNodes(ctx context.Context, req *protos.NodeGroup
 		s.groups[id].targetSize = prevTarget
 		s.groups[id].lastErr = err.Error()
 		s.recordMetricLocked(id, "shutdown", "error")
+		s.recordGuardAbortLocked(id, "shutdown", err)
 		s.mu.Unlock()
 	}
 
@@ -544,6 +557,19 @@ func (s *Server) MetricsHandler() http.Handler {
 			g := s.groups[name]
 			_, _ = fmt.Fprintf(w, "idrac_externalgrpc_nodegroup_target_size{node=%q,state=%q} %d\n", name, g.state, g.targetSize)
 		}
+		_, _ = fmt.Fprintln(w, "# HELP idrac_externalgrpc_nodegroup_state Current lifecycle state indicator per elastic node group.")
+		_, _ = fmt.Fprintln(w, "# TYPE idrac_externalgrpc_nodegroup_state gauge")
+		allStates := []GroupState{StateOff, StateProvisioning, StateRunning, StateDeleting}
+		for _, name := range s.order {
+			g := s.groups[name]
+			for _, st := range allStates {
+				val := 0
+				if g.state == st {
+					val = 1
+				}
+				_, _ = fmt.Fprintf(w, "idrac_externalgrpc_nodegroup_state{node=%q,state=%q} %d\n", name, st, val)
+			}
+		}
 		_, _ = fmt.Fprintln(w, "# HELP idrac_externalgrpc_power_operations_total Counter of Redfish externalgrpc operations by node, action, and result.")
 		_, _ = fmt.Fprintln(w, "# TYPE idrac_externalgrpc_power_operations_total counter")
 		keys := make([]metricKey, 0, len(s.metrics))
@@ -561,6 +587,24 @@ func (s *Server) MetricsHandler() http.Handler {
 		})
 		for _, k := range keys {
 			_, _ = fmt.Fprintf(w, "idrac_externalgrpc_power_operations_total{node=%q,action=%q,result=%q} %d\n", k.node, k.action, k.result, s.metrics[k])
+		}
+		_, _ = fmt.Fprintln(w, "# HELP idrac_externalgrpc_guard_aborts_total Counter of Redfish power operations aborted by hardware safety guards.")
+		_, _ = fmt.Fprintln(w, "# TYPE idrac_externalgrpc_guard_aborts_total counter")
+		abortKeys := make([]metricKey, 0, len(s.guardAborts))
+		for k := range s.guardAborts {
+			abortKeys = append(abortKeys, k)
+		}
+		sort.Slice(abortKeys, func(i, j int) bool {
+			if abortKeys[i].node != abortKeys[j].node {
+				return abortKeys[i].node < abortKeys[j].node
+			}
+			if abortKeys[i].action != abortKeys[j].action {
+				return abortKeys[i].action < abortKeys[j].action
+			}
+			return abortKeys[i].result < abortKeys[j].result
+		})
+		for _, k := range abortKeys {
+			_, _ = fmt.Fprintf(w, "idrac_externalgrpc_guard_aborts_total{node=%q,action=%q,reason=%q} %d\n", k.node, k.action, k.result, s.guardAborts[k])
 		}
 	})
 	return mux

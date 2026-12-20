@@ -5,13 +5,17 @@
 # WAN icmp echoreq pass (log), default allow LAN to any (v4+v6),
 # wan blockpriv/blockbogons.
 
-ext_if      = "{{ router_wan_interface }}"
-lan_if      = "{{ router_bridge_interface }}"
-lan_net     = "{{ router_lan_network }}"
-lan_net6    = "{{ router_lan_network6 }}"
-dns_v4      = "{{ router_jail_adguard_ipv4 }}"
-dns_v6      = "{{ router_jail_adguard_ipv6 }}"
-plex_target = "{{ router_pf_plex_target }}"
+ext_if         = "{{ router_wan_interface }}"
+lan_if         = "{{ router_bridge_interface }}"
+lan_net        = "{{ router_lan_network }}"
+lan_net6       = "{{ router_lan_network6 }}"
+dns_v4         = "{{ router_jail_adguard_ipv4 }}"
+dns_v6         = "{{ router_jail_adguard_ipv6 }}"
+tailscale_v4   = "{{ router_jail_tailscale_ipv4 }}"
+tailscale_v6   = "{{ router_jail_tailscale_ipv6 }}"
+tailscale_net4 = "{{ router_tailscale_net4 }}"
+tailscale_net6 = "{{ router_tailscale_net6 }}"
+plex_target    = "{{ router_pf_plex_target }}"
 {% if router_wan_mgmt_allow | bool and (router_wan_mgmt_sources | length > 0) %}
 mgmt_sources = "{ {{ router_wan_mgmt_sources | join(', ') }} }"
 {% endif %}
@@ -26,15 +30,24 @@ set skip on lo0
 set state-policy if-bound
 
 # --- NAT (tailscale ranges cover exit-node egress regardless of jail SNAT) --
+# First-match rule order: preserve outbound UDP source ports (41641/STUN) for
+# the dedicated tailscale jail ahead of general $lan_net NAT so FreeBSD pf does
+# not act as a symmetric NAT and force DERP relay fallback; zero inbound WAN
+# ports are opened. ($ext_if:0) selects the primary non-alias WAN address and
+# avoids sweeping IPv6 link-local (fe80::) scopes.
+{% if router_tailscale_static_port_nat | bool %}
+nat on $ext_if inet  proto udp from $tailscale_v4 to any -> ($ext_if:0) static-port
+nat on $ext_if inet6 proto udp from $tailscale_v6 to any -> ($ext_if:0) static-port
+{% endif %}
 nat on $ext_if inet  from $lan_net  to any -> ($ext_if:0)
 nat on $ext_if inet6 from $lan_net6 to any -> ($ext_if:0)
-nat on $ext_if inet  from {{ router_tailscale_net4 }} to any -> ($ext_if:0)
-nat on $ext_if inet6 from {{ router_tailscale_net6 }} to any -> ($ext_if:0)
+nat on $ext_if inet  from $tailscale_net4 to any -> ($ext_if:0)
+nat on $ext_if inet6 from $tailscale_net6 to any -> ($ext_if:0)
 {% if router_tailscale_snat_lan | bool %}
 # Source-faithful SNAT: tailnet clients reaching LAN appear as the tailscale
 # jail IP (mirrors OPNsense tailscale plugin SNAT, disableSNAT=0).
-nat on $lan_if inet  from {{ router_tailscale_net4 }} to $lan_net  -> {{ router_jail_tailscale_ipv4 }}
-nat on $lan_if inet6 from {{ router_tailscale_net6 }} to $lan_net6 -> {{ router_jail_tailscale_ipv6 }}
+nat on $lan_if inet  from $tailscale_net4 to $lan_net  -> $tailscale_v4
+nat on $lan_if inet6 from $tailscale_net6 to $lan_net6 -> $tailscale_v6
 {% endif %}
 
 # --- redirects ---------------------------------------------------------------
@@ -43,8 +56,8 @@ nat on $lan_if inet6 from {{ router_tailscale_net6 }} to $lan_net6 -> {{ router_
 rdr on $ext_if inet proto tcp from any to ($ext_if) port {{ router_pf_plex_port }} -> $plex_target port {{ router_pf_plex_port }}
 
 # LAN and tailnet clients pointing DNS at the gateway use AdGuardHome.
-rdr pass on $lan_if inet  proto { udp, tcp } from { $lan_net, {{ router_tailscale_net4 }} } to ($lan_if) port 53 -> $dns_v4 port 53
-rdr pass on $lan_if inet6 proto { udp, tcp } from { $lan_net6, {{ router_tailscale_net6 }} } to ($lan_if) port 53 -> $dns_v6 port 53
+rdr pass on $lan_if inet  proto { udp, tcp } from { $lan_net, $tailscale_net4 } to ($lan_if) port 53 -> $dns_v4 port 53
+rdr pass on $lan_if inet6 proto { udp, tcp } from { $lan_net6, $tailscale_net6 } to ($lan_if) port 53 -> $dns_v6 port 53
 
 # --- WAN policy (mandatory control passes first, then blocks) ----------------
 # Dynamic DHCP clients and the ICMPv6 control plane must always pass; these are
@@ -74,6 +87,18 @@ pass in quick on $ext_if proto tcp from $mgmt_sources to ($ext_if) port 22 keep 
 block in log on $ext_if all
 
 # --- LAN (source: default allow LAN to any, v4 + v6; jails ride the bridge) --
+# Tailscale subnet-router traffic between the bridged VNET jail and LAN hosts
+# traverses $lan_if asymmetrically (on-link L2 bridge on PF_IN in one direction,
+# L3 return-route hairpin via route_ts4/ipv6_route_ts6 on PF_IN + PF_OUT in the
+# other). Keep these bridge hops stateless so set state-policy if-bound cannot
+# drop return SYN-ACKs or collide on hairpin state insertion, while leaving
+# PF_OUT from $tailscale_net -> $lan_net stateful for optional host LAN SNAT.
+pass in  quick on $lan_if inet  from $tailscale_net4 to $lan_net        no state
+pass in  quick on $lan_if inet  from $lan_net        to $tailscale_net4 no state
+pass out quick on $lan_if inet  from $lan_net        to $tailscale_net4 no state
+pass in  quick on $lan_if inet6 from $tailscale_net6 to $lan_net6       no state
+pass in  quick on $lan_if inet6 from $lan_net6       to $tailscale_net6 no state
+pass out quick on $lan_if inet6 from $lan_net6       to $tailscale_net6 no state
 pass in  on $lan_if all
 pass out on $lan_if all
 

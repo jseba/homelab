@@ -17,6 +17,8 @@ router_tailscale_net4: 100.64.0.0/10         # host return routes via tailscale 
 router_tailscale_net6: fd7a:115c:a1e0::/48   # (FreeBSD tailscale has no automatic SNAT)
 router_tailscale_snat_lan: true              # source: tailscale disableSNAT=0 (SNAT ON);
                                              # host PF nat on bridge0 tail ranges -> jail IP
+router_tailscale_static_port_nat: true       # preserve tailscale jail outbound UDP source ports
+                                             # so PF does not randomize STUN/WireGuard ports (DERP)
 
 # --- pf ---------------------------------------------------------------------
 router_pf_plex_target: 172.16.48.1           # source port forward "Plex Remote Access"

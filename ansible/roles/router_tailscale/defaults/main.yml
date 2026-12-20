@@ -2,6 +2,10 @@
 router_tailscale_packages:
   - tailscale
 
+# Keep tailscaled from overwriting the Bastille-managed Unbound /etc/resolv.conf
+# inside the router jail when tailnet Split DNS points back at AdGuard Home.
+router_services_tailscale_accept_dns: false
+
 # Tailscale authentication comes from encrypted host variables; an empty
 # key selects interactive login.
 router_services_tailscale_auth_key: ""

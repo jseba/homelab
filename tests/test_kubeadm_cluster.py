@@ -140,6 +140,10 @@ class KubeadmClusterRoleTests(unittest.TestCase):
             else:
                 self.assertNotIn("controlPlane", cfg)
                 self.assertNotIn("k8s.jseba.dev/l2-announcer=true", labels)
+            if host_name.startswith("kew"):
+                self.assertEqual(args["provider-id"], f"idrac://{host_name}")
+            else:
+                self.assertNotIn("provider-id", args)
 
     def test_kube_vip_encryption_and_hostpath_guardrail_manifests(self):
         for cp in ("kcp01", "kcp02", "kcp03"):

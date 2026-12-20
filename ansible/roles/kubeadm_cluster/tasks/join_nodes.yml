@@ -79,3 +79,47 @@
   vars:
     kubeadm_kube_vip_kubeconfig_path: /etc/kubernetes/admin.conf
   when: inventory_hostname in groups['k8s_cp']
+
+- name: Check whether kubeadm kubelet flags file exists on elastic workers
+  ansible.builtin.stat:
+    path: /var/lib/kubelet/kubeadm-flags.env
+  register: kubeadm_kubelet_flags_stat
+  when: inventory_hostname in groups['k8s_worker_elastic']
+
+- name: Ensure elastic workers advertise idrac://<hostname> providerID via kubelet flags
+  ansible.builtin.replace:
+    path: /var/lib/kubelet/kubeadm-flags.env
+    regexp: '^(KUBELET_KUBEADM_ARGS=")(?!.*--provider-id=)([^"]*)(")$'
+    replace: '\1\2 --provider-id=idrac://{{ inventory_hostname }}\3'
+  register: kubeadm_elastic_provider_id_updated
+  when:
+    - inventory_hostname in groups['k8s_worker_elastic']
+    - kubeadm_kubelet_flags_stat.stat.exists | default(false)
+
+- name: Restart kubelet on elastic workers after providerID flag update
+  ansible.builtin.systemd_service:
+    name: kubelet.service
+    state: restarted
+  when:
+    - inventory_hostname in groups['k8s_worker_elastic']
+    - kubeadm_elastic_provider_id_updated.changed | default(false)
+
+- name: Patch Node.spec.providerID on existing elastic Node when unset
+  ansible.builtin.shell: |
+    set -euo pipefail
+    cur="$(kubectl --kubeconfig=/etc/kubernetes/admin.conf get node {{ inventory_hostname }} -o jsonpath='{.spec.providerID}')"
+    if [[ -z "$cur" ]]; then
+      kubectl --kubeconfig=/etc/kubernetes/admin.conf patch node {{ inventory_hostname }} --type=merge -p '{"spec":{"providerID":"idrac://{{ inventory_hostname }}"}}'
+      echo CHANGED
+    elif [[ "$cur" != "idrac://{{ inventory_hostname }}" ]]; then
+      echo "Unexpected providerID $cur for {{ inventory_hostname }}" >&2
+      exit 1
+    fi
+  args:
+    executable: /bin/bash
+  delegate_to: "{{ kubeadm_primary_cp_host }}"
+  register: kubeadm_elastic_node_provider_id_patch
+  changed_when: "'CHANGED' in kubeadm_elastic_node_provider_id_patch.stdout"
+  when:
+    - not ansible_check_mode
+    - inventory_hostname in groups['k8s_worker_elastic']

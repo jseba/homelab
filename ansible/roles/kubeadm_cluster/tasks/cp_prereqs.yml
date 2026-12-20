@@ -9,7 +9,57 @@
   loop:
     - { path: "{{ kubeadm_encryption_config_dir }}", mode: "0700" }
     - { path: /etc/kubernetes/manifests, mode: "0755" }
+    - { path: /etc/kubernetes/pki, mode: "0755" }
     - { path: /etc/k8s-storage, mode: "0750" }
+
+- name: Stage system CA bundle under /etc/kubernetes/pki with container_file_t for kube-apiserver OIDC
+  ansible.builtin.copy:
+    src: "{{ kubeadm_oidc_ca_source }}"
+    dest: "{{ kubeadm_oidc_ca_file }}"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0644"
+  when: kubeadm_oidc_enabled | bool
+  register: kubeadm_oidc_ca_staged
+
+- name: Ensure staged OIDC CA bundle has container_file_t SELinux context
+  ansible.builtin.command:
+    argv: [restorecon, -F, "{{ kubeadm_oidc_ca_file }}"]
+  when:
+    - kubeadm_oidc_enabled | bool
+    - not ansible_check_mode
+    - kubeadm_oidc_ca_staged.changed
+  changed_when: false
+
+- name: Check whether kube-apiserver static pod manifest already exists
+  ansible.builtin.stat:
+    path: /etc/kubernetes/manifests/kube-apiserver.yaml
+  register: kubeadm_apiserver_manifest_stat
+
+- name: Reconcile --oidc-ca-file on existing kube-apiserver static pod manifest
+  ansible.builtin.lineinfile:
+    path: /etc/kubernetes/manifests/kube-apiserver.yaml
+    regexp: '^\s*- --oidc-ca-file='
+    insertafter: '^\s*- --oidc-issuer-url='
+    line: "    - --oidc-ca-file={{ kubeadm_oidc_ca_file }}"
+  when:
+    - kubeadm_oidc_enabled | bool
+    - kubeadm_apiserver_manifest_stat.stat.exists
+  register: kubeadm_apiserver_oidc_ca_updated
+
+- name: Wait for local kube-apiserver to become healthy after OIDC CA reconciliation
+  ansible.builtin.uri:
+    url: "https://127.0.0.1:{{ kubeadm_control_plane_port }}/livez"
+    validate_certs: false
+    status_code: 200
+  register: kubeadm_apiserver_oidc_livez
+  until: kubeadm_apiserver_oidc_livez.status == 200
+  retries: 30
+  delay: 3
+  when:
+    - not ansible_check_mode
+    - kubeadm_apiserver_oidc_ca_updated.changed | default(false)
 
 - name: Install kube-apiserver at-rest Secret EncryptionConfiguration
   ansible.builtin.template:

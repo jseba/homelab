@@ -43,7 +43,10 @@
   tags: [kubeadm_prereqs]
 
 - name: Configure control-plane encryption, etcd io.weight, and encrypted etcd backups
-  ansible.builtin.include_tasks: cp_prereqs.yml
+  ansible.builtin.include_tasks:
+    file: cp_prereqs.yml
+    apply:
+      tags: [kubeadm_cp_prereqs]
   when: inventory_hostname in groups['k8s_cp']
   tags: [kubeadm_cp_prereqs]
 

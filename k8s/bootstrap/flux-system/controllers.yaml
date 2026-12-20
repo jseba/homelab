@@ -50,7 +50,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: manager
-          image: ghcr.io/fluxcd/source-controller:v1.10.3@sha256:dc7bf833dc2351d7f625e17d8d7475624f321d65b7c9c5b93b526dea0fbe80f8
+          image: ghcr.io/fluxcd/source-controller:v1.10.3@sha256:bd319b86a104e1e9ead3b72031f6c34effb667d05392e5ac6dda2b3ada53637d
           imagePullPolicy: IfNotPresent
           args:
             - --events-addr=
@@ -161,7 +161,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: manager
-          image: ghcr.io/fluxcd/kustomize-controller:v1.10.3@sha256:3023a4dd21ff4892bc694e30dacf7a260c6cbeec1c947d807194b195e7856ad9
+          image: ghcr.io/fluxcd/kustomize-controller:v1.10.3@sha256:1602681c9415de22d3dd9164b9e12713716e82856e1010c383b5f6dd3d5ccf4d
           imagePullPolicy: IfNotPresent
           args:
             - --events-addr=

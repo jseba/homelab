@@ -247,6 +247,47 @@ def reconcile_marker(mountpoint: Path, marker_name: str, marker_value: str, mode
     return True
 
 
+def reconcile_mountpoint_permissions(
+    mountpoint: Path,
+    owner_uid: int | None,
+    owner_gid: int | None,
+    mode_str: str | None,
+    mode: str,
+) -> bool:
+    if owner_uid is None and owner_gid is None and mode_str is None:
+        return False
+    if not mountpoint.exists():
+        if mode == "plan":
+            if owner_uid is not None or owner_gid is not None:
+                log(f"PLAN: chown {owner_uid if owner_uid is not None else -1}:{owner_gid if owner_gid is not None else -1} {mountpoint}")
+            if mode_str is not None:
+                log(f"PLAN: chmod {mode_str} {mountpoint}")
+            return True
+        raise ReconcileError(f"dataset mountpoint {mountpoint} does not exist")
+    st = mountpoint.stat()
+    changed = False
+    target_uid = st.st_uid if owner_uid is None else int(owner_uid)
+    target_gid = st.st_gid if owner_gid is None else int(owner_gid)
+    if st.st_uid != target_uid or st.st_gid != target_gid:
+        changed = True
+        if mode == "plan":
+            log(f"PLAN: chown {target_uid}:{target_gid} {mountpoint} (current={st.st_uid}:{st.st_gid})")
+        else:
+            log(f"APPLY: chown {target_uid}:{target_gid} {mountpoint} (current={st.st_uid}:{st.st_gid})")
+            os.chown(mountpoint, target_uid, target_gid)
+    if mode_str is not None:
+        target_mode = int(str(mode_str), 8)
+        cur_mode = stat.S_IMODE(st.st_mode)
+        if cur_mode != target_mode:
+            changed = True
+            if mode == "plan":
+                log(f"PLAN: chmod {oct(target_mode)} {mountpoint} (current={oct(cur_mode)})")
+            else:
+                log(f"APPLY: chmod {oct(target_mode)} {mountpoint} (current={oct(cur_mode)})")
+                os.chmod(mountpoint, target_mode)
+    return changed
+
+
 def reconcile_datasets(pool_spec: dict, mode: str, pool_exists: bool) -> bool:
     changed = False
     for ds in pool_spec.get("datasets") or []:
@@ -296,6 +337,13 @@ def reconcile_datasets(pool_spec: dict, mode: str, pool_exists: bool) -> bool:
                 run_cmd(["zfs", "mount", name])
             if ds.get("marker_name") and ds.get("marker_value"):
                 changed |= reconcile_marker(Path(mountpoint), ds["marker_name"], ds["marker_value"], mode)
+            changed |= reconcile_mountpoint_permissions(
+                Path(mountpoint),
+                ds.get("owner_uid"),
+                ds.get("owner_gid"),
+                ds.get("mode"),
+                mode,
+            )
     return changed
 
 

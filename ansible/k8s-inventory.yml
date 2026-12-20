@@ -54,6 +54,9 @@ all:
                   recordsize: 128K
                   rootcontext: system_u:object_r:container_file_t:s0
                   defcontext: system_u:object_r:container_file_t:s0
+                  owner_uid: 1000
+                  owner_gid: 1000
+                  mode: "0755"
                   marker_name: .k8s-zfs-dataset
                   marker_value: k8s-hdd-01-seaweedfs-v1
                 - name: k8s-hdd-01/nfs

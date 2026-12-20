@@ -244,6 +244,9 @@ class HostStorageRolesTests(unittest.TestCase):
                 self.assertEqual(ds_by_name["k8s-hdd-01/seaweedfs"]["mountpoint"], "/srv/k8s-hdd-01/seaweedfs")
                 self.assertEqual(ds_by_name["k8s-hdd-01/seaweedfs"]["rootcontext"], "system_u:object_r:container_file_t:s0")
                 self.assertEqual(ds_by_name["k8s-hdd-01/seaweedfs"]["defcontext"], "system_u:object_r:container_file_t:s0")
+                self.assertEqual(ds_by_name["k8s-hdd-01/seaweedfs"]["owner_uid"], 1000)
+                self.assertEqual(ds_by_name["k8s-hdd-01/seaweedfs"]["owner_gid"], 1000)
+                self.assertEqual(ds_by_name["k8s-hdd-01/seaweedfs"]["mode"], "0755")
                 self.assertEqual(ds_by_name["k8s-hdd-01/seaweedfs"]["marker_name"], ".k8s-zfs-dataset")
             else:
                 self.assertEqual(len(spec["protected_lvm_wwns"]), 2)

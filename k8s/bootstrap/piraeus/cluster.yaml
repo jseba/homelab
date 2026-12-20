@@ -56,6 +56,12 @@ spec:
               - diskless
   internalTLS:
     secretName: linstor-controller-internal-tls
+  # DRBD 9.1 (drbd-kmp-default) exposes its generic netlink family only in init_net.
+  highAvailabilityController:
+    podTemplate:
+      spec:
+        hostNetwork: true
+        dnsPolicy: ClusterFirstWithHostNet
   properties:
     - name: TcpPortAutoRange
       value: 7000-7099

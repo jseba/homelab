@@ -4,7 +4,7 @@
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
-  name: bootstrap-secrets-tls
+  name: bootstrap-secrets-tls-operators
   namespace: flux-system
 spec:
   interval: 5m
@@ -16,7 +16,7 @@ spec:
   sourceRef:
     kind: OCIRepository
     name: homelab-manifests
-  path: ./k8s/bootstrap/waves/wave1-secrets-tls
+  path: ./k8s/bootstrap/waves/wave1-secrets-tls-operators
   healthChecks:
     - apiVersion: apps/v1
       kind: Deployment
@@ -24,16 +24,124 @@ spec:
       namespace: external-secrets
     - apiVersion: apps/v1
       kind: Deployment
+      name: external-secrets-webhook
+      namespace: external-secrets
+    - apiVersion: apps/v1
+      kind: Deployment
+      name: external-secrets-cert-controller
+      namespace: external-secrets
+    - apiVersion: apps/v1
+      kind: Deployment
       name: cert-manager
       namespace: cert-manager
     - apiVersion: apps/v1
       kind: Deployment
-      name: trust-manager
-      namespace: trust-manager
+      name: cert-manager-webhook
+      namespace: cert-manager
+    - apiVersion: apps/v1
+      kind: Deployment
+      name: cert-manager-cainjector
+      namespace: cert-manager
     - apiVersion: apps/v1
       kind: Deployment
       name: google-cas-issuer
       namespace: cert-manager
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: bootstrap-trust-manager
+  namespace: flux-system
+spec:
+  interval: 5m
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  wait: true
+  force: false
+  dependsOn:
+    - name: bootstrap-secrets-tls-operators
+  sourceRef:
+    kind: OCIRepository
+    name: homelab-manifests
+  path: ./k8s/bootstrap/waves/wave1-trust-manager
+  healthChecks:
+    - apiVersion: apps/v1
+      kind: Deployment
+      name: trust-manager
+      namespace: trust-manager
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: bootstrap-secrets-tls
+  namespace: flux-system
+spec:
+  interval: 5m
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  wait: true
+  force: false
+  dependsOn:
+    - name: bootstrap-trust-manager
+  sourceRef:
+    kind: OCIRepository
+    name: homelab-manifests
+  path: ./k8s/bootstrap/waves/wave1-secrets-tls
+  healthChecks:
+    - apiVersion: external-secrets.io/v1
+      kind: SecretStore
+      name: eso-gcpsm
+      namespace: openbao
+    - apiVersion: external-secrets.io/v1
+      kind: SecretStore
+      name: eso-gcpsm
+      namespace: piraeus-datastore
+    - apiVersion: external-secrets.io/v1
+      kind: ExternalSecret
+      name: linstor-controller-internal-tls
+      namespace: piraeus-datastore
+    - apiVersion: external-secrets.io/v1
+      kind: ExternalSecret
+      name: linstor-satellite-internal-tls
+      namespace: piraeus-datastore
+    - apiVersion: cas-issuer.jetstack.io/v1beta1
+      kind: GoogleCASIssuer
+      name: openbao-cas
+      namespace: openbao
+    - apiVersion: cert-manager.io/v1
+      kind: Certificate
+      name: openbao-cas
+      namespace: openbao
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: bootstrap-piraeus-operator
+  namespace: flux-system
+spec:
+  interval: 5m
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  wait: true
+  force: false
+  dependsOn:
+    - name: bootstrap-secrets-tls
+  sourceRef:
+    kind: OCIRepository
+    name: homelab-manifests
+  path: ./k8s/bootstrap/waves/wave2-piraeus-operator
+  healthChecks:
+    - apiVersion: apps/v1
+      kind: Deployment
+      name: piraeus-operator-controller-manager
+      namespace: piraeus-datastore
+    - apiVersion: apps/v1
+      kind: Deployment
+      name: piraeus-operator-gencert
+      namespace: piraeus-datastore
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
@@ -48,7 +156,7 @@ spec:
   wait: true
   force: false
   dependsOn:
-    - name: bootstrap-secrets-tls
+    - name: bootstrap-piraeus-operator
   sourceRef:
     kind: OCIRepository
     name: homelab-manifests
@@ -56,11 +164,11 @@ spec:
   healthChecks:
     - apiVersion: apps/v1
       kind: Deployment
-      name: piraeus-operator-controller-manager
-      namespace: piraeus-datastore
-    - apiVersion: apps/v1
-      kind: Deployment
       name: linstor-controller
+      namespace: piraeus-datastore
+    - apiVersion: batch/v1
+      kind: Job
+      name: linstor-storage-interfaces
       namespace: piraeus-datastore
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1

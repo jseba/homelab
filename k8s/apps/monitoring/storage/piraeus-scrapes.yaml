@@ -2,10 +2,13 @@ apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
   name: linstor-controller
-  namespace: piraeus-datastore
+  namespace: monitoring
   labels:
     release: prometheus-stack
 spec:
+  namespaceSelector:
+    matchNames:
+      - piraeus-datastore
   selector:
     matchLabels:
       app.kubernetes.io/component: linstor-controller
@@ -20,10 +23,13 @@ apiVersion: monitoring.coreos.com/v1
 kind: PodMonitor
 metadata:
   name: drbd-reactor
-  namespace: piraeus-datastore
+  namespace: monitoring
   labels:
     release: prometheus-stack
 spec:
+  namespaceSelector:
+    matchNames:
+      - piraeus-datastore
   selector:
     matchLabels:
       app.kubernetes.io/component: linstor-satellite

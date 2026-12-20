@@ -2,10 +2,13 @@ apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
   name: cert-manager-controller
-  namespace: cert-manager
+  namespace: monitoring
   labels:
     release: prometheus-stack
 spec:
+  namespaceSelector:
+    matchNames:
+      - cert-manager
   selector:
     matchLabels:
       app.kubernetes.io/name: cert-manager

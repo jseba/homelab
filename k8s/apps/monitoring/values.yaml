@@ -4,6 +4,14 @@ fullnameOverride: prometheus-stack
 crds:
   enabled: false
 
+prometheusOperator:
+  admissionWebhooks:
+    certManager:
+      enabled: true
+
+coreDns:
+  enabled: false
+
 # Direct control-plane scrapes across kcp01..03 (kubeadm static pods).
 kubeEtcd:
   enabled: true
@@ -95,6 +103,10 @@ alertmanager:
             - 'alertname =~ "Watchdog|InfoInhibitor"'
 
 grafana:
+  admin:
+    existingSecret: prometheus-stack-grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
   service:
     type: ClusterIP
     appProtocol: kubernetes.io/ws

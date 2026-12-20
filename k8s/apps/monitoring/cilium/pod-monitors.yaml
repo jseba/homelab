@@ -2,10 +2,13 @@ apiVersion: monitoring.coreos.com/v1
 kind: PodMonitor
 metadata:
   name: cilium-agent
-  namespace: kube-system
+  namespace: monitoring
   labels:
     release: prometheus-stack
 spec:
+  namespaceSelector:
+    matchNames:
+      - kube-system
   selector:
     matchLabels:
       k8s-app: cilium
@@ -23,10 +26,13 @@ apiVersion: monitoring.coreos.com/v1
 kind: PodMonitor
 metadata:
   name: cilium-operator
-  namespace: kube-system
+  namespace: monitoring
   labels:
     release: prometheus-stack
 spec:
+  namespaceSelector:
+    matchNames:
+      - kube-system
   selector:
     matchLabels:
       io.cilium/app: operator

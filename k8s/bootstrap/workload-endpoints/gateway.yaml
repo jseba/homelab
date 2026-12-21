@@ -12,9 +12,12 @@ spec:
     ipFamilies:
       - IPv4
     ipFamilyPolicy: SingleStack
-    # Shared private frontend. Admit only the Authentik pilot workstation.
+    # Shared private frontend. Admit the pilot workstation and Tailscale subnet
+    # router (FreeBSD tailscaled netstack sources LAN sockets from 172.16.0.68/32).
     loadBalancerSourceRanges:
       - 172.16.8.29/32
+      - 172.16.0.68/32
+      - 100.64.0.0/10
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: GatewayClass

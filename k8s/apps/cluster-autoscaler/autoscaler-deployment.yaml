@@ -51,6 +51,11 @@ spec:
             - --balance-similar-node-groups=false
             - --skip-nodes-with-local-storage=false
             - --skip-nodes-with-system-pods=false
+            # Keep CNI (Cilium) and CSI (linstor-csi-node) DaemonSets alive during node
+            # drain so stateful pods can cleanly unmount Piraeus/DRBD volumes before
+            # Redfish GracefulShutdown powers the host off.
+            - --daemonset-eviction-for-occupied-nodes=false
+            - --daemonset-eviction-for-empty-nodes=false
             - --leader-elect=true
             - --leader-elect-resource-lock=leases
             - --v=2

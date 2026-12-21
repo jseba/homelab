@@ -757,17 +757,29 @@ commands from step 1:
 
 ## Tailscale Authorization
 
-Historically, the isolated staging Tailscale jail showed `NeedsLogin`.
-The operator left it signed out; that lab did not verify authenticated
-VPN connectivity. The role prints or reuses the login URL when run.
-Do not store that ephemeral URL here. Staging advertises no routes or exit node.
+Production `tailscale` runs in its dedicated Bastille VNET jail (`172.16.0.68` /
+`fd26:a8:6010::68`, `devfs_ruleset=1002` `tun*`-only, `securelevel=2`, IPv4/IPv6
+forwarding enabled) authenticated under `tag:router` (key expiry disabled). In
+production mode, the jail advertises `--advertise-exit-node=true`,
+`--advertise-routes=172.16.0.0/16,fd26:a8:6010::/56`, `--accept-routes=false`,
+and `--accept-dns=false` (keeping `/etc/resolv.conf` pinned to the `unbound`
+jail so tailnet Split DNS pointing at AdGuard Home `172.16.0.53` cannot loop).
+Host `pf` preserves outbound UDP source ports (`static-port`) for the
+`tailscale` jail ahead of general `$lan_net` NAT (`MappingVariesByDestIP: false`
+with zero inbound WAN ports opened) and passes bridged tailnet-to-LAN traffic
+statelessly on `bridge0` to avoid `if-bound` hairpin state drops.
+
+Staging (`router_staging=true`) forces `advertise_routes=''` and
+`advertise_exit_node=false` so an isolated rebuild target never claims
+production routes. Historically, the isolated staging jail remained at
+`NeedsLogin`.
 
 Set `router_services_tailscale_auth_key` in `host_vars/router.sops.yaml`
-with `just sops edit host_vars/router.sops.yaml`, or authorize interactively
-from the printed login URL. The role writes the auth key to a temporary
-`0600` file inside the jail and always removes it. If the variable is absent
-or empty, the role uses the interactive path. Do not reuse the old XML auth
-key.
+with `just sops edit ansible/host_vars/router.sops.yaml`, or authorize
+interactively from the printed login URL. The role writes the auth key to a
+temporary `0600` file inside the jail and always removes it. If the variable is
+absent or empty, the role uses the interactive path. Do not reuse the old XML
+auth key.
 
 ## AdGuard Home UI Access
 

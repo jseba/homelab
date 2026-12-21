@@ -40,6 +40,13 @@ class GatewayConsolidationTests(unittest.TestCase):
 
     def test_gateway_declares_all_five_listeners_in_one_resource(self):
         docs = yq_docs(GATEWAY_YAML)
+        configs = [d for d in docs if d.get("kind") == "CiliumGatewayClassConfig"]
+        self.assertEqual(len(configs), 1)
+        self.assertEqual(
+            configs[0]["spec"]["service"]["loadBalancerSourceRanges"],
+            ["172.16.8.29/32", "172.16.0.68/32", "100.64.0.0/10"],
+        )
+
         gateways = [d for d in docs if d.get("kind") == "Gateway"]
         self.assertEqual(len(gateways), 1)
         gw = gateways[0]

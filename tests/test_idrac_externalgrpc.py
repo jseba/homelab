@@ -208,6 +208,8 @@ class IdracExternalGrpcTests(unittest.TestCase):
             "--max-node-provision-time=10m",
             "--scale-down-unneeded-time=30m",
             "--scale-down-delay-after-add=30m",
+            "--daemonset-eviction-for-occupied-nodes=false",
+            "--daemonset-eviction-for-empty-nodes=false",
         ):
             self.assertIn(required_flag, cmd)
 

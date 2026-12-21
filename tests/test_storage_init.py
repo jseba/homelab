@@ -89,6 +89,10 @@ class PiraeusClusterAndStorageClassTests(unittest.TestCase):
             [{"name": "ssd-zfs", "zfsThinPool": {"zPool": "k8s-ssd-01/linstor"}}],
         )
 
+        elastic = by_kind_name[("LinstorSatelliteConfiguration", "elastic-diskless")]
+        self.assertEqual(elastic["spec"]["nodeSelector"], {"k8s.jseba.dev/elastic": "true"})
+        self.assertIn({"name": "DrbdOptions/AutoEvictAfterTime", "value": "2"}, elastic["spec"]["properties"])
+
         cluster = by_kind_name[("LinstorCluster", "linstorcluster")]
         self.assertEqual(cluster["spec"]["internalTLS"]["secretName"], "linstor-controller-internal-tls")
 
@@ -100,7 +104,7 @@ class PiraeusClusterAndStorageClassTests(unittest.TestCase):
         rep = scs["piraeus-replicated"]
         self.assertEqual(rep["provisioner"], "linstor.csi.linbit.com")
         self.assertEqual(rep["reclaimPolicy"], "Retain")
-        self.assertEqual(rep["volumeBindingMode"], "WaitForFirstConsumer")
+        self.assertEqual(rep["volumeBindingMode"], "Immediate")
         self.assertIs(rep["allowVolumeExpansion"], True)
         self.assertEqual(rep["parameters"]["linstor.csi.linbit.com/storagePool"], "lvm-thin-flash")
         self.assertEqual(rep["parameters"]["linstor.csi.linbit.com/autoPlace"], "2")

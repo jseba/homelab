@@ -4,7 +4,10 @@ metadata:
   name: piraeus-replicated
 provisioner: linstor.csi.linbit.com
 reclaimPolicy: Retain
-volumeBindingMode: WaitForFirstConsumer
+# Immediate binding ensures replicated PVCs provision onto always-on lvm-thin-flash
+# replicas immediately (with no PV nodeAffinity), allowing Cluster Autoscaler to
+# scale elastic workers from 0 without failing CSIStorageCapacity VolumeBinding checks.
+volumeBindingMode: Immediate
 allowVolumeExpansion: true
 parameters:
   linstor.csi.linbit.com/storagePool: lvm-thin-flash

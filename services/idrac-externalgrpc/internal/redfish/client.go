@@ -85,6 +85,8 @@ type jobsCollection struct {
 type PowerController interface {
 	GetPowerState(ctx context.Context, target Target) (string, error)
 	PowerOn(ctx context.Context, target Target) error
+	InitiateGracefulShutdown(ctx context.Context, target Target) (alreadyOff bool, err error)
+	WaitForPowerOff(ctx context.Context, target Target) error
 	GracefulShutdownAndWait(ctx context.Context, target Target) error
 }
 
@@ -247,23 +249,27 @@ func (c *Client) PowerOn(ctx context.Context, target Target) error {
 	return c.doJSON(ctx, target, http.MethodPost, resetPath, map[string]string{"ResetType": "On"}, nil)
 }
 
-// GracefulShutdownAndWait enforces ansible/IDRAC.md prechecks, issues ONLY GracefulShutdown
-// (never ForceOff or iDRAC reset), and polls until PowerState == "Off".
-func (c *Client) GracefulShutdownAndWait(ctx context.Context, target Target) error {
+// InitiateGracefulShutdown enforces ansible/IDRAC.md prechecks and issues ONLY
+// GracefulShutdown (never ForceOff or iDRAC reset) without blocking on OS shutdown.
+func (c *Client) InitiateGracefulShutdown(ctx context.Context, target Target) (bool, error) {
 	sys, err := c.precheckForPowerWrite(ctx, target)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if strings.EqualFold(sys.PowerState, "Off") {
-		return nil
+		return true, nil
 	}
 	if !slices.Contains(sys.Actions.Reset.AllowableValues, "GracefulShutdown") {
-		return fmt.Errorf("%w: GracefulShutdown not in %v", ErrResetTypeUnsupported, sys.Actions.Reset.AllowableValues)
+		return false, fmt.Errorf("%w: GracefulShutdown not in %v", ErrResetTypeUnsupported, sys.Actions.Reset.AllowableValues)
 	}
 	if err := c.doJSON(ctx, target, http.MethodPost, resetPath, map[string]string{"ResetType": "GracefulShutdown"}, nil); err != nil {
-		return err
+		return false, err
 	}
+	return false, nil
+}
 
+// WaitForPowerOff polls Redfish PowerState until the server reaches "Off" or ctx expires.
+func (c *Client) WaitForPowerOff(ctx context.Context, target Target) error {
 	pollInterval := target.PollInterval
 	if pollInterval <= 0 {
 		pollInterval = 5 * time.Second
@@ -285,4 +291,14 @@ func (c *Client) GracefulShutdownAndWait(ctx context.Context, target Target) err
 			}
 		}
 	}
+}
+
+// GracefulShutdownAndWait enforces ansible/IDRAC.md prechecks, issues ONLY GracefulShutdown
+// (never ForceOff or iDRAC reset), and polls until PowerState == "Off".
+func (c *Client) GracefulShutdownAndWait(ctx context.Context, target Target) error {
+	alreadyOff, err := c.InitiateGracefulShutdown(ctx, target)
+	if err != nil || alreadyOff {
+		return err
+	}
+	return c.WaitForPowerOff(ctx, target)
 }

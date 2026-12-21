@@ -27,13 +27,14 @@ import (
 )
 
 type fakePower struct {
-	mu               sync.Mutex
-	powerState       map[string]string
-	powerOnErr       map[string]error
-	shutdownErr      map[string]error
-	powerOnCalls     []string
-	shutdownCalls    []string
-	lastTargets      map[string]redfish.Target
+	mu            sync.Mutex
+	powerState    map[string]string
+	powerOnErr    map[string]error
+	shutdownErr   map[string]error
+	waitDelay     map[string]time.Duration
+	powerOnCalls  []string
+	shutdownCalls []string
+	lastTargets   map[string]redfish.Target
 }
 
 func newFakePower() *fakePower {
@@ -45,6 +46,7 @@ func newFakePower() *fakePower {
 		},
 		powerOnErr:  map[string]error{},
 		shutdownErr: map[string]error{},
+		waitDelay:   map[string]time.Duration{},
 		lastTargets: map[string]redfish.Target{},
 	}
 }
@@ -68,16 +70,43 @@ func (f *fakePower) PowerOn(_ context.Context, target redfish.Target) error {
 	return nil
 }
 
-func (f *fakePower) GracefulShutdownAndWait(_ context.Context, target redfish.Target) error {
+func (f *fakePower) InitiateGracefulShutdown(_ context.Context, target redfish.Target) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.lastTargets[target.NodeName] = target
 	f.shutdownCalls = append(f.shutdownCalls, target.NodeName)
 	if err := f.shutdownErr[target.NodeName]; err != nil {
-		return err
+		return false, err
 	}
+	if strings.EqualFold(f.powerState[target.NodeName], "Off") {
+		return true, nil
+	}
+	return false, nil
+}
+
+func (f *fakePower) WaitForPowerOff(ctx context.Context, target redfish.Target) error {
+	f.mu.Lock()
+	delay := f.waitDelay[target.NodeName]
+	f.mu.Unlock()
+	if delay > 0 {
+		select {
+		case <-time.After(delay):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.powerState[target.NodeName] = "Off"
 	return nil
+}
+
+func (f *fakePower) GracefulShutdownAndWait(ctx context.Context, target redfish.Target) error {
+	alreadyOff, err := f.InitiateGracefulShutdown(ctx, target)
+	if err != nil || alreadyOff {
+		return err
+	}
+	return f.WaitForPowerOff(ctx, target)
 }
 
 type fakeNodes struct {
@@ -356,7 +385,8 @@ func TestFullScaleUpRefreshAndScaleDownLifecycle(t *testing.T) {
 		t.Fatalf("expected zero shutdown calls when node is uncordoned, got %v", fp.shutdownCalls)
 	}
 
-	// 6. Cordon & drain kew01 -> NodeGroupDeleteNodes issues GracefulShutdownAndWait and deletes Kubernetes Node.
+	// 6. Cordon & drain kew01 -> NodeGroupDeleteNodes issues GracefulShutdown immediately
+	// and completes PowerState=Off wait + Kubernetes Node deletion asynchronously.
 	fn.mu.Lock()
 	fn.nodes["kew01"].Unschedulable = true
 	fn.mu.Unlock()
@@ -367,11 +397,15 @@ func TestFullScaleUpRefreshAndScaleDownLifecycle(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("NodeGroupDeleteNodes: %v", err)
 	}
+	srv.WaitForBackgroundShutdowns()
 	if len(fp.shutdownCalls) != 1 || fp.shutdownCalls[0] != "kew01" {
 		t.Fatalf("expected 1 GracefulShutdown call for kew01, got %v", fp.shutdownCalls)
 	}
-	if len(fn.deleteCalls) != 1 || fn.deleteCalls[0] != "kew01" {
-		t.Fatalf("expected DeleteNode call for kew01, got %v", fn.deleteCalls)
+	fn.mu.Lock()
+	delCalls := append([]string(nil), fn.deleteCalls...)
+	fn.mu.Unlock()
+	if len(delCalls) != 1 || delCalls[0] != "kew01" {
+		t.Fatalf("expected DeleteNode call for kew01, got %v", delCalls)
 	}
 	tsResp, _ = client.NodeGroupTargetSize(ctx, &protos.NodeGroupTargetSizeRequest{Id: "kew01"})
 	if tsResp.TargetSize != 0 {
@@ -461,5 +495,50 @@ func TestGuardsBlockPowerWritesAndPreserveState(t *testing.T) {
 	tsResp, _ = client.NodeGroupTargetSize(ctx, &protos.NodeGroupTargetSizeRequest{Id: "kew01"})
 	if tsResp.TargetSize != 0 {
 		t.Fatalf("expected targetSize=0 after decrease, got %d", tsResp.TargetSize)
+	}
+}
+
+func TestAsyncShutdownBeatsRPCTimeoutAndRefreshCleansStaleNotReadyNode(t *testing.T) {
+	fp := newFakePower()
+	fn := newFakeNodes()
+	fp.powerState["kew02"] = "On"
+	fp.waitDelay["kew02"] = 120 * time.Millisecond
+	fn.nodes["kew02"] = &k8s.NodeStatus{Name: "kew02", ProviderID: "idrac://kew02", Ready: true, Unschedulable: true}
+	// Simulate a stale NotReady Node left behind for an already-powered-off host.
+	fp.powerState["kew03"] = "Off"
+	fn.nodes["kew03"] = &k8s.NodeStatus{Name: "kew03", ProviderID: "idrac://kew03", Ready: false, Unschedulable: false}
+
+	srv, err := NewServer(testConfig(), fp, fn, staticCreds{}, nil)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	client, cleanup := startTestGRPC(t, srv)
+	defer cleanup()
+
+	// Refresh should self-heal kew03 by deleting the stale NotReady Node.
+	if _, err := client.Refresh(context.Background(), &protos.RefreshRequest{}); err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	if _, err := fn.GetNode(context.Background(), "kew03"); !errors.Is(err, k8s.ErrNodeNotFound) {
+		t.Fatalf("expected Refresh to delete stale NotReady kew03, got err=%v", err)
+	}
+
+	// NodeGroupDeleteNodes must return before the tight 50ms RPC deadline even though
+	// WaitForPowerOff takes 120ms, then complete DeleteNode asynchronously.
+	rpcCtx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := client.NodeGroupDeleteNodes(rpcCtx, &protos.NodeGroupDeleteNodesRequest{
+		Id:    "kew02",
+		Nodes: []*protos.ExternalGrpcNode{{Name: "kew02", ProviderID: "idrac://kew02"}},
+	}); err != nil {
+		t.Fatalf("NodeGroupDeleteNodes should return before RPC deadline, got %v", err)
+	}
+	srv.WaitForBackgroundShutdowns()
+	if _, err := fn.GetNode(context.Background(), "kew02"); !errors.Is(err, k8s.ErrNodeNotFound) {
+		t.Fatalf("expected async shutdown to delete kew02 Node, got err=%v", err)
+	}
+	tsResp, _ := client.NodeGroupTargetSize(context.Background(), &protos.NodeGroupTargetSizeRequest{Id: "kew02"})
+	if tsResp.TargetSize != 0 {
+		t.Fatalf("expected targetSize=0 after async shutdown, got %d", tsResp.TargetSize)
 	}
 }

@@ -254,6 +254,20 @@ class FluxBootstrapDagAndBoundaryTests(unittest.TestCase):
                 self.assertEqual(res.returncode, 0, f"kubectl kustomize failed for {target}: {res.stderr}")
                 self.assertTrue(res.stdout.strip(), f"empty kustomize render for {target}")
 
+    def test_kured_gates_reboots_on_etcd_apiserver_and_piraeus_alerts(self):
+        docs = yq_docs(ROOT / "k8s/bootstrap/kured/daemonset.yaml")
+        ds = next(d for d in docs if d.get("kind") == "DaemonSet")
+        cmd = set(ds["spec"]["template"]["spec"]["containers"][0]["command"])
+        for required_flag in (
+            "--reboot-sentinel=/proc/1/root/run/reboot-required",
+            "--concurrency=1",
+            "--prometheus-url=http://prometheus-stack-prometheus.monitoring.svc.cluster.local:9090",
+            "--alert-filter-match-only",
+            "--alert-filter-regexp=^(etcd|Etcd|KubeAPIServer|Piraeus|Linstor).*",
+            "--alert-firing-only",
+        ):
+            self.assertIn(required_flag, cmd)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -20,6 +20,14 @@ one-time boot/power, and separately authorized RAID0 storage workflows. Use the
 explicit `idrac-inventory.yml`; these operations are separate from the router
 runbook below. Ordinary enrollment/settings/boot runs never create arrays.
 
+## Kubernetes Bare-Metal Nodes (Leap Micro 6.2)
+
+[KUBERNETES.md](KUBERNETES.md) covers Day-2 operations for the eight openSUSE
+Leap Micro 6.2 + upstream `kubeadm` cluster hosts (`kcp01`–`kcp03`,
+`kew01`–`kew03`, `kssd01`, `khdd01`), host-native OpenZFS / LVM-thin storage,
+transactional Btrfs rollbacks, `etcd` GCS backups, rolling upgrades, and elastic
+worker maintenance. Always pass `-i k8s-inventory.yml` explicitly.
+
 ## Arista switch management and bootstrap
 
 `switch-inventory.yml` is separate from the router inventory. Its

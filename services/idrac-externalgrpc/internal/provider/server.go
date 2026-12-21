@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -33,10 +34,11 @@ const (
 )
 
 type groupRecord struct {
-	cfg        ElasticNodeConfig
-	state      GroupState
-	targetSize int32
-	lastErr    string
+	cfg           ElasticNodeConfig
+	state         GroupState
+	targetSize    int32
+	lastErr       string
+	lastPowerOnAt time.Time
 }
 
 type metricKey struct {
@@ -49,17 +51,19 @@ type metricKey struct {
 type Server struct {
 	protos.UnimplementedCloudProviderServer
 
-	cfg   *Config
-	power redfish.PowerController
-	nodes k8s.NodeClient
-	creds CredentialProvider
-	log   *slog.Logger
+	cfg          *Config
+	power        redfish.PowerController
+	nodes        k8s.NodeClient
+	creds        CredentialProvider
+	log          *slog.Logger
+	powerOnGrace time.Duration
 
 	mu          sync.Mutex
 	groups      map[string]*groupRecord
 	order       []string
 	metrics     map[metricKey]int64
 	guardAborts map[metricKey]int64
+	bgWg        sync.WaitGroup
 }
 
 func NewServer(cfg *Config, power redfish.PowerController, nodes k8s.NodeClient, creds CredentialProvider, logger *slog.Logger) (*Server, error) {
@@ -70,15 +74,16 @@ func NewServer(cfg *Config, power redfish.PowerController, nodes k8s.NodeClient,
 		logger = slog.Default()
 	}
 	s := &Server{
-		cfg:         cfg,
-		power:       power,
-		nodes:       nodes,
-		creds:       creds,
-		log:         logger,
-		groups:      make(map[string]*groupRecord, len(cfg.Nodes)),
-		order:       make([]string, 0, len(cfg.Nodes)),
-		metrics:     make(map[metricKey]int64),
-		guardAborts: make(map[metricKey]int64),
+		cfg:          cfg,
+		power:        power,
+		nodes:        nodes,
+		creds:        creds,
+		log:          logger,
+		powerOnGrace: 30 * time.Second,
+		groups:       make(map[string]*groupRecord, len(cfg.Nodes)),
+		order:        make([]string, 0, len(cfg.Nodes)),
+		metrics:      make(map[metricKey]int64),
+		guardAborts:  make(map[metricKey]int64),
 	}
 	for _, nc := range cfg.Nodes {
 		s.groups[nc.Name] = &groupRecord{
@@ -226,15 +231,22 @@ func (s *Server) Refresh(ctx context.Context, _ *protos.RefreshRequest) (*protos
 			continue
 		}
 		g.lastErr = ""
+		cleanupStaleNode := false
 		switch {
 		case strings.EqualFold(pwr, "Off"):
-			if g.state != StateProvisioning {
+			inPowerOnGrace := g.state == StateProvisioning && !g.lastPowerOnAt.IsZero() && time.Since(g.lastPowerOnAt) < s.powerOnGrace
+			if !inPowerOnGrace {
 				g.state = StateOff
 				g.targetSize = 0
+				g.lastPowerOnAt = time.Time{}
+				if nodeExists && !nodeStatus.Ready {
+					cleanupStaleNode = true
+				}
 			}
 		case strings.EqualFold(pwr, "On") && nodeExists && nodeStatus.Ready:
 			g.state = StateRunning
 			g.targetSize = 1
+			g.lastPowerOnAt = time.Time{}
 		case strings.EqualFold(pwr, "On"):
 			// Server is powered on and booting or registering kubelet.
 			g.state = StateProvisioning
@@ -242,6 +254,14 @@ func (s *Server) Refresh(ctx context.Context, _ *protos.RefreshRequest) (*protos
 		}
 		s.recordMetricLocked(name, "refresh", "ok")
 		s.mu.Unlock()
+
+		if cleanupStaleNode {
+			if err := s.nodes.DeleteNode(ctx, name); err != nil {
+				s.log.Warn("failed to clean up stale NotReady Node for powered-off elastic host", "node", name, "err", err)
+			} else {
+				s.log.Info("cleaned up stale NotReady Node for powered-off elastic host", "node", name)
+			}
+		}
 	}
 
 	return &protos.RefreshResponse{}, nil
@@ -308,6 +328,7 @@ func (s *Server) NodeGroupIncreaseSize(ctx context.Context, req *protos.NodeGrou
 	g.state = StateProvisioning
 	g.targetSize = 1
 	g.lastErr = ""
+	g.lastPowerOnAt = time.Now()
 	s.recordMetricLocked(id, "power_on", "ok")
 	s.mu.Unlock()
 
@@ -315,8 +336,14 @@ func (s *Server) NodeGroupIncreaseSize(ctx context.Context, req *protos.NodeGrou
 	return &protos.NodeGroupIncreaseSizeResponse{}, nil
 }
 
+// WaitForBackgroundShutdowns blocks until all asynchronous shutdown completion goroutines exit.
+func (s *Server) WaitForBackgroundShutdowns() {
+	s.bgWg.Wait()
+}
+
 // NodeGroupDeleteNodes verifies the node is cordoned & drained, issues Redfish GracefulShutdown
-// (never ForceOff), polls until PowerState == "Off", and deletes the Kubernetes Node object.
+// (never ForceOff), and completes the PowerState == "Off" poll + Kubernetes Node deletion
+// asynchronously so cluster-autoscaler's 10s externalgrpc RPC deadline is never exceeded.
 func (s *Server) NodeGroupDeleteNodes(ctx context.Context, req *protos.NodeGroupDeleteNodesRequest) (*protos.NodeGroupDeleteNodesResponse, error) {
 	id := req.GetId()
 	if len(req.GetNodes()) == 0 {
@@ -334,6 +361,10 @@ func (s *Server) NodeGroupDeleteNodes(ctx context.Context, req *protos.NodeGroup
 			s.mu.Unlock()
 			return nil, status.Errorf(codes.InvalidArgument, "node %q (%s) does not belong to node group %q", n.GetName(), n.GetProviderID(), id)
 		}
+	}
+	if g.state == StateDeleting {
+		s.mu.Unlock()
+		return &protos.NodeGroupDeleteNodesResponse{}, nil
 	}
 	prevState := g.state
 	prevTarget := g.targetSize
@@ -362,10 +393,8 @@ func (s *Server) NodeGroupDeleteNodes(ctx context.Context, req *protos.NodeGroup
 		return nil, status.Errorf(codes.Internal, "load iDRAC credentials for %s: %v", id, err)
 	}
 
-	shutdownCtx, cancel := context.WithTimeout(ctx, s.cfg.ShutdownTimeout)
-	defer cancel()
-
-	if err := s.power.GracefulShutdownAndWait(shutdownCtx, target); err != nil {
+	alreadyOff, err := s.power.InitiateGracefulShutdown(ctx, target)
+	if err != nil {
 		rollback(err)
 		if errors.Is(err, redfish.ErrActiveJobs) || errors.Is(err, redfish.ErrBootOverrideArmed) {
 			return nil, status.Errorf(codes.FailedPrecondition, "shutdown blocked for %s: %v", id, err)
@@ -373,20 +402,66 @@ func (s *Server) NodeGroupDeleteNodes(ctx context.Context, req *protos.NodeGroup
 		return nil, status.Errorf(codes.Internal, "graceful shutdown failed for %s: %v", id, err)
 	}
 
-	if err := s.nodes.DeleteNode(ctx, id); err != nil {
-		rollback(err)
-		return nil, status.Errorf(codes.Internal, "delete Kubernetes Node %s after power-off: %v", id, err)
+	if alreadyOff {
+		if err := s.nodes.DeleteNode(ctx, id); err != nil {
+			rollback(err)
+			return nil, status.Errorf(codes.Internal, "delete Kubernetes Node %s after power-off: %v", id, err)
+		}
+		s.mu.Lock()
+		g = s.groups[id]
+		g.state = StateOff
+		g.targetSize = 0
+		g.lastErr = ""
+		g.lastPowerOnAt = time.Time{}
+		s.recordMetricLocked(id, "shutdown", "ok")
+		s.mu.Unlock()
+		s.log.Info("deleted Kubernetes Node for already-off elastic host", "node", id, "rack_u", cfg.RackU)
+		return &protos.NodeGroupDeleteNodesResponse{}, nil
 	}
 
 	s.mu.Lock()
 	g = s.groups[id]
-	g.state = StateOff
+	g.state = StateDeleting
 	g.targetSize = 0
 	g.lastErr = ""
-	s.recordMetricLocked(id, "shutdown", "ok")
+	g.lastPowerOnAt = time.Time{}
 	s.mu.Unlock()
 
-	s.log.Info("gracefully shut down and deleted Kubernetes Node", "node", id, "rack_u", cfg.RackU)
+	s.log.Info("initiated Redfish GracefulShutdown; awaiting PowerState=Off asynchronously", "node", id, "rack_u", cfg.RackU)
+
+	s.bgWg.Add(1)
+	go func() {
+		defer s.bgWg.Done()
+		bgCtx, cancel := context.WithTimeout(context.Background(), s.cfg.ShutdownTimeout)
+		defer cancel()
+
+		if err := s.power.WaitForPowerOff(bgCtx, target); err != nil {
+			s.log.Error("asynchronous graceful shutdown wait failed", "node", id, "err", err)
+			s.mu.Lock()
+			s.groups[id].lastErr = err.Error()
+			s.recordMetricLocked(id, "shutdown", "error")
+			s.mu.Unlock()
+			return
+		}
+		if err := s.nodes.DeleteNode(bgCtx, id); err != nil {
+			s.log.Error("delete Kubernetes Node failed after PowerState=Off", "node", id, "err", err)
+			s.mu.Lock()
+			s.groups[id].lastErr = err.Error()
+			s.recordMetricLocked(id, "shutdown", "error")
+			s.mu.Unlock()
+			return
+		}
+		s.mu.Lock()
+		g := s.groups[id]
+		g.state = StateOff
+		g.targetSize = 0
+		g.lastErr = ""
+		g.lastPowerOnAt = time.Time{}
+		s.recordMetricLocked(id, "shutdown", "ok")
+		s.mu.Unlock()
+		s.log.Info("gracefully shut down and deleted Kubernetes Node", "node", id, "rack_u", cfg.RackU)
+	}()
+
 	return &protos.NodeGroupDeleteNodesResponse{}, nil
 }
 

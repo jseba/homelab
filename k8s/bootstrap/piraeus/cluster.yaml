@@ -42,6 +42,22 @@ spec:
         zPool: k8s-ssd-01/linstor
 ---
 apiVersion: piraeus.io/v1
+kind: LinstorSatelliteConfiguration
+metadata:
+  name: elastic-diskless
+spec:
+  nodeSelector:
+    k8s.jseba.dev/elastic: "true"
+  # Elastic workers power off when idle while retaining their VLAN 240 storage
+  # interface registration. Shortening AutoEvictAfterTime to 2 minutes ensures
+  # LINSTOR promptly migrates any stray quorum tiebreaker off a powered-off
+  # elastic node onto an always-on host without blocking on-demand diskless
+  # MakeRscAvail attachments when the elastic worker is awake.
+  properties:
+    - name: DrbdOptions/AutoEvictAfterTime
+      value: "2"
+---
+apiVersion: piraeus.io/v1
 kind: LinstorCluster
 metadata:
   name: linstorcluster
@@ -65,3 +81,35 @@ spec:
   properties:
     - name: TcpPortAutoRange
       value: 7000-7099
+  # Defense in depth:
+  # 1. Ensure linstor-csi-node tolerates Cluster Autoscaler's scale-down taint so
+  #    kubelet can always call CSI NodeUnpublishVolume / NodeUnstageVolume while
+  #    draining stateful pods from an elastic worker.
+  # 2. Bound csi-attacher retry/resync intervals so volumes scheduled onto a freshly
+  #    booted elastic node attach promptly once linstor-satellite comes Online.
+  patches:
+    - target:
+        kind: DaemonSet
+        name: linstor-csi-node
+      patch: |
+        apiVersion: apps/v1
+        kind: DaemonSet
+        metadata:
+          name: linstor-csi-node
+        spec:
+          template:
+            spec:
+              tolerations:
+                - key: ToBeDeletedByClusterAutoscaler
+                  operator: Exists
+                  effect: NoSchedule
+    - target:
+        kind: Deployment
+        name: linstor-csi-controller
+      patch: |
+        - op: add
+          path: /spec/template/spec/containers/1/args/-
+          value: --retry-interval-max=15s
+        - op: add
+          path: /spec/template/spec/containers/1/args/-
+          value: --resync=1m

@@ -90,13 +90,19 @@ spec:
             - /usr/bin/kured
             - --ds-name=kured
             - --ds-namespace=kured
-            - --reboot-sentinel=/var/run/reboot-required
+            # Leap Micro 6.2 writes /run/reboot-required (with /var/run -> ../run);
+            # read via /proc/1/root (hostPID: true) so kured needs no hostPath volume.
+            - --reboot-sentinel=/proc/1/root/run/reboot-required
             - --period=5m
             - --start-time=03:00
             - --end-time=05:00
             - --time-zone=UTC
             - --concurrency=1
             - --drain-grace-period=120
+            - --prometheus-url=http://prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
+            - --alert-filter-match-only
+            - --alert-filter-regexp=^(etcd|Etcd|KubeAPIServer|Piraeus|Linstor).*
+            - --alert-firing-only
           env:
             - name: KURED_NODE_ID
               valueFrom:

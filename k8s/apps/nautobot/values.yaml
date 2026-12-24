@@ -28,13 +28,13 @@ networkPolicy:
 
 nautobot:
   image:
-    registry: us-central1-docker.pkg.dev
-    repository: project-1ddac4e9-eb29-4bf1-b5b/kosmos-nautobot/nautobot
-    tag: "3.3.0-kosmos.1"
-    digest: sha256:1143518cd95bc7c03be575f333b3c55cf737e397812222959b811b7f1592c830
+    registry: 530259686333.dkr.ecr.us-west-2.amazonaws.com
+    repository: sebalabs/nautobot
+    tag: "3.3.0-sebalabs.1"
+    digest: sha256:c70f18deec797a8b9ee117118a075475141b0660eae72d36055fa92255480bc5
     pullPolicy: IfNotPresent
     pullSecrets:
-      - nautobot-gar-pull
+      - nautobot-ecr-pull
 
   replicaCount: 1
   revisionHistoryLimit: 3

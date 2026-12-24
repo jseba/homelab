@@ -513,7 +513,7 @@ spec:
     spec:
       serviceAccountName: nautobot
       imagePullSecrets:
-        - name: nautobot-gar-pull
+        - name: nautobot-ecr-pull
       affinity:
         podAffinity:
         podAntiAffinity:
@@ -536,7 +536,7 @@ spec:
       containers:
         - name: nautobot-celery
           tty: true
-          image: us-central1-docker.pkg.dev/project-1ddac4e9-eb29-4bf1-b5b/kosmos-nautobot/nautobot@sha256:1143518cd95bc7c03be575f333b3c55cf737e397812222959b811b7f1592c830
+          image: 530259686333.dkr.ecr.us-west-2.amazonaws.com/sebalabs/nautobot@sha256:c70f18deec797a8b9ee117118a075475141b0660eae72d36055fa92255480bc5
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
@@ -669,7 +669,7 @@ spec:
     spec:
       serviceAccountName: nautobot
       imagePullSecrets:
-        - name: nautobot-gar-pull
+        - name: nautobot-ecr-pull
       affinity:
         podAffinity:
         podAntiAffinity:
@@ -692,7 +692,7 @@ spec:
       containers:
         - name: nautobot-celery
           tty: true
-          image: us-central1-docker.pkg.dev/project-1ddac4e9-eb29-4bf1-b5b/kosmos-nautobot/nautobot@sha256:1143518cd95bc7c03be575f333b3c55cf737e397812222959b811b7f1592c830
+          image: 530259686333.dkr.ecr.us-west-2.amazonaws.com/sebalabs/nautobot@sha256:c70f18deec797a8b9ee117118a075475141b0660eae72d36055fa92255480bc5
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
@@ -850,7 +850,7 @@ spec:
     spec:
       serviceAccountName: nautobot
       imagePullSecrets:
-        - name: nautobot-gar-pull
+        - name: nautobot-ecr-pull
       affinity:
         podAffinity:
         podAntiAffinity:
@@ -872,7 +872,7 @@ spec:
       initContainers:
         # This init container will run post_upgrade which initializes/upgrades the DB as well as collects static files
         - name: nautobot-init
-          image: us-central1-docker.pkg.dev/project-1ddac4e9-eb29-4bf1-b5b/kosmos-nautobot/nautobot@sha256:1143518cd95bc7c03be575f333b3c55cf737e397812222959b811b7f1592c830
+          image: 530259686333.dkr.ecr.us-west-2.amazonaws.com/sebalabs/nautobot@sha256:c70f18deec797a8b9ee117118a075475141b0660eae72d36055fa92255480bc5
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
@@ -946,7 +946,7 @@ spec:
       containers:
         - name: nautobot
           tty: true
-          image: us-central1-docker.pkg.dev/project-1ddac4e9-eb29-4bf1-b5b/kosmos-nautobot/nautobot@sha256:1143518cd95bc7c03be575f333b3c55cf737e397812222959b811b7f1592c830
+          image: 530259686333.dkr.ecr.us-west-2.amazonaws.com/sebalabs/nautobot@sha256:c70f18deec797a8b9ee117118a075475141b0660eae72d36055fa92255480bc5
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false

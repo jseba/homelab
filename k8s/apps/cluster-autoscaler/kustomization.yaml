@@ -4,7 +4,7 @@ kind: Kustomization
 resources:
   - namespace.yaml
   - secrets.yaml
-  - gar-pull-secret.yaml
+  - ecr-pull-secret.yaml
   - rbac.yaml
   - provider-config.yaml
   - provider-deployment.yaml

@@ -21,7 +21,7 @@ spec:
     spec:
       serviceAccountName: idrac-externalgrpc
       imagePullSecrets:
-        - name: cluster-autoscaler-gar-pull
+        - name: cluster-autoscaler-ecr-pull
       # Pin onto always-on converged control planes so the autoscaler provider never runs
       # on an elastic worker that it can power off.
       nodeSelector:
@@ -35,7 +35,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: idrac-externalgrpc
-          image: us-central1-docker.pkg.dev/project-1ddac4e9-eb29-4bf1-b5b/kosmos-gitops/idrac-externalgrpc:0.1.1@sha256:85d3c834cd05379c2935192d68d1151c636c689eee7a93d879a3ccc1565537fb
+          image: 530259686333.dkr.ecr.us-west-2.amazonaws.com/sebalabs/cluster-autoscaler:0.1.1@sha256:85d3c834cd05379c2935192d68d1151c636c689eee7a93d879a3ccc1565537fb
           imagePullPolicy: IfNotPresent
           args:
             - --config=/etc/idrac-externalgrpc/config.yaml

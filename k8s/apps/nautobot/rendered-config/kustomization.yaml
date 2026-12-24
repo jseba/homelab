@@ -2,7 +2,7 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - secret-store.yaml
-  - gar-pull-secret.yaml
+  - ecr-pull-secret.yaml
   - secret-key.yaml
   - oidc-secret.yaml
   - backup-adc.yaml

@@ -67,8 +67,12 @@ spec:
                   fieldPath: metadata.namespace
             - name: TUF_ROOT
               value: /tmp/.sigstore
-            - name: GOOGLE_APPLICATION_CREDENTIALS
-              value: /var/run/secrets/google-wif/credential-configuration.json
+            - name: AWS_REGION
+              value: us-west-2
+            - name: AWS_ROLE_ARN
+              value: arn:aws:iam::530259686333:role/sebalabs-k8s-flux-source-controller
+            - name: AWS_WEB_IDENTITY_TOKEN_FILE
+              value: /var/run/secrets/aws/token
           ports:
             - name: http
               containerPort: 9090
@@ -105,25 +109,19 @@ spec:
               mountPath: /data
             - name: tmp
               mountPath: /tmp
-            - name: google-wif
-              mountPath: /var/run/secrets/google-wif
-              readOnly: true
-            - name: google-token
-              mountPath: /var/run/secrets/google
+            - name: aws-token
+              mountPath: /var/run/secrets/aws
               readOnly: true
       volumes:
         - name: data
           emptyDir: {}
         - name: tmp
           emptyDir: {}
-        - name: google-wif
-          configMap:
-            name: flux-gcp-wif
-        - name: google-token
+        - name: aws-token
           projected:
             sources:
               - serviceAccountToken:
-                  audience: //iam.googleapis.com/projects/194267936710/locations/global/workloadIdentityPools/kosmos-a/providers/kubernetes
+                  audience: sts.amazonaws.com
                   expirationSeconds: 3600
                   path: token
 ---

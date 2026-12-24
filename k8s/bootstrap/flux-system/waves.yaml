@@ -42,34 +42,6 @@ spec:
       kind: Deployment
       name: cert-manager-cainjector
       namespace: cert-manager
-    - apiVersion: apps/v1
-      kind: Deployment
-      name: google-cas-issuer
-      namespace: cert-manager
----
-apiVersion: kustomize.toolkit.fluxcd.io/v1
-kind: Kustomization
-metadata:
-  name: bootstrap-trust-manager
-  namespace: flux-system
-spec:
-  interval: 5m
-  retryInterval: 1m
-  timeout: 5m
-  prune: true
-  wait: true
-  force: false
-  dependsOn:
-    - name: bootstrap-secrets-tls-operators
-  sourceRef:
-    kind: OCIRepository
-    name: homelab-manifests
-  path: ./k8s/bootstrap/waves/wave1-trust-manager
-  healthChecks:
-    - apiVersion: apps/v1
-      kind: Deployment
-      name: trust-manager
-      namespace: trust-manager
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
@@ -84,7 +56,7 @@ spec:
   wait: true
   force: false
   dependsOn:
-    - name: bootstrap-trust-manager
+    - name: bootstrap-secrets-tls-operators
   sourceRef:
     kind: OCIRepository
     name: homelab-manifests
@@ -92,11 +64,11 @@ spec:
   healthChecks:
     - apiVersion: external-secrets.io/v1
       kind: SecretStore
-      name: eso-gcpsm
+      name: eso-aws
       namespace: openbao
     - apiVersion: external-secrets.io/v1
       kind: SecretStore
-      name: eso-gcpsm
+      name: eso-aws
       namespace: piraeus-datastore
     - apiVersion: external-secrets.io/v1
       kind: ExternalSecret
@@ -106,13 +78,13 @@ spec:
       kind: ExternalSecret
       name: linstor-satellite-internal-tls
       namespace: piraeus-datastore
-    - apiVersion: cas-issuer.jetstack.io/v1beta1
-      kind: GoogleCASIssuer
-      name: openbao-cas
+    - apiVersion: cert-manager.io/v1
+      kind: Issuer
+      name: openbao-lets-encrypt
       namespace: openbao
     - apiVersion: cert-manager.io/v1
       kind: Certificate
-      name: openbao-cas
+      name: openbao-tls
       namespace: openbao
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1

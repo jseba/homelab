@@ -7,7 +7,7 @@ metadata:
 spec:
   project: core-services
   source:
-    repoURL: oci://us-central1-docker.pkg.dev/project-1ddac4e9-eb29-4bf1-b5b/kosmos-gitops/homelab-manifests
+    repoURL: oci://530259686333.dkr.ecr.us-west-2.amazonaws.com/sebalabs/gitops-manifests
     targetRevision: main
     path: k8s/apps/logging
   destination:
@@ -29,7 +29,7 @@ metadata:
 spec:
   project: core-services
   source:
-    repoURL: oci://us-central1-docker.pkg.dev/project-1ddac4e9-eb29-4bf1-b5b/kosmos-gitops/homelab-manifests
+    repoURL: oci://530259686333.dkr.ecr.us-west-2.amazonaws.com/sebalabs/gitops-manifests
     targetRevision: main
     path: k8s/apps/monitoring
   destination:
@@ -51,7 +51,7 @@ metadata:
 spec:
   project: core-services
   source:
-    repoURL: oci://us-central1-docker.pkg.dev/project-1ddac4e9-eb29-4bf1-b5b/kosmos-gitops/homelab-manifests
+    repoURL: oci://530259686333.dkr.ecr.us-west-2.amazonaws.com/sebalabs/gitops-manifests
     targetRevision: main
     path: k8s/apps/authentik
   destination:
@@ -73,7 +73,7 @@ metadata:
 spec:
   project: core-services
   source:
-    repoURL: oci://us-central1-docker.pkg.dev/project-1ddac4e9-eb29-4bf1-b5b/kosmos-gitops/homelab-manifests
+    repoURL: oci://530259686333.dkr.ecr.us-west-2.amazonaws.com/sebalabs/gitops-manifests
     targetRevision: main
     path: k8s/apps/nautobot
   destination:
@@ -95,7 +95,7 @@ metadata:
 spec:
   project: core-services
   source:
-    repoURL: oci://us-central1-docker.pkg.dev/project-1ddac4e9-eb29-4bf1-b5b/kosmos-gitops/homelab-manifests
+    repoURL: oci://530259686333.dkr.ecr.us-west-2.amazonaws.com/sebalabs/gitops-manifests
     targetRevision: main
     path: k8s/apps/seaweedfs
   destination:
@@ -117,7 +117,7 @@ metadata:
 spec:
   project: core-services
   source:
-    repoURL: oci://us-central1-docker.pkg.dev/project-1ddac4e9-eb29-4bf1-b5b/kosmos-gitops/homelab-manifests
+    repoURL: oci://530259686333.dkr.ecr.us-west-2.amazonaws.com/sebalabs/gitops-manifests
     targetRevision: main
     path: k8s/apps/cluster-autoscaler
   destination:

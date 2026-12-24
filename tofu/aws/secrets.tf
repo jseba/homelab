@@ -48,6 +48,14 @@ locals {
   }
 
   eso_roles = {
+    openbao = {
+      role_name = "sebalabs-k8s-eso-openbao"
+      subject   = local.k8s_subjects.openbao_eso
+      secrets = [
+        "acme_account_staging",
+        "acme_account_prod",
+      ]
+    }
     piraeus = {
       role_name = "sebalabs-k8s-eso-piraeus"
       subject   = local.k8s_subjects.piraeus_eso

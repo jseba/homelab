@@ -3,6 +3,7 @@ locals {
 
   k8s_subjects = {
     openbao                = "system:serviceaccount:openbao:openbao"
+    openbao_eso            = "system:serviceaccount:openbao:eso-aws"
     piraeus_eso            = "system:serviceaccount:piraeus-datastore:eso-aws"
     cert_manager           = "system:serviceaccount:cert-manager:cert-manager"
     pilot_external_dns     = "system:serviceaccount:workload-gateway:pilot-external-dns"

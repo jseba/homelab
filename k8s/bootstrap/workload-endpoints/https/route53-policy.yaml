@@ -1,0 +1,137 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: sebalabs-acme-route53-issuers
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [cert-manager.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [issuers, clusterissuers]
+  variables:
+    - name: route53Solvers
+      expression: >-
+        has(object.spec.acme) && has(object.spec.acme.solvers)
+          ? object.spec.acme.solvers.filter(solver, has(solver.dns01) && has(solver.dns01.route53))
+          : []
+    - name: issuerKey
+      expression: "request.namespace + '/' + object.metadata.name"
+    - name: approvedHostname
+      expression: >-
+        {
+          'openbao/openbao-lets-encrypt-staging': 'openbao.apps.jseba.dev',
+          'openbao/openbao-lets-encrypt': 'openbao.apps.jseba.dev',
+          'workload-gateway/pilot-lets-encrypt-staging': 'pilot.apps.jseba.dev',
+          'workload-gateway/pilot-lets-encrypt': 'pilot.apps.jseba.dev',
+          'workload-gateway/grafana-lets-encrypt-staging': 'grafana.apps.jseba.dev',
+          'workload-gateway/grafana-lets-encrypt': 'grafana.apps.jseba.dev',
+          'workload-gateway/authentik-lets-encrypt-staging': 'sso.jseba-auth.dev',
+          'workload-gateway/authentik-lets-encrypt': 'sso.jseba-auth.dev',
+          'workload-gateway/nautobot-lets-encrypt-staging': 'nautobot.apps.jseba.dev',
+          'workload-gateway/nautobot-lets-encrypt': 'nautobot.apps.jseba.dev',
+          'workload-gateway/public-pilot-lets-encrypt-staging': 'public-pilot.apps.jseba.dev',
+          'workload-gateway/public-pilot-lets-encrypt': 'public-pilot.apps.jseba.dev'
+        }[?variables.issuerKey]
+  validations:
+    - expression: >-
+        variables.route53Solvers.size() == 0 ||
+        (request.resource.resource == 'issuers' && (request.namespace == 'workload-gateway' || request.namespace == 'openbao'))
+      message: Route 53 solvers require a namespaced Issuer in workload-gateway or openbao.
+    - expression: >-
+        variables.route53Solvers.all(solver,
+          solver.dns01.route53.region == 'us-west-2' &&
+          has(solver.dns01.route53.hostedZoneID) &&
+          solver.dns01.route53.hostedZoneID == 'Z007954423FUHXI9D1JD9')
+      message: Route 53 solvers must target us-west-2 and hostedZoneID Z007954423FUHXI9D1JD9.
+    - expression: >-
+        variables.route53Solvers.all(solver,
+          variables.approvedHostname.hasValue() &&
+          has(solver.selector) && has(solver.selector.dnsNames) &&
+          solver.selector.dnsNames == [variables.approvedHostname.value()] &&
+          (!has(solver.selector.dnsZones) || solver.selector.dnsZones.size() == 0))
+      message: Each Route 53 solver must select exactly the approved hostname for its Issuer and leave dnsZones empty.
+    - expression: >-
+        variables.route53Solvers.all(solver,
+          variables.approvedHostname.orValue('') != 'sso.jseba-auth.dev' ||
+          (has(solver.dns01.cnameStrategy) && solver.dns01.cnameStrategy == 'Follow'))
+      message: Route 53 solvers for sso.jseba-auth.dev must set cnameStrategy to Follow.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: sebalabs-acme-route53-issuers
+spec:
+  policyName: sebalabs-acme-route53-issuers
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: sebalabs-acme-route53-challenges
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [acme.cert-manager.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [challenges]
+  matchConditions:
+    - name: route53-solver
+      expression: has(object.spec.solver.dns01) && has(object.spec.solver.dns01.route53)
+  variables:
+    - name: dns01
+      expression: object.spec.solver.dns01
+    - name: issuerRef
+      expression: object.spec.issuerRef
+    - name: issuerKey
+      expression: "request.namespace + '/' + variables.issuerRef.name"
+    - name: approvedHostname
+      expression: >-
+        {
+          'openbao/openbao-lets-encrypt-staging': 'openbao.apps.jseba.dev',
+          'openbao/openbao-lets-encrypt': 'openbao.apps.jseba.dev',
+          'workload-gateway/pilot-lets-encrypt-staging': 'pilot.apps.jseba.dev',
+          'workload-gateway/pilot-lets-encrypt': 'pilot.apps.jseba.dev',
+          'workload-gateway/grafana-lets-encrypt-staging': 'grafana.apps.jseba.dev',
+          'workload-gateway/grafana-lets-encrypt': 'grafana.apps.jseba.dev',
+          'workload-gateway/authentik-lets-encrypt-staging': 'sso.jseba-auth.dev',
+          'workload-gateway/authentik-lets-encrypt': 'sso.jseba-auth.dev',
+          'workload-gateway/nautobot-lets-encrypt-staging': 'nautobot.apps.jseba.dev',
+          'workload-gateway/nautobot-lets-encrypt': 'nautobot.apps.jseba.dev',
+          'workload-gateway/public-pilot-lets-encrypt-staging': 'public-pilot.apps.jseba.dev',
+          'workload-gateway/public-pilot-lets-encrypt': 'public-pilot.apps.jseba.dev'
+        }[?variables.issuerKey]
+  validations:
+    - expression: >-
+        (request.namespace == 'workload-gateway' || request.namespace == 'openbao') &&
+        (request.userInfo.username == 'system:serviceaccount:cert-manager:cert-manager' ||
+         (request.operation == 'UPDATE' && oldObject.spec == object.spec))
+      message: Route 53 Challenges require workload-gateway or openbao and may only be created or modified by cert-manager.
+    - expression: >-
+        has(variables.issuerRef.kind) && variables.issuerRef.kind == 'Issuer' &&
+        (!has(object.spec.wildcard) || !object.spec.wildcard)
+      message: Route 53 Challenges must reference a namespaced Issuer and request a non-wildcard name.
+    - expression: >-
+        variables.dns01.route53.region == 'us-west-2' &&
+        has(variables.dns01.route53.hostedZoneID) &&
+        variables.dns01.route53.hostedZoneID == 'Z007954423FUHXI9D1JD9'
+      message: Route 53 Challenges must target us-west-2 and hostedZoneID Z007954423FUHXI9D1JD9.
+    - expression: >-
+        variables.approvedHostname.hasValue() &&
+        object.spec.dnsName == variables.approvedHostname.value()
+      message: A Route 53 Challenge must request the approved hostname for its Issuer.
+    - expression: >-
+        variables.approvedHostname.orValue('') != 'sso.jseba-auth.dev' ||
+        (has(variables.dns01.cnameStrategy) && variables.dns01.cnameStrategy == 'Follow')
+      message: Route 53 Challenges for sso.jseba-auth.dev must set cnameStrategy to Follow.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: sebalabs-acme-route53-challenges
+spec:
+  policyName: sebalabs-acme-route53-challenges
+  validationActions: [Deny]

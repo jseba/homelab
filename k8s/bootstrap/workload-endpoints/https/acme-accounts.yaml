@@ -1,30 +1,36 @@
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: eso-gcpsm
+  name: eso-aws
   namespace: workload-gateway
+  annotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::530259686333:role/sebalabs-k8s-eso-workload-gateway
 automountServiceAccountToken: false
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: eso-gcpsm-token
+  name: eso-aws-token
   namespace: workload-gateway
 rules:
   - apiGroups: [""]
+    resources: ["serviceaccounts"]
+    resourceNames: ["eso-aws"]
+    verbs: ["get"]
+  - apiGroups: [""]
     resources: ["serviceaccounts/token"]
-    resourceNames: ["eso-gcpsm"]
+    resourceNames: ["eso-aws"]
     verbs: ["create"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: eso-gcpsm-token
+  name: eso-aws-token
   namespace: workload-gateway
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: eso-gcpsm-token
+  name: eso-aws-token
 subjects:
   - kind: ServiceAccount
     name: external-secrets
@@ -33,19 +39,17 @@ subjects:
 apiVersion: external-secrets.io/v1
 kind: SecretStore
 metadata:
-  name: eso-gcpsm
+  name: eso-aws
   namespace: workload-gateway
 spec:
   provider:
-    gcpsm:
-      projectID: project-1ddac4e9-eb29-4bf1-b5b
+    aws:
+      service: SecretsManager
+      region: us-west-2
       auth:
-        workloadIdentityFederation:
-          audience: //iam.googleapis.com/projects/194267936710/locations/global/workloadIdentityPools/kosmos-a/providers/kubernetes
+        jwt:
           serviceAccountRef:
-            name: eso-gcpsm
-            audiences:
-              - //iam.googleapis.com/projects/194267936710/locations/global/workloadIdentityPools/kosmos-a/providers/kubernetes
+            name: eso-aws
 ---
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
@@ -57,7 +61,7 @@ spec:
   refreshInterval: 1h
   secretStoreRef:
     kind: SecretStore
-    name: eso-gcpsm
+    name: eso-aws
   target:
     name: pilot-lets-encrypt-staging-account
     creationPolicy: Orphan
@@ -65,9 +69,9 @@ spec:
   data:
     - secretKey: tls.key
       remoteRef:
-        key: kosmos-a-acme-account-staging
+        key: sebalabs/k8s/acme-account-staging
         property: tls.key
-        version: active
+        version: AWSCURRENT
         decodingStrategy: None
 ---
 apiVersion: external-secrets.io/v1
@@ -80,7 +84,7 @@ spec:
   refreshInterval: 1h
   secretStoreRef:
     kind: SecretStore
-    name: eso-gcpsm
+    name: eso-aws
   target:
     name: pilot-lets-encrypt-account
     creationPolicy: Orphan
@@ -88,7 +92,7 @@ spec:
   data:
     - secretKey: tls.key
       remoteRef:
-        key: kosmos-a-acme-account-prod
+        key: sebalabs/k8s/acme-account-prod
         property: tls.key
-        version: active
+        version: AWSCURRENT
         decodingStrategy: None

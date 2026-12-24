@@ -1,4 +1,4 @@
-# Scoped Layer-1 AppProject reconciled by Argo CD from the GAR OCI artifact.
+# Scoped Layer-1 AppProject reconciled by Argo CD from the AWS ECR OCI artifact.
 # Every Layer-0 Flux-owned namespace is explicitly denied to prevent circular self-management (LAB-58).
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
@@ -6,9 +6,9 @@ metadata:
   name: core-services
   namespace: argocd
 spec:
-  description: Layer-1 platform and application workloads from GAR OCI (Layer-0 namespaces explicitly denied)
+  description: Layer-1 platform and application workloads from AWS ECR OCI (Layer-0 namespaces explicitly denied)
   sourceRepos:
-    - oci://us-central1-docker.pkg.dev/project-1ddac4e9-eb29-4bf1-b5b/kosmos-gitops/homelab-manifests
+    - oci://530259686333.dkr.ecr.us-west-2.amazonaws.com/sebalabs/gitops-manifests
   sourceNamespaces:
     - argocd
   destinations:

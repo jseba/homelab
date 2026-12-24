@@ -1,4 +1,4 @@
-"""Validate Flux keyless GCP WIF OCIRepository, Wave 1-4 DAG acyclicity, and Layer-0/Layer-1 isolation."""
+"""Validate Flux keyless AWS IRSA OCIRepository, Cosign verification, Wave 1-4 DAG acyclicity, and Layer-0/Layer-1 isolation."""
 from __future__ import annotations
 
 import json
@@ -11,15 +11,14 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 FLUX_DIR = ROOT / "k8s/bootstrap/flux-system"
 ARGOCD_DIR = ROOT / "k8s/bootstrap/argocd"
-TOFU_GCP = ROOT / "tofu/gcp"
+TOFU_AWS = ROOT / "tofu/aws"
 
-EXPECTED_WIF_AUDIENCE = (
-    "//iam.googleapis.com/projects/194267936710/"
-    "locations/global/workloadIdentityPools/kosmos-a/providers/kubernetes"
-)
 EXPECTED_OCI_URL = (
-    "oci://us-central1-docker.pkg.dev/project-1ddac4e9-eb29-4bf1-b5b/"
-    "kosmos-gitops/homelab-manifests"
+    "oci://530259686333.dkr.ecr.us-west-2.amazonaws.com/"
+    "sebalabs/gitops-manifests"
+)
+EXPECTED_FLUX_ROLE_ARN = (
+    "arn:aws:iam::530259686333:role/sebalabs-k8s-flux-source-controller"
 )
 LAYER0_NAMESPACES = {
     "flux-system",
@@ -29,7 +28,6 @@ LAYER0_NAMESPACES = {
     "openbao-admin",
     "external-secrets",
     "cert-manager",
-    "trust-manager",
     "piraeus-datastore",
     "cluster-secrets",
     "workload-gateway",
@@ -51,20 +49,20 @@ def yq_docs(path: Path) -> list[dict]:
 
 
 class FluxBootstrapDagAndBoundaryTests(unittest.TestCase):
-    def test_tofu_gcp_federates_flux_source_controller_readonly_on_kosmos_gitops(self):
-        fed_text = (TOFU_GCP / "federation.tf").read_text(encoding="utf-8")
+    def test_tofu_aws_federates_flux_source_controller_readonly_on_gitops_manifests(self):
+        oidc_text = (TOFU_AWS / "oidc.tf").read_text(encoding="utf-8")
         self.assertIn(
             'flux_source_controller = "system:serviceaccount:flux-system:source-controller"',
-            fed_text,
+            oidc_text,
         )
-        self.assertIn("local.subjects.flux_source_controller,", fed_text)
 
-        oci_text = (TOFU_GCP / "gitops-oci.tf").read_text(encoding="utf-8")
-        self.assertIn('resource "google_artifact_registry_repository_iam_member" "gitops_flux_source_controller_reader"', oci_text)
-        self.assertIn('role       = "roles/artifactregistry.reader"', oci_text)
-        self.assertIn("member     = local.principals.flux_source_controller", oci_text)
+        ecr_text = (TOFU_AWS / "ecr.tf").read_text(encoding="utf-8")
+        self.assertIn('name               = "sebalabs-k8s-flux-source-controller"', ecr_text)
+        self.assertIn("local.k8s_subjects.flux_source_controller", ecr_text)
+        self.assertIn('"ecr:BatchGetImage"', ecr_text)
+        self.assertIn('"ecr:GetDownloadUrlForLayer"', ecr_text)
 
-    def test_flux_controllers_are_minimal_digest_pinned_hardened_and_wif_wired(self):
+    def test_flux_controllers_are_minimal_digest_pinned_hardened_and_irsa_wired(self):
         docs = yq_docs(FLUX_DIR / "controllers.yaml")
         deployments = {d["metadata"]["name"]: d for d in docs if d.get("kind") == "Deployment"}
         self.assertEqual(set(deployments.keys()), {"source-controller", "kustomize-controller"})
@@ -85,23 +83,17 @@ class FluxBootstrapDagAndBoundaryTests(unittest.TestCase):
 
         self.assertLessEqual(total_mem_mi, 128, "Flux minimal controllers should stay <= 128Mi requested RAM")
 
-        # source-controller mounts projected GCP WIF token and non-secret credential config matching audience.
+        # source-controller mounts projected AWS STS token and IRSA env vars (zero GCP WIF).
         sc_pod = deployments["source-controller"]["spec"]["template"]["spec"]
         sc_env = {e["name"]: e.get("value") for e in sc_pod["containers"][0]["env"]}
-        self.assertEqual(
-            sc_env["GOOGLE_APPLICATION_CREDENTIALS"],
-            "/var/run/secrets/google-wif/credential-configuration.json",
-        )
+        self.assertEqual(sc_env["AWS_REGION"], "us-west-2")
+        self.assertEqual(sc_env["AWS_ROLE_ARN"], EXPECTED_FLUX_ROLE_ARN)
+        self.assertEqual(sc_env["AWS_WEB_IDENTITY_TOKEN_FILE"], "/var/run/secrets/aws/token")
+        self.assertNotIn("GOOGLE_APPLICATION_CREDENTIALS", sc_env)
         vols = {v["name"]: v for v in sc_pod["volumes"]}
-        token_src = vols["google-token"]["projected"]["sources"][0]["serviceAccountToken"]
-        self.assertEqual(token_src["audience"], EXPECTED_WIF_AUDIENCE)
-
-        wif_cm = yq_docs(FLUX_DIR / "gcp-wif.yaml")[0]
-        wif_cfg = json.loads(wif_cm["data"]["credential-configuration.json"])
-        self.assertEqual(wif_cfg["type"], "external_account")
-        self.assertEqual(wif_cfg["audience"], EXPECTED_WIF_AUDIENCE)
-        self.assertEqual(wif_cfg["credential_source"]["file"], "/var/run/secrets/google/token")
-        self.assertNotIn("service_account_impersonation_url", wif_cfg)
+        token_src = vols["aws-token"]["projected"]["sources"][0]["serviceAccountToken"]
+        self.assertEqual(token_src["audience"], "sts.amazonaws.com")
+        self.assertFalse((FLUX_DIR / "gcp-wif.yaml").exists())
 
     def test_flux_network_policies_default_deny_and_scope_world_egress_to_source_controller(self):
         docs = yq_docs(FLUX_DIR / "network-policy.yaml")
@@ -112,15 +104,15 @@ class FluxBootstrapDagAndBoundaryTests(unittest.TestCase):
         self.assertEqual(nps["flux-default-deny"]["spec"]["ingress"], [])
         self.assertEqual(nps["flux-default-deny"]["spec"]["egress"], [])
 
-        gar_cnp = cnps["flux-source-controller-gar-egress"]
-        self.assertEqual(gar_cnp["spec"]["endpointSelector"]["matchLabels"], {"app": "source-controller"})
-        self.assertEqual(gar_cnp["spec"]["egress"][0]["toEntities"], ["world"])
-        self.assertEqual(gar_cnp["spec"]["egress"][0]["toPorts"][0]["ports"][0]["port"], "443")
+        ecr_cnp = cnps["flux-source-controller-ecr-egress"]
+        self.assertEqual(ecr_cnp["spec"]["endpointSelector"]["matchLabels"], {"app": "source-controller"})
+        self.assertEqual(ecr_cnp["spec"]["egress"][0]["toEntities"], ["world"])
+        self.assertEqual(ecr_cnp["spec"]["egress"][0]["toPorts"][0]["ports"][0]["port"], "443")
 
         api_cnp = cnps["flux-kube-apiserver-egress"]
         self.assertEqual(api_cnp["spec"]["egress"][0]["toEntities"], ["kube-apiserver"])
 
-    def test_oci_repository_uses_pod_level_gcp_provider_without_secret_ref_or_sa_name(self):
+    def test_oci_repository_uses_pod_level_aws_provider_and_keyless_cosign_verification(self):
         docs = yq_docs(FLUX_DIR / "oci-repository.yaml")
         self.assertEqual(len(docs), 1)
         oci = docs[0]
@@ -128,19 +120,29 @@ class FluxBootstrapDagAndBoundaryTests(unittest.TestCase):
         self.assertEqual(oci["kind"], "OCIRepository")
         self.assertEqual(oci["metadata"]["name"], "homelab-manifests")
         spec = oci["spec"]
-        self.assertEqual(spec["provider"], "gcp")
+        self.assertEqual(spec["provider"], "aws")
         self.assertEqual(spec["url"], EXPECTED_OCI_URL)
         self.assertEqual(spec["ref"], {"tag": "main"})
-        # Critical Agent Note: omit secretRef and serviceAccountName when using pod-level WIF.
         self.assertNotIn("secretRef", spec)
         self.assertNotIn("serviceAccountName", spec)
+
+        verify = spec["verify"]
+        self.assertEqual(verify["provider"], "cosign")
+        self.assertEqual(
+            verify["matchOIDCIdentity"],
+            [
+                {
+                    "issuer": "^https://token\\.actions\\.githubusercontent\\.com$",
+                    "subject": "^https://github\\.com/jseba/homelab/\\.github/workflows/publish-gitops-oci\\.yml@refs/heads/main$",
+                }
+            ],
+        )
 
     def test_flux_wave_dag_is_acyclic_ordered_and_scoped_strictly_to_k8s_bootstrap(self):
         docs = yq_docs(FLUX_DIR / "waves.yaml")
         ks = {d["metadata"]["name"]: d for d in docs if d.get("kind") == "Kustomization"}
         expected_order = [
             "bootstrap-secrets-tls-operators",
-            "bootstrap-trust-manager",
             "bootstrap-secrets-tls",
             "bootstrap-piraeus-operator",
             "bootstrap-piraeus",
@@ -150,7 +152,6 @@ class FluxBootstrapDagAndBoundaryTests(unittest.TestCase):
         ]
         self.assertEqual(list(ks.keys()), expected_order)
 
-        # Verify topological DAG acyclicity via Kahn's algorithm and exact linear wave dependencies.
         deps_map: dict[str, list[str]] = {}
         for name, doc in ks.items():
             spec = doc["spec"]
@@ -170,7 +171,6 @@ class FluxBootstrapDagAndBoundaryTests(unittest.TestCase):
                 self.assertIn(dep, ks, f"{name} dependsOn unknown Kustomization {dep}")
             deps_map[name] = deps
 
-        # Verify zero cycles (every node resolves in topological sort).
         resolved: list[str] = []
         remaining = {k: set(v) for k, v in deps_map.items()}
         while remaining:
@@ -184,26 +184,18 @@ class FluxBootstrapDagAndBoundaryTests(unittest.TestCase):
         self.assertEqual(resolved, expected_order)
 
     def test_argocd_handoff_isolates_layer0_namespaces_and_targets_k8s_apps_only(self):
-        # Verify ESO GCRAccessToken + ExternalSecret for Argo CD OCI pull matches WIF audience & GAR URL.
         oci_docs = yq_docs(ARGOCD_DIR / "secrets/repo-oci.yaml")
-        gen = next(d for d in oci_docs if d.get("kind") == "GCRAccessToken")
+        gen = next(d for d in oci_docs if d.get("kind") == "ECRAuthorizationToken")
         es = next(d for d in oci_docs if d.get("kind") == "ExternalSecret")
-        wif = gen["spec"]["auth"]["workloadIdentityFederation"]
-        self.assertEqual(wif["audience"], EXPECTED_WIF_AUDIENCE)
-        self.assertEqual(wif["serviceAccountRef"]["audiences"], [EXPECTED_WIF_AUDIENCE])
-        self.assertEqual(
-            wif["gcpServiceAccountEmail"],
-            "kosmos-argocd-gar-reader@project-1ddac4e9-eb29-4bf1-b5b.iam.gserviceaccount.com",
-        )
+        self.assertEqual(gen["spec"]["region"], "us-west-2")
+        self.assertEqual(gen["spec"]["auth"]["jwt"]["serviceAccountRef"], {"name": "eso-aws"})
         self.assertEqual(es["spec"]["target"]["template"]["data"]["type"], "oci")
         self.assertEqual(es["spec"]["target"]["template"]["data"]["url"], EXPECTED_OCI_URL)
 
-        # Verify default AppProject is locked empty.
         default_proj = yq_docs(ARGOCD_DIR / "projects/default.yaml")[0]
         self.assertEqual(default_proj["spec"]["sourceRepos"], [])
         self.assertEqual(default_proj["spec"]["destinations"], [])
 
-        # Verify core-services AppProject explicitly denies EVERY Layer-0 namespace.
         core_proj = yq_docs(ARGOCD_DIR / "projects/core-services.yaml")[0]
         self.assertEqual(core_proj["spec"]["sourceRepos"], [EXPECTED_OCI_URL])
         dests = core_proj["spec"]["destinations"]
@@ -216,7 +208,6 @@ class FluxBootstrapDagAndBoundaryTests(unittest.TestCase):
             f"core-services AppProject missing explicit denies for: {sorted(LAYER0_NAMESPACES - denied_ns)}",
         )
 
-        # Verify every root Argo CD Application targets k8s/apps/ (never k8s/bootstrap/) and uses OCI URL.
         apps = yq_docs(ARGOCD_DIR / "applications/k8s-apps.yaml")
         self.assertEqual(len(apps), 6)
         for app in apps:
@@ -234,7 +225,6 @@ class FluxBootstrapDagAndBoundaryTests(unittest.TestCase):
         targets = [
             FLUX_DIR,
             ROOT / "k8s/bootstrap/waves/wave1-secrets-tls-operators",
-            ROOT / "k8s/bootstrap/waves/wave1-trust-manager",
             ROOT / "k8s/bootstrap/waves/wave1-secrets-tls",
             ROOT / "k8s/bootstrap/waves/wave2-piraeus-operator",
             ROOT / "k8s/bootstrap/waves/wave2-piraeus",

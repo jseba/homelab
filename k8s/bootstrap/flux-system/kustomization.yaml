@@ -2,7 +2,6 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - namespace.yaml
-  - gcp-wif.yaml
   - rbac.yaml
   - controllers.yaml
   - network-policy.yaml

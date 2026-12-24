@@ -31,20 +31,23 @@ spec:
             - --gateway-namespace=workload-gateway
             - --gateway-name=private-workloads
             - --label-filter=kosmos.jseba.dev/publish-dns=pilot
-            - --provider=google
-            - --google-project=project-1ddac4e9-eb29-4bf1-b5b
-            - --google-zone-visibility=public
-            - --zone-id-filter=kosmos-workload-apps
+            - --provider=aws
+            - --aws-zone-type=public
+            - --zone-id-filter=Z007954423FUHXI9D1JD9
             - --domain-filter=apps.jseba.dev
             - --target-net-filter=172.16.80.17/32
             - --managed-record-types=A
             - --policy=upsert-only
             - --registry=txt
-            - --txt-owner-id=kosmos-a-pilot
+            - --txt-owner-id=sebalabs-pilot
             - --txt-prefix=external-dns-%{record_type}.
           env:
-            - name: GOOGLE_APPLICATION_CREDENTIALS
-              value: /var/run/secrets/pilot-external-dns-wif/credential-configuration.json
+            - name: AWS_REGION
+              value: us-west-2
+            - name: AWS_ROLE_ARN
+              value: arn:aws:iam::530259686333:role/sebalabs-k8s-external-dns
+            - name: AWS_WEB_IDENTITY_TOKEN_FILE
+              value: /var/run/secrets/aws/token
           ports:
             - name: metrics
               containerPort: 7979
@@ -58,16 +61,14 @@ spec:
             capabilities:
               drop: [ALL]
           volumeMounts:
-            - name: wif
-              mountPath: /var/run/secrets/pilot-external-dns-wif
+            - name: aws-token
+              mountPath: /var/run/secrets/aws
               readOnly: true
       volumes:
-        - name: wif
+        - name: aws-token
           projected:
             sources:
               - serviceAccountToken:
-                  audience: https://iam.googleapis.com/projects/194267936710/locations/global/workloadIdentityPools/kosmos-a/providers/kubernetes
+                  audience: sts.amazonaws.com
                   expirationSeconds: 3600
                   path: token
-              - configMap:
-                  name: pilot-external-dns-wif

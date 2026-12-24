@@ -127,11 +127,11 @@ spec:
             - port: "6443"
               protocol: TCP
 ---
-# Allow GAR OCI & GCP STS WIF HTTPS (443) egress strictly on source-controller.
+# Allow AWS ECR, AWS STS IRSA, and Sigstore/Cosign HTTPS (443) egress strictly on source-controller.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
-  name: flux-source-controller-gar-egress
+  name: flux-source-controller-ecr-egress
   namespace: flux-system
 spec:
   endpointSelector:

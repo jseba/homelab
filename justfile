@@ -24,6 +24,22 @@ ansible-inventory *args:
 ansible-galaxy *args:
     @cd ansible && ansible-galaxy "$@"
 
+# Idempotently create and harden the out-of-band AWS S3 bucket and shared KMS key for OpenTofu state.
+tofu-bootstrap-aws-state:
+    @bash tofu/bootstrap-aws-state.sh
+
+# Manage AWS foundation and write-only secrets with OpenTofu.
+tofu-aws *args:
+    @bash tofu/aws/tofu.sh "$@"
+
+# Encrypt or rotate a foundation secret payload into tofu/aws/*.sops.json.
+aws-encrypt-secret *args:
+    @bash tofu/aws/encrypt-secret.sh "$@"
+
+# Refresh kubernetes_jwks_json in tofu/aws/tfvars.sops.json from the live cluster.
+aws-refresh-jwks context="k8s-admin":
+    @bash tofu/aws/encrypt-secret.sh refresh-jwks "$@"
+
 # Idempotently create and harden the out-of-band GCS bucket for OpenTofu state.
 tofu-bootstrap-state-bucket:
     @bash tofu/bootstrap-state-bucket.sh

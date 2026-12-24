@@ -48,7 +48,74 @@
     - kubeadm_apiserver_manifest_stat.stat.exists
   register: kubeadm_apiserver_oidc_ca_updated
 
-- name: Wait for local kube-apiserver to become healthy after OIDC CA reconciliation
+- name: Reconcile --service-account-issuer flags on existing kube-apiserver static pod manifest
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |
+        import json
+        import sys
+        from pathlib import Path
+
+        path = Path(sys.argv[1])
+        check_mode = sys.argv[2] == "1"
+        issuers = [iss for iss in json.loads(sys.argv[3]) if iss]
+        desired = [f"    - --service-account-issuer={iss}\n" for iss in issuers]
+        lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+
+        existing = [l for l in lines if l.lstrip().startswith("- --service-account-issuer=")]
+        if existing == desired:
+            sys.exit(0)
+
+        out = []
+        inserted = False
+        for line in lines:
+            if line.lstrip().startswith("- --service-account-issuer="):
+                if not inserted:
+                    out.extend(desired)
+                    inserted = True
+                continue
+            out.append(line)
+        if not inserted:
+            raise SystemExit("ERROR: --service-account-issuer not found in kube-apiserver.yaml")
+
+        if not check_mode:
+            tmp = path.with_suffix(".yaml.tmp")
+            tmp.write_text("".join(out), encoding="utf-8")
+            tmp.chmod(0o600)
+            tmp.replace(path)
+        print("CHANGED")
+      - /etc/kubernetes/manifests/kube-apiserver.yaml
+      - "{{ '1' if ansible_check_mode else '0' }}"
+      - "{{ ([kubeadm_service_account_issuer] + kubeadm_service_account_extra_issuers) | to_json }}"
+  when:
+    - kubeadm_apiserver_manifest_stat.stat.exists
+  check_mode: false
+  register: kubeadm_apiserver_sa_issuer_updated
+  changed_when: "'CHANGED' in kubeadm_apiserver_sa_issuer_updated.stdout"
+
+- name: Wait for local kube-apiserver to serve the reconciled primary service-account issuer
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - --kubeconfig=/etc/kubernetes/admin.conf
+      - --server=https://{{ ansible_host }}:{{ kubeadm_control_plane_port }}
+      - get
+      - --raw
+      - /.well-known/openid-configuration
+  register: kubeadm_apiserver_oidc_discovery
+  until:
+    - kubeadm_apiserver_oidc_discovery.rc == 0
+    - (kubeadm_apiserver_oidc_discovery.stdout | from_json).issuer == kubeadm_service_account_issuer
+  retries: 40
+  delay: 3
+  changed_when: false
+  when:
+    - not ansible_check_mode
+    - kubeadm_apiserver_sa_issuer_updated.changed | default(false)
+
+- name: Wait for local kube-apiserver to become healthy after manifest reconciliation
   ansible.builtin.uri:
     url: "https://127.0.0.1:{{ kubeadm_control_plane_port }}/livez"
     validate_certs: false
@@ -59,7 +126,7 @@
   delay: 3
   when:
     - not ansible_check_mode
-    - kubeadm_apiserver_oidc_ca_updated.changed | default(false)
+    - (kubeadm_apiserver_oidc_ca_updated.changed | default(false)) or (kubeadm_apiserver_sa_issuer_updated.changed | default(false))
 
 - name: Install kube-apiserver at-rest Secret EncryptionConfiguration
   ansible.builtin.template:

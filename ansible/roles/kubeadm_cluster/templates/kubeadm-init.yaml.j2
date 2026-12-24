@@ -39,6 +39,10 @@ apiServer:
       value: "true"
     - name: service-account-issuer
       value: {{ kubeadm_service_account_issuer }}
+{% for extra_issuer in kubeadm_service_account_extra_issuers %}
+    - name: service-account-issuer
+      value: {{ extra_issuer }}
+{% endfor %}
     - name: service-account-signing-key-file
       value: /etc/kubernetes/pki/sa.key
     - name: service-account-key-file

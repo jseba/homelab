@@ -83,16 +83,21 @@ class KubeadmClusterRoleTests(unittest.TestCase):
         self.assertIn("k8s.int.jseba.dev", cluster_cfg["apiServer"]["certSANs"])
         self.assertIn("172.16.80.16", cluster_cfg["apiServer"]["certSANs"])
 
-        # Ordered v1beta4 extraArgs list supports duplicate service-account-key-file entries.
+        # Ordered v1beta4 extraArgs list supports duplicate service-account-key-file
+        # and dual service-account-issuer entries during OIDC migration.
         api_args = cluster_cfg["apiServer"]["extraArgs"]
         sa_key_files = [a["value"] for a in api_args if a["name"] == "service-account-key-file"]
         self.assertEqual(
             sa_key_files,
             ["/etc/kubernetes/pki/sa.pub", "/etc/kubernetes/pki/sa-previous.pub"],
         )
+        sa_issuers = [a["value"] for a in api_args if a["name"] == "service-account-issuer"]
+        self.assertEqual(
+            sa_issuers,
+            ["https://oidc.apps.jseba.dev", "https://k8s.int.jseba.dev"],
+        )
         api_arg_map = {a["name"]: a["value"] for a in api_args}
         self.assertEqual(api_arg_map["encryption-provider-config"], "/etc/kubernetes/enc/encryption-config.yaml")
-        self.assertEqual(api_arg_map["service-account-issuer"], "https://k8s.int.jseba.dev")
         self.assertEqual(api_arg_map["oidc-issuer-url"], "https://sso.jseba-auth.dev/application/o/kubernetes/")
         self.assertEqual(api_arg_map["oidc-ca-file"], "/etc/kubernetes/pki/oidc-ca-bundle.pem")
         self.assertEqual(api_arg_map["oidc-username-claim"], "preferred_username")

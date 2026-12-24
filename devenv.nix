@@ -78,6 +78,7 @@ in {
 
     # Infrastructure tools.
     ansible
+    awscli2
     just
     opentofu
     # Official upstream releases rather than the nixpkgs versions.

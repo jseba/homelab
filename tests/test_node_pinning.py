@@ -9,7 +9,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 K8S_DIR = ROOT / "k8s"
 WORKFLOW_OCI = ROOT / ".github/workflows/publish-gitops-oci.yml"
-TOFU_GITOPS_OCI = ROOT / "tofu/gcp/gitops-oci.tf"
+TOFU_GITOPS_OCI = ROOT / "tofu/aws/ecr.tf"
 
 TALOS_HOSTNAME_RE = re.compile(r"\btalos-[a-z0-9]{3}-[a-z0-9]{3}\b")
 PEM_PRIVATE_KEY_RE = re.compile(r"-----BEGIN ([A-Z0-9 ]+ )?PRIVATE KEY-----")
@@ -133,8 +133,12 @@ class K8sManifestAndOciWorkflowTests(unittest.TestCase):
         self.assertEqual(wf["on"]["push"]["branches"], ["main"])
         self.assertIn("k8s/**", wf["on"]["push"]["paths"])
         self.assertEqual(
-            wf["env"]["GAR_REPOSITORY"],
-            "us-central1-docker.pkg.dev/project-1ddac4e9-eb29-4bf1-b5b/kosmos-gitops/homelab-manifests",
+            wf["env"]["ECR_REPOSITORY"],
+            "530259686333.dkr.ecr.us-west-2.amazonaws.com/sebalabs/gitops-manifests",
+        )
+        self.assertEqual(
+            wf["env"]["AWS_ROLE_ARN"],
+            "arn:aws:iam::530259686333:role/sebalabs-github-gitops-publisher",
         )
 
         job = wf["jobs"]["publish"]
@@ -151,13 +155,14 @@ class K8sManifestAndOciWorkflowTests(unittest.TestCase):
         self.assertIn("org.opencontainers.image.revision=", wf_text)
         self.assertIn("org.opencontainers.image.source=", wf_text)
         self.assertIn("application/vnd.oci.image.layer.v1.tar+gzip", wf_text)
+        self.assertIn("cosign sign --yes", wf_text)
         self.assertIn("k8s", wf_text)
 
         tf_text = TOFU_GITOPS_OCI.read_text(encoding="utf-8")
-        self.assertIn('repository_id = "kosmos-gitops"', tf_text)
-        self.assertIn('workload_identity_pool_id = "github-actions"', tf_text)
-        self.assertIn('assertion.repository == \\"jseba/homelab\\" && assertion.ref == \\"refs/heads/main\\"', tf_text)
-        self.assertIn('account_id   = "kosmos-argocd-gar-reader"', tf_text)
+        self.assertIn('name                 = "sebalabs/gitops-manifests"', tf_text)
+        self.assertIn('name               = "sebalabs-github-gitops-publisher"', tf_text)
+        self.assertIn('values   = ["repo:${var.github_repository}:ref:refs/heads/main"]', tf_text)
+        self.assertIn('name               = "sebalabs-k8s-flux-source-controller"', tf_text)
 
 
 if __name__ == "__main__":

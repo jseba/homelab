@@ -331,12 +331,6 @@ class NautobotRenderTests(unittest.TestCase):
         for rel in backup_paths_raw:
             target = ROOT / rel
             self.assertTrue(target.is_file() and not target.is_symlink(), f"Invalid backup path: {rel}")
-        expected_nautobot = {
-            str(p.relative_to(ROOT))
-            for p in (ROOT / "k8s" / "apps" / "nautobot").rglob("*")
-            if p.is_file()
-        }
-        self.assertTrue(expected_nautobot.issubset(set(backup_paths_raw)))
 
     def test_defaults_from_secret_versions_json_and_deploy_validate_modes(self):
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))

@@ -5,8 +5,6 @@ resources:
   - ecr-pull-secret.yaml
   - secret-key.yaml
   - oidc-secret.yaml
-  - backup-adc.yaml
-  - restore-adc.yaml
   - object-store.yaml
   - restore-object-store.yaml
   - postgres.yaml

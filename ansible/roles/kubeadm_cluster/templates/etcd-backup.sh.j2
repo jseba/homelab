@@ -1,7 +1,7 @@
 #!/bin/bash
 # Managed by Ansible (roles/kubeadm_cluster).
 # Take a consistent etcd snapshot on the Raft leader, encrypt with SOPS/age
-# (public recipients only), and upload conditionally to GCS.
+# (public recipients only), and upload conditionally to AWS S3.
 set -euo pipefail
 umask 077
 
@@ -12,14 +12,14 @@ ETCD_CERT="${ETCD_CERT:-/etc/kubernetes/pki/etcd/server.crt}"
 ETCD_KEY="${ETCD_KEY:-/etc/kubernetes/pki/etcd/server.key}"
 SOPS_CONFIG="${ETCD_BACKUP_SOPS_CONFIG:-{{ kubeadm_etcd_backup_sops_config }}}"
 BACKUP_BUCKET="${ETCD_BACKUP_BUCKET:-{{ kubeadm_etcd_backup_bucket }}}"
-GCP_PROJECT="${ETCD_BACKUP_GCP_PROJECT:-{{ kubeadm_etcd_backup_project }}}"
+AWS_REGION="${ETCD_BACKUP_AWS_REGION:-{{ kubeadm_etcd_backup_region }}}"
 FORCE_RUN="${ETCD_BACKUP_FORCE:-0}"
 
 if [ "${1:-}" = "--force" ]; then
   FORCE_RUN=1
 fi
 
-for cmd in etcdctl sops jq gcloud; do
+for cmd in etcdctl sops jq aws; do
   if ! command -v "${cmd}" >/dev/null 2>&1; then
     echo "[etcd-backup] ERROR: missing required command '${cmd}'" >&2
     exit 1
@@ -54,6 +54,8 @@ trap cleanup EXIT
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 host_short="$(hostname -s)"
 artifact_name="etcd-${host_short}-${stamp}.db.sops.json"
+bucket_name="${BACKUP_BUCKET#s3://}"
+bucket_name="${bucket_name%/}"
 
 etcdctl \
   --endpoints="${ETCD_ENDPOINT}" \
@@ -77,10 +79,11 @@ rm -f -- "${work}/etcd.db"
 
 jq -e 'has("sops") and (.data | type == "string" and length > 0)' "${work}/${artifact_name}" >/dev/null
 
-gcloud storage cp \
-  --project="${GCP_PROJECT}" \
-  --if-generation-match=0 \
-  "${work}/${artifact_name}" \
-  "${BACKUP_BUCKET}/${artifact_name}"
+aws s3api put-object \
+  --region "${AWS_REGION}" \
+  --bucket "${bucket_name}" \
+  --key "${artifact_name}" \
+  --body "${work}/${artifact_name}" \
+  --if-none-match '*' >/dev/null
 
-echo "[etcd-backup] uploaded encrypted snapshot ${BACKUP_BUCKET}/${artifact_name}"
+echo "[etcd-backup] uploaded encrypted snapshot s3://${bucket_name}/${artifact_name}"

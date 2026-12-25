@@ -1,5 +1,5 @@
 terraform {
-  required_version = ">= 1.13.0, < 1.14.0"
+  required_version = ">= 1.10.0"
 
   required_providers {
     authentik = {
@@ -12,8 +12,11 @@ terraform {
     }
   }
 
-  backend "gcs" {
-    bucket = "kosmos-a-tofu-state-194267936710"
-    prefix = "authentik"
+  backend "s3" {
+    bucket       = "sebalabs-tofu-state-530259686333"
+    key          = "authentik/terraform.tfstate"
+    region       = "us-west-2"
+    use_lockfile = true
+    encrypt      = true
   }
 }

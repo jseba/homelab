@@ -42,7 +42,11 @@ class SeaweedfsFoundationManifestTests(unittest.TestCase):
         bkp = SEAWEEDFS_DIR / "backup.yaml"
         self.assertEqual(
             yq('select(.kind == "ObjectStore") | .spec.configuration.destinationPath', bkp),
-            "gs://kosmos-a-seaweedfs-backups-194267936710/postgres",
+            "s3://sebalabs-k8s-seaweedfs-backups-530259686333/postgres",
+        )
+        self.assertEqual(
+            yq('select(.kind == "ObjectStore") | .spec.configuration.s3Credentials.inheritFromIAMRole', bkp),
+            "true",
         )
         self.assertEqual(
             yq('select(.kind == "ScheduledBackup") | .spec.cluster.name', bkp),
@@ -91,15 +95,13 @@ class SeaweedfsFoundationManifestTests(unittest.TestCase):
             yq('select(.kind == "SecretStore") | .spec.provider.vault.auth.kubernetes.role', sec),
             "eso-openbao-seaweedfs",
         )
-        bundle_ca = yq(
-            'select(.kind == "Bundle" and .metadata.name == "openbao-ca") | .spec.sources[0].inLine',
-            ROOT / "k8s/bootstrap/secrets/openbao-trust.yaml",
-        )
-        pinned_ca = (ROOT / "k8s/bootstrap/secrets/openbao-ca.pem").read_text().strip()
-        self.assertEqual(bundle_ca, pinned_ca)
         self.assertEqual(
-            yq('.metadata.labels["k8s.jseba.dev/openbao-ca"]', SEAWEEDFS_DIR / "namespace.yaml"),
-            "true",
+            yq('select(.kind == "SecretStore") | .spec.provider.vault.server', sec),
+            "https://openbao.apps.jseba.dev:8200",
+        )
+        self.assertEqual(
+            yq('select(.kind == "SecretStore") | .spec.provider.vault.caProvider // "none"', sec),
+            "none",
         )
         tpl = yq('select(.kind == "ExternalSecret") | .spec.target.template.data["s3.json"]', sec)
         for identity in ('"name": "admin"', '"name": "backups"', '"name": "observability"'):

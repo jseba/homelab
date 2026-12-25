@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shared lifecycle library for tofu/{gcp,openbao,authentik}/tofu.sh wrappers.
+# Shared lifecycle library for tofu/{aws,openbao,authentik}/tofu.sh wrappers.
 # Provides SOPS in-memory variable/secret loading, managed loopback
 # kubectl port-forwards, and short-lived OpenBao Kubernetes auth login/revoke.
 
@@ -31,12 +31,27 @@ tofu_subcommand_needs_state() {
   esac
 }
 
+tofu_kubectl() {
+  local kube_context=$1
+  shift
+  local args=(--context "$kube_context")
+  if [[ -n "${KUBE_API_SERVER:-}" ]]; then
+    args+=(--server "$KUBE_API_SERVER")
+  fi
+  if [[ -n "${KUBE_TLS_SERVER_NAME:-}" ]]; then
+    args+=(--tls-server-name "$KUBE_TLS_SERVER_NAME")
+  fi
+  kubectl "${args[@]}" "$@"
+}
+
 tofu_run_bao() {
   (
-    unset VAULT_TOKEN BAO_TOKEN BAO_SKIP_VERIFY BAO_TLS_SERVER_NAME BAO_CLIENT_CERT BAO_CLIENT_KEY
+    unset VAULT_TOKEN BAO_TOKEN BAO_SKIP_VERIFY BAO_TLS_SERVER_NAME BAO_CLIENT_CERT BAO_CLIENT_KEY BAO_CACERT
     unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
     export BAO_ADDR="$TOFU_BAO_ADDR"
-    export BAO_CACERT="$TOFU_BAO_CACERT"
+    if [[ -n "$TOFU_BAO_CACERT" ]]; then
+      export BAO_CACERT="$TOFU_BAO_CACERT"
+    fi
     if [[ -n "$TOFU_BAO_TOKEN" ]]; then
       export BAO_TOKEN="$TOFU_BAO_TOKEN"
     fi
@@ -160,7 +175,7 @@ tofu_start_port_forward() {
   tofu_require_cmds kubectl
 
   local pf_log="$TOFU_COMMON_WORKDIR/pf-${namespace}-${remote_port}-$$-${#TOFU_COMMON_PF_PIDS[@]}.log"
-  kubectl --context "$kube_context" -n "$namespace" port-forward \
+  tofu_kubectl "$kube_context" -n "$namespace" port-forward \
     --address 127.0.0.1 "$target" "0:${remote_port}" >"$pf_log" 2>&1 &
   local pf_pid=$!
   TOFU_COMMON_PF_PIDS+=("$pf_pid")
@@ -192,26 +207,26 @@ tofu_start_port_forward() {
 
 tofu_openbao_ensure_addr() {
   local kube_context=$1
-  local cacert=$2
+  local cacert=${2:-}
 
-  if [[ ! -f "$cacert" || -L "$cacert" ]]; then
-    echo "OpenBao public CA missing or symlinked: $cacert" >&2
-    exit 1
-  fi
-  TOFU_BAO_CACERT="$cacert"
-
-  if [[ -n "${BAO_ADDR:-}" ]]; then
-    if [[ ! "$BAO_ADDR" =~ ^https://127\.0\.0\.1:[0-9]+$ ]]; then
-      echo 'Refusing BAO_ADDR other than an IPv4 loopback HTTPS OpenBao forward (e.g. https://127.0.0.1:18200).' >&2
+  if [[ -n "$cacert" ]]; then
+    if [[ ! -f "$cacert" || -L "$cacert" ]]; then
+      echo "OpenBao CA file missing or symlinked: $cacert" >&2
       exit 1
     fi
-    TOFU_BAO_ADDR="$BAO_ADDR"
+    TOFU_BAO_CACERT="$cacert"
+  else
+    TOFU_BAO_CACERT=""
+  fi
+
+  local addr="${BAO_ADDR:-https://openbao.apps.jseba.dev}"
+  if [[ "$addr" == "https://openbao.apps.jseba.dev" || "$addr" =~ ^https://127\.0\.0\.1:[0-9]+$ ]]; then
+    TOFU_BAO_ADDR="$addr"
     return 0
   fi
 
-  local pf_port=""
-  tofu_start_port_forward "$kube_context" openbao svc/openbao-active 8200 pf_port
-  TOFU_BAO_ADDR="https://127.0.0.1:${pf_port}"
+  echo 'Refusing BAO_ADDR other than https://openbao.apps.jseba.dev or an IPv4 loopback HTTPS forward.' >&2
+  exit 1
 }
 
 tofu_openbao_login_k8s() {
@@ -223,7 +238,7 @@ tofu_openbao_login_k8s() {
   tofu_require_cmds kubectl bao jq
 
   TOFU_BAO_TOKEN=$(
-    kubectl --context "$kube_context" -n "$namespace" \
+    tofu_kubectl "$kube_context" -n "$namespace" \
       create token "$role" --audience=openbao --duration="$duration" |
       tofu_run_bao write -format=json auth/kubernetes/login "role=$role" jwt=- |
       jq -er '.auth.client_token | select(type == "string" and length > 0)'
@@ -231,7 +246,11 @@ tofu_openbao_login_k8s() {
   TOFU_BAO_TOKEN_ACQUIRED=1
 
   export VAULT_ADDR="$TOFU_BAO_ADDR"
-  export VAULT_CACERT="$TOFU_BAO_CACERT"
+  if [[ -n "$TOFU_BAO_CACERT" ]]; then
+    export VAULT_CACERT="$TOFU_BAO_CACERT"
+  else
+    unset VAULT_CACERT
+  fi
   export VAULT_TOKEN="$TOFU_BAO_TOKEN"
 }
 

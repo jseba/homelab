@@ -1,12 +1,13 @@
 terraform {
   encryption {
-    key_provider "gcp_kms" "state" {
-      kms_encryption_key = var.state_kms_key
-      key_length         = 32
+    key_provider "aws_kms" "state" {
+      kms_key_id = var.state_kms_key_id
+      region     = var.aws_region
+      key_spec   = "AES_256"
     }
 
     method "aes_gcm" "state" {
-      keys = key_provider.gcp_kms.state
+      keys = key_provider.aws_kms.state
     }
 
     state {

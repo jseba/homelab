@@ -52,8 +52,8 @@ kubeadm_encryption_key_secret: ""
 kubeadm_etcd_heartbeat_interval: "250"
 kubeadm_etcd_election_timeout: "2500"
 kubeadm_etcd_io_weight: 1000
-kubeadm_etcd_backup_bucket: gs://kosmos-a-etcd-backups-194267936710
-kubeadm_etcd_backup_project: project-1ddac4e9-eb29-4bf1-b5b
+kubeadm_etcd_backup_bucket: s3://sebalabs-k8s-etcd-backups-530259686333
+kubeadm_etcd_backup_region: us-west-2
 kubeadm_etcd_backup_calendar: "*-*-* 02:30:00 UTC"
 kubeadm_etcd_backup_sops_config: /etc/k8s-storage/etcd-backup-sops.yaml
 kubeadm_etcd_backup_age_recipients:

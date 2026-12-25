@@ -1,18 +1,22 @@
 terraform {
   encryption {
-    key_provider "pbkdf2" "authentik" {}
+    key_provider "aws_kms" "state" {
+      kms_key_id = var.state_kms_key_id
+      region     = var.aws_region
+      key_spec   = "AES_256"
+    }
 
-    method "aes_gcm" "authentik" {
-      keys = key_provider.pbkdf2.authentik
+    method "aes_gcm" "state" {
+      keys = key_provider.aws_kms.state
     }
 
     state {
-      method   = method.aes_gcm.authentik
+      method   = method.aes_gcm.state
       enforced = true
     }
 
     plan {
-      method   = method.aes_gcm.authentik
+      method   = method.aes_gcm.state
       enforced = true
     }
   }

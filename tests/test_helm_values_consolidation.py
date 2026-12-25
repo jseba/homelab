@@ -51,14 +51,26 @@ class HelmValuesConsolidationTests(unittest.TestCase):
             vals["extraEnv"],
             [
                 {
-                    "name": "GOOGLE_APPLICATION_CREDENTIALS",
-                    "value": "/var/run/secrets/pilot-acme-wif/credential-configuration.json",
-                }
+                    "name": "AWS_ROLE_ARN",
+                    "value": "arn:aws:iam::530259686333:role/sebalabs-k8s-cert-manager-acme",
+                },
+                {
+                    "name": "AWS_WEB_IDENTITY_TOKEN_FILE",
+                    "value": "/var/run/secrets/aws/token",
+                },
+                {
+                    "name": "AWS_REGION",
+                    "value": "us-west-2",
+                },
+                {
+                    "name": "AWS_STS_REGIONAL_ENDPOINTS",
+                    "value": "regional",
+                },
             ],
         )
         sources = vals["volumes"][0]["projected"]["sources"]
-        cm_source = next(s["configMap"] for s in sources if "configMap" in s)
-        self.assertEqual(cm_source, {"name": "pilot-acme-wif", "optional": True})
+        token_source = next(s["serviceAccountToken"] for s in sources if "serviceAccountToken" in s)
+        self.assertEqual(token_source["audience"], "sts.amazonaws.com")
 
     def test_prometheus_stack_values_consolidated_with_optional_oidc_secret(self):
         vals = yq_doc(ROOT / "k8s/apps/monitoring/values.yaml")

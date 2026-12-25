@@ -42,6 +42,18 @@ output "openbao_seal_kms_alias" {
   value = aws_kms_alias.openbao_seal.name
 }
 
+output "gitops_cosign_kms_key_id" {
+  value = aws_kms_key.gitops_cosign.key_id
+}
+
+output "gitops_cosign_kms_key_arn" {
+  value = aws_kms_key.gitops_cosign.arn
+}
+
+output "gitops_cosign_kms_alias" {
+  value = aws_kms_alias.gitops_cosign.name
+}
+
 output "ecr_repository_urls" {
   value = {
     gitops_manifests   = aws_ecr_repository.gitops_manifests.repository_url
@@ -66,6 +78,8 @@ output "iam_role_arns" {
       external_dns            = aws_iam_role.external_dns.arn
       flux_source_controller  = aws_iam_role.flux_source_controller.arn
       github_gitops_publisher = aws_iam_role.github_gitops_publisher.arn
+      k8s_gitops_publisher    = aws_iam_role.k8s_gitops_publisher.arn
+      forgejo_git_backup      = aws_iam_role.forgejo_git_backup.arn
     },
     { for k, r in aws_iam_role.eso : "eso_${k}" => r.arn },
     { for k, r in aws_iam_role.cnpg_backup : k => r.arn },

@@ -40,6 +40,18 @@ locals {
       mount           = "kv"
       kv_path         = "services/cluster-autoscaler/idrac"
     }
+    eso-openbao-forgejo = {
+      namespace       = "forgejo"
+      service_account = "eso-openbao"
+      mount           = "kv"
+      kv_path         = "services/forgejo/*"
+    }
+    eso-openbao-woodpecker = {
+      namespace       = "woodpecker"
+      service_account = "eso-openbao"
+      mount           = "kv"
+      kv_path         = "services/woodpecker/*"
+    }
   }
 
   kubernetes_identities = merge(
@@ -187,7 +199,13 @@ locals {
     },
     local.service_reader_policies,
     {
-      authentik-tofu = "${local.service_reader_policies["authentik-tofu"]}\n${local.authentik_oidc_publisher_policy}"
+      authentik-tofu      = "${local.service_reader_policies["authentik-tofu"]}\n${local.authentik_oidc_publisher_policy}"
+      eso-openbao-forgejo = <<-EOT
+        ${local.service_reader_policies["eso-openbao-forgejo"]}
+        path "oidc/data/forgejo" {
+          capabilities = ["read"]
+        }
+      EOT
     },
   )
 }

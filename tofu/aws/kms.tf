@@ -59,3 +59,35 @@ resource "aws_iam_role_policy" "openbao_seal" {
   role   = aws_iam_role.openbao_seal.id
   policy = data.aws_iam_policy_document.openbao_seal.json
 }
+
+# Interim classical AWS KMS Cosign signing key for GitOps OCI manifests (ADR 0003).
+# ECC_NIST_P256 / ECDSA_SHA_256 is required until upstream fluxcd/source-controller
+# resolves #2266 (hardcoded SHA-256 verifier) and ships GA FIPS 204 ML-DSA support.
+resource "aws_kms_key" "gitops_cosign" {
+  description              = "Interim Cosign signing key for SebaLabs GitOps OCI manifests (ADR 0003)"
+  key_usage                = "SIGN_VERIFY"
+  customer_master_key_spec = "ECC_NIST_P256"
+  deletion_window_in_days  = 30
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "aws_kms_alias" "gitops_cosign" {
+  name          = "alias/sebalabs-k8s-gitops-cosign"
+  target_key_id = aws_kms_key.gitops_cosign.key_id
+}
+
+data "aws_iam_policy_document" "gitops_cosign_sign" {
+  statement {
+    sid    = "SignGitopsManifests"
+    effect = "Allow"
+    actions = [
+      "kms:Sign",
+      "kms:GetPublicKey",
+      "kms:DescribeKey",
+    ]
+    resources = [aws_kms_key.gitops_cosign.arn]
+  }
+}

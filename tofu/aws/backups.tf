@@ -5,30 +5,49 @@ locals {
       noncurrent_age = 90
       current_age    = null
       smoke_age      = null
+      git_repos_age  = null
     }
     etcd = {
       bucket         = "sebalabs-k8s-etcd-backups-${var.aws_account_id}"
       noncurrent_age = 7
       current_age    = 30
       smoke_age      = null
+      git_repos_age  = null
     }
     authentik = {
       bucket         = "sebalabs-k8s-authentik-backups-${var.aws_account_id}"
       noncurrent_age = 8
       current_age    = null
       smoke_age      = 8
+      git_repos_age  = null
     }
     nautobot = {
       bucket         = "sebalabs-k8s-nautobot-backups-${var.aws_account_id}"
       noncurrent_age = 8
       current_age    = null
       smoke_age      = 8
+      git_repos_age  = null
     }
     seaweedfs = {
       bucket         = "sebalabs-k8s-seaweedfs-backups-${var.aws_account_id}"
       noncurrent_age = 8
       current_age    = null
       smoke_age      = 8
+      git_repos_age  = null
+    }
+    forgejo = {
+      bucket         = "sebalabs-k8s-forgejo-backups-${var.aws_account_id}"
+      noncurrent_age = 8
+      current_age    = null
+      smoke_age      = 8
+      git_repos_age  = 30
+    }
+    woodpecker = {
+      bucket         = "sebalabs-k8s-woodpecker-backups-${var.aws_account_id}"
+      noncurrent_age = 8
+      current_age    = null
+      smoke_age      = 8
+      git_repos_age  = null
     }
   }
 
@@ -67,6 +86,30 @@ locals {
       role_name = "sebalabs-k8s-seaweedfs-restore"
       subject   = local.k8s_subjects.seaweedfs_restore
       bucket    = "seaweedfs"
+      write     = false
+    }
+    forgejo_backup = {
+      role_name = "sebalabs-k8s-forgejo-backup"
+      subject   = local.k8s_subjects.forgejo_backup
+      bucket    = "forgejo"
+      write     = true
+    }
+    forgejo_restore = {
+      role_name = "sebalabs-k8s-forgejo-restore"
+      subject   = local.k8s_subjects.forgejo_restore
+      bucket    = "forgejo"
+      write     = false
+    }
+    woodpecker_backup = {
+      role_name = "sebalabs-k8s-woodpecker-backup"
+      subject   = local.k8s_subjects.woodpecker_backup
+      bucket    = "woodpecker"
+      write     = true
+    }
+    woodpecker_restore = {
+      role_name = "sebalabs-k8s-woodpecker-restore"
+      subject   = local.k8s_subjects.woodpecker_restore
+      bucket    = "woodpecker"
       write     = false
     }
   }
@@ -199,6 +242,21 @@ resource "aws_s3_bucket_lifecycle_configuration" "backups" {
     }
   }
 
+  dynamic "rule" {
+    for_each = each.value.git_repos_age != null ? [each.value.git_repos_age] : []
+    content {
+      id     = "expire-git-repo-archives"
+      status = "Enabled"
+      filter {
+        prefix = "git-repos/"
+      }
+
+      expiration {
+        days = rule.value
+      }
+    }
+  }
+
   depends_on = [aws_s3_bucket_versioning.backups]
 }
 
@@ -262,4 +320,71 @@ resource "aws_iam_role_policy" "cnpg_backup" {
   name   = each.value.write ? "s3-backup-writer" : "s3-backup-reader"
   role   = aws_iam_role.cnpg_backup[each.key].id
   policy = data.aws_iam_policy_document.cnpg_backup[each.key].json
+}
+
+# Scoped write-only IRSA role for age-encrypted Forgejo bare-repository archives.
+# Restricted to the git-repos/ prefix with zero read or delete permissions so the
+# backup CronJob cannot read prior archives or modify CNPG WALs under postgres/.
+data "aws_iam_policy_document" "forgejo_git_backup_trust" {
+  statement {
+    effect  = "Allow"
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+    principals {
+      type        = "Federated"
+      identifiers = [aws_iam_openid_connect_provider.kubernetes.arn]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "${var.oidc_hostname}:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "${var.oidc_hostname}:sub"
+      values   = [local.k8s_subjects.forgejo_git_backup]
+    }
+  }
+}
+
+resource "aws_iam_role" "forgejo_git_backup" {
+  name               = "sebalabs-k8s-forgejo-git-backup"
+  assume_role_policy = data.aws_iam_policy_document.forgejo_git_backup_trust.json
+}
+
+data "aws_iam_policy_document" "forgejo_git_backup" {
+  statement {
+    sid       = "GetBucketLocation"
+    effect    = "Allow"
+    actions   = ["s3:GetBucketLocation"]
+    resources = [aws_s3_bucket.backups["forgejo"].arn]
+  }
+
+  statement {
+    sid       = "ListGitReposPrefix"
+    effect    = "Allow"
+    actions   = ["s3:ListBucket"]
+    resources = [aws_s3_bucket.backups["forgejo"].arn]
+    condition {
+      test     = "StringLike"
+      variable = "s3:prefix"
+      values   = ["git-repos/*"]
+    }
+  }
+
+  statement {
+    sid    = "WriteGitRepoArchives"
+    effect = "Allow"
+    actions = [
+      "s3:PutObject",
+      "s3:AbortMultipartUpload",
+      "s3:ListMultipartUploadParts",
+    ]
+    resources = ["${aws_s3_bucket.backups["forgejo"].arn}/git-repos/*"]
+  }
+}
+
+resource "aws_iam_role_policy" "forgejo_git_backup" {
+  name   = "s3-forgejo-git-repos-writer"
+  role   = aws_iam_role.forgejo_git_backup.id
+  policy = data.aws_iam_policy_document.forgejo_git_backup.json
 }

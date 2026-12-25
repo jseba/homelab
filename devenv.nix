@@ -84,7 +84,6 @@ in {
     # Official upstream releases rather than the nixpkgs versions.
     (talosctl)
     (omnictl)
-    google-cloud-sdk
 
     # Development tools.
     bun

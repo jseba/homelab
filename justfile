@@ -40,10 +40,6 @@ aws-encrypt-secret *args:
 aws-refresh-jwks context="k8s-admin":
     @bash tofu/aws/encrypt-secret.sh refresh-jwks "$@"
 
-# Idempotently create and harden the out-of-band GCS bucket for OpenTofu state.
-tofu-bootstrap-state-bucket:
-    @bash tofu/bootstrap-state-bucket.sh
-
 # Manage Authentik configuration with OpenTofu.
 tofu-authentik *args:
     @bash tofu/authentik/tofu.sh "$@"
@@ -51,26 +47,6 @@ tofu-authentik *args:
 # Manage OpenBao mounts, auth roles, and policies with OpenTofu.
 tofu-openbao *args:
     @bash tofu/openbao/tofu.sh "$@"
-
-# Validate, preview (default), or apply the Nautobot stack.
-nautobot action="preview":
-    @bash k8s/apps/nautobot/deploy.sh "$@"
-
-# Manage Google Cloud foundation and write-only secrets with OpenTofu.
-tofu-gcp *args:
-    @bash tofu/gcp/tofu.sh "$@"
-
-# Encrypt or rotate the Argo CD GitHub App secret payload into tofu/gcp/argocd-repo-github-app.sops.json.
-argocd-encrypt-repo-secret app-id installation-id pem-path:
-    @bash k8s/bootstrap/argocd/encrypt-repo-secret.sh "$@"
-
-# Encrypt or rotate a foundation secret payload into tofu/gcp/*.sops.json.
-gcp-encrypt-secret *args:
-    @bash tofu/gcp/encrypt-secret.sh "$@"
-
-# Refresh kubernetes_issuer and kubernetes_jwks_json in tofu/gcp/tfvars.sops.json from the live cluster.
-gcp-refresh-jwks context="sebalabs-kosmos-a":
-    @bash tofu/gcp/encrypt-secret.sh refresh-jwks "$@"
 
 # Create or edit encrypted files with the same age identity command.
 sops *args:

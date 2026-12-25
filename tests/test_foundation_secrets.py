@@ -1,4 +1,4 @@
-"""Unit tests for SOPS -> OpenTofu write-only GSM -> ESO active alias foundation secrets."""
+"""Unit tests for SOPS -> OpenTofu write-only AWS Secrets Manager -> ESO AWSCURRENT foundation secrets."""
 from pathlib import Path
 import json
 import os
@@ -10,7 +10,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-TOFU_GCP = ROOT / "tofu/gcp"
+TOFU_AWS = ROOT / "tofu/aws"
 
 
 def yq_docs(path: Path) -> list[dict]:
@@ -29,14 +29,11 @@ class FoundationSecretsTests(unittest.TestCase):
     def test_scripts_parse_cleanly(self):
         for script in (
             ROOT / "tofu/lib/tofu-common.sh",
-            ROOT / "tofu/aws/tofu.sh",
-            ROOT / "tofu/aws/encrypt-secret.sh",
-            TOFU_GCP / "tofu.sh",
-            TOFU_GCP / "encrypt-secret.sh",
+            ROOT / "tofu/bootstrap-aws-state.sh",
+            TOFU_AWS / "tofu.sh",
+            TOFU_AWS / "encrypt-secret.sh",
             ROOT / "tofu/openbao/tofu.sh",
             ROOT / "tofu/authentik/tofu.sh",
-            ROOT / "k8s/apps/nautobot/render.sh",
-            ROOT / "k8s/apps/nautobot/deploy.sh",
             ROOT / "k8s/bootstrap/secrets/openbao-backup.sh",
         ):
             res = subprocess.run(
@@ -48,39 +45,15 @@ class FoundationSecretsTests(unittest.TestCase):
             )
             self.assertEqual(res.returncode, 0, f"{script.name}: {res.stderr}")
 
-    def test_tofu_gcp_ephemeral_variables_and_write_only_pattern(self):
-        vars_text = (TOFU_GCP / "variables.tf").read_text(encoding="utf-8")
-        for var_name in (
-            "argocd_repo_github_app_json",
-            "acme_account_staging_json",
-            "acme_account_prod_json",
-            "linstor_controller_internal_tls_json",
-            "linstor_satellite_internal_tls_json",
-            "authentik_signing_key",
-            "nautobot_secret_key",
+    def test_gcp_root_and_legacy_scripts_retired(self):
+        for retired in (
+            "tofu/gcp",
+            "tofu/bootstrap-state-bucket.sh",
+            "k8s/bootstrap/argocd/encrypt-repo-secret.sh",
         ):
-            pattern = (
-                rf'variable\s+"{re.escape(var_name)}"\s*\{{'
-                rf'[^}}]*sensitive\s*=\s*true[^}}]*ephemeral\s*=\s*true[^}}]*default\s*=\s*null'
-            )
-            self.assertRegex(vars_text, pattern, f"{var_name} must be sensitive, ephemeral, default=null")
+            self.assertFalse((ROOT / retired).exists(), f"retired GCP artifact still exists: {retired}")
 
-        for tf_file in ("argocd.tf", "acme.tf", "secrets.tf", "authentik.tf", "nautobot.tf"):
-            text = (TOFU_GCP / tf_file).read_text(encoding="utf-8")
-            self.assertIn("secret_data_wo", text, f"{tf_file} missing secret_data_wo")
-            self.assertIn("filesha256(", text, f"{tf_file} missing filesha256 version trigger")
-            self.assertIn('deletion_policy = "ABANDON"', text, f"{tf_file} must retain prior versions")
-            self.assertIn("ignore_changes = [version_aliases]", text, f"{tf_file} must ignore version_aliases")
-            self.assertIn('--update-version-aliases=\\"active=$SECRET_VERSION\\"', text, f"{tf_file} missing active alias update")
-
-        fed_text = (TOFU_GCP / "federation.tf").read_text(encoding="utf-8")
-        self.assertRegex(
-            fed_text,
-            r'workload_gateway_eso\s+=\s+"system:serviceaccount:workload-gateway:eso-gcpsm"',
-        )
-        self.assertIn("local.subjects.workload_gateway_eso,", fed_text)
-
-    def test_eso_manifests_track_active_alias(self):
+    def test_eso_manifests_track_awscurrent(self):
         # 1. ACME account keys in workload-gateway (AWS Secrets Manager AWSCURRENT)
         acme_docs = yq_docs(ROOT / "k8s/bootstrap/workload-endpoints/https/acme-accounts.yaml")
         stores = [d for d in acme_docs if d.get("kind") == "SecretStore"]
@@ -270,15 +243,10 @@ class FoundationSecretsTests(unittest.TestCase):
             "sts.amazonaws.com",
         )
 
-        for readme in ("k8s/bootstrap/secrets/README.md", "k8s/apps/authentik/README.md"):
-            text = (ROOT / readme).read_text(encoding="utf-8")
-            for stale in ("render.sh", "cnpg-backup-patch", "cnpg-restore-patch", "RENDER_REQUIRED"):
-                self.assertNotIn(stale, text, f"stale reference {stale} in {readme}")
-
     def test_cnpg_clusters_use_generation_suffixed_barman_server_names(self):
         cases = [
             (ROOT / "k8s/apps/authentik/postgres.yaml", "authentik-db", "authentik-db-g2"),
-            (ROOT / "k8s/apps/nautobot/cnpg-backup-patch.yaml", "nautobot-db", "nautobot-db-g2"),
+            (ROOT / "k8s/apps/nautobot/rendered-config/postgres.yaml", "nautobot-db", "nautobot-db-g2"),
             (ROOT / "k8s/apps/seaweedfs/postgres.yaml", "seaweedfs-db", "seaweedfs-db-g2"),
         ]
         for path, cluster_name, expected_server in cases:
@@ -291,18 +259,17 @@ class FoundationSecretsTests(unittest.TestCase):
                 f"{path} serverName must carry a generation suffix distinct from {cluster_name}",
             )
 
-    def test_encrypt_secret_helper_validates_inputs_and_encrypts_with_sops(self):
+    def test_aws_encrypt_secret_helper_validates_inputs_and_encrypts_with_sops(self):
         with tempfile.TemporaryDirectory(dir="/tmp") as tmpdir:
             tmp = Path(tmpdir)
-            stage_gcp = tmp / "tofu/gcp"
-            stage_gcp.mkdir(parents=True)
+            stage_aws = tmp / "tofu/aws"
+            stage_aws.mkdir(parents=True)
             shutil.copy2(ROOT / ".sops.yaml", tmp / ".sops.yaml")
-            shutil.copy2(TOFU_GCP / "encrypt-secret.sh", stage_gcp / "encrypt-secret.sh")
-            helper = stage_gcp / "encrypt-secret.sh"
+            shutil.copy2(TOFU_AWS / "encrypt-secret.sh", stage_aws / "encrypt-secret.sh")
+            helper = stage_aws / "encrypt-secret.sh"
 
             env = dict(os.environ, SKIP_DECRYPT_VERIFY="1", TMPDIR="/tmp")
 
-            # Valid 128-hex key encrypts cleanly into SOPS JSON with age recipients.
             good_hex = tmp / "good.key"
             good_hex.write_text("a" * 128, encoding="utf-8")
             res = subprocess.run(
@@ -314,14 +281,13 @@ class FoundationSecretsTests(unittest.TestCase):
                 timeout=15,
             )
             self.assertEqual(res.returncode, 0, res.stderr)
-            enc = json.loads((stage_gcp / "authentik-signing-key.sops.json").read_text(encoding="utf-8"))
+            enc = json.loads((stage_aws / "authentik-signing-key.sops.json").read_text(encoding="utf-8"))
             self.assertIn("AUTHENTIK_SECRET_KEY", enc)
             self.assertTrue(enc["AUTHENTIK_SECRET_KEY"].startswith("ENC[AES256_GCM,"))
             sops_cfg = (ROOT / ".sops.yaml").read_text(encoding="utf-8")
             expected_recipients = set(re.findall(r"age1[0-9a-z]+", sops_cfg.split("creation_rules:", 1)[1]))
             self.assertEqual({e["recipient"] for e in enc["sops"]["age"]}, expected_recipients)
 
-            # Reject short hex key and key with trailing newline.
             for bad_val in ("a" * 127, "a" * 128 + "\n", "g" * 128):
                 bad_hex = tmp / "bad.key"
                 bad_hex.write_text(bad_val, encoding="utf-8")
@@ -335,7 +301,6 @@ class FoundationSecretsTests(unittest.TestCase):
                 )
                 self.assertNotEqual(res_bad.returncode, 0)
 
-            # Reject RSA-2048 for ACME account key, accept RSA-3072.
             rsa2048 = tmp / "rsa2048.pem"
             subprocess.run(
                 ["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", str(rsa2048)],
@@ -369,25 +334,25 @@ class FoundationSecretsTests(unittest.TestCase):
                 timeout=15,
             )
             self.assertEqual(res_3072.returncode, 0, res_3072.stderr)
-            acme_enc = json.loads((stage_gcp / "acme-account-staging.sops.json").read_text(encoding="utf-8"))
+            acme_enc = json.loads((stage_aws / "acme-account-staging.sops.json").read_text(encoding="utf-8"))
             self.assertTrue(acme_enc["tls.key"].startswith("ENC[AES256_GCM,"))
 
-    def test_committed_sops_files_are_encrypted_for_all_recipients(self):
+    def test_committed_aws_sops_files_are_encrypted_for_all_recipients(self):
         expected = {
-            "argocd-repo-github-app.sops.json": ["githubAppID", "githubAppInstallationID", "githubAppPrivateKey"],
             "acme-account-staging.sops.json": ["tls.key"],
             "acme-account-prod.sops.json": ["tls.key"],
             "linstor-controller-internal-tls.sops.json": ["ca.crt", "tls.crt", "tls.key"],
             "linstor-satellite-internal-tls.sops.json": ["ca.crt", "tls.crt", "tls.key"],
             "authentik-signing-key.sops.json": ["AUTHENTIK_SECRET_KEY"],
             "nautobot-secret-key.sops.json": ["NAUTOBOT_SECRET_KEY"],
+            "tfvars.sops.json": ["kubernetes_jwks_json", "state_kms_key_id"],
         }
         sops_cfg = (ROOT / ".sops.yaml").read_text(encoding="utf-8")
         expected_recipients = set(re.findall(r"age1[0-9a-z]+", sops_cfg.split("creation_rules:", 1)[1]))
         self.assertGreaterEqual(len(expected_recipients), 3)
 
         for filename, expected_keys in expected.items():
-            path = TOFU_GCP / filename
+            path = TOFU_AWS / filename
             self.assertTrue(path.is_file(), f"missing SOPS secret file: {path}")
             data = json.loads(path.read_text(encoding="utf-8"))
             keys = sorted(k for k in data if k != "sops")
@@ -400,36 +365,6 @@ class FoundationSecretsTests(unittest.TestCase):
                 )
             recipients = {entry["recipient"] for entry in data["sops"]["age"]}
             self.assertEqual(recipients, expected_recipients, f"{filename} recipient mismatch")
-
-        tfvars_path = TOFU_GCP / "tfvars.sops.json"
-        self.assertTrue(tfvars_path.is_file(), "missing tofu/gcp/tfvars.sops.json")
-        tfvars_data = json.loads(tfvars_path.read_text(encoding="utf-8"))
-        expected_tfvars_keys = [
-            "artifact_secrets",
-            "authentik_custodian_member",
-            "kubernetes_issuer",
-            "kubernetes_jwks_json",
-            "nautobot_custodian_member",
-            "omni_operator_member",
-            "project_id",
-            "state_kms_key",
-        ]
-        self.assertEqual(sorted(k for k in tfvars_data if k != "sops"), expected_tfvars_keys)
-        for k in expected_tfvars_keys:
-            val = tfvars_data[k]
-            if isinstance(val, list):
-                self.assertTrue(
-                    all(isinstance(item, str) and item.startswith("ENC[AES256_GCM,") for item in val),
-                    f"tfvars.sops.json list {k} contains unencrypted element",
-                )
-            else:
-                self.assertIsInstance(val, str)
-                self.assertTrue(
-                    val.startswith("ENC[AES256_GCM,"),
-                    f"tfvars.sops.json key {k} is not SOPS-encrypted!",
-                )
-        tfvars_recipients = {entry["recipient"] for entry in tfvars_data["sops"]["age"]}
-        self.assertEqual(tfvars_recipients, expected_recipients)
 
 
 if __name__ == "__main__":

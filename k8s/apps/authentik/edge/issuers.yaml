@@ -15,9 +15,9 @@ spec:
             - sso.jseba-auth.dev
         dns01:
           cnameStrategy: Follow
-          cloudDNS:
-            project: project-1ddac4e9-eb29-4bf1-b5b
-            hostedZoneName: kosmos-workload-apps
+          route53:
+            region: us-west-2
+            hostedZoneID: Z007954423FUHXI9D1JD9
 ---
 apiVersion: cert-manager.io/v1
 kind: Issuer
@@ -36,6 +36,6 @@ spec:
             - sso.jseba-auth.dev
         dns01:
           cnameStrategy: Follow
-          cloudDNS:
-            project: project-1ddac4e9-eb29-4bf1-b5b
-            hostedZoneName: kosmos-workload-apps
+          route53:
+            region: us-west-2
+            hostedZoneID: Z007954423FUHXI9D1JD9

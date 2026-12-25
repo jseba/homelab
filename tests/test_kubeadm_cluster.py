@@ -94,7 +94,7 @@ class KubeadmClusterRoleTests(unittest.TestCase):
         sa_issuers = [a["value"] for a in api_args if a["name"] == "service-account-issuer"]
         self.assertEqual(
             sa_issuers,
-            ["https://oidc.apps.jseba.dev", "https://k8s.int.jseba.dev"],
+            ["https://oidc.apps.jseba.dev"],
         )
         api_arg_map = {a["name"]: a["value"] for a in api_args}
         self.assertEqual(api_arg_map["encryption-provider-config"], "/etc/kubernetes/enc/encryption-config.yaml")

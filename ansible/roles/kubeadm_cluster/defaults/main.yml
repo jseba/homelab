@@ -28,9 +28,8 @@ kubeadm_api_server_cert_sans:
   - kcp03.int.jseba.dev
 
 kubeadm_service_account_issuer: https://oidc.apps.jseba.dev
-# Secondary issuers accepted during migration (remove https://k8s.int.jseba.dev once GCP WIF is retired).
-kubeadm_service_account_extra_issuers:
-  - https://k8s.int.jseba.dev
+# Optional secondary issuers accepted during an issuer transition (empty once cutover completes).
+kubeadm_service_account_extra_issuers: []
 kubeadm_sa_extra_key_files: []
 
 kubeadm_oidc_enabled: true

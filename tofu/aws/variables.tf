@@ -61,6 +61,17 @@ variable "github_repository" {
   }
 }
 
+variable "github_oidc_subject" {
+  description = "Exact immutable GitHub Actions OIDC sub claim permitted to assume the GitOps publisher role."
+  type        = string
+  default     = "repo:jseba@8493711/homelab@1484206901:ref:refs/heads/main"
+
+  validation {
+    condition     = can(regex("^repo:[^:]+:ref:refs/heads/main$", var.github_oidc_subject))
+    error_message = "github_oidc_subject must be pinned to refs/heads/main."
+  }
+}
+
 variable "alert_email" {
   description = "Email address subscribed to SNS security alerts (Root and breakglass-admin sign-ins)."
   type        = string

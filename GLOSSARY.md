@@ -28,3 +28,11 @@ The `k8s/bootstrap/` manifest tree permanently reconciled by Flux (`source-contr
 
 **Layer-1 workloads**:
 The `k8s/apps/` manifest tree reconciled by Argo CD from the `kosmos-gitops` OCI artifact once Layer-0 bootstrap is healthy, covering platform observability, CNPG database clusters, Authentik, Nautobot, SeaweedFS, `cluster-autoscaler`, and user applications, with `AppProject` boundaries denying write access to Layer-0 namespaces.
+
+### Git forge and CI
+
+**GitOps publisher boundary**:
+The isolated `woodpecker-gitops-publish` namespace and dedicated `role=gitops-publisher` Woodpecker agent that assumes `sebalabs-k8s-gitops-publisher` via AWS IAM OIDC (`oidc.apps.jseba.dev`) with scoped ECR push (`sebalabs/gitops-manifests` only) and AWS KMS Cosign signing access for protected `main`-branch OCI manifest publishing, separated by RBAC, admission policy, and Cilium `NetworkPolicy` from general CI step pods in `woodpecker-runs`.
+
+**Break-glass push mirror**:
+The private GitHub repository (`github.com/jseba/homelab`) kept continuously synchronized by automated Forgejo push-mirroring whose `.github/workflows/publish-gitops-oci.yml` workflow is restricted to manual `workflow_dispatch` triggers, allowing cold-cluster or in-cluster forge outage recovery to push and KMS Cosign-sign AWS ECR `sebalabs/gitops-manifests` without racing steady-state Woodpecker publishing or creating a circular Layer-0/Layer-1 bootstrap dependency.

@@ -18,6 +18,7 @@ permissions:
   id-token: write
 
 env:
+  GIT_DEFAULT_HASH: sha256
   AWS_REGION: us-west-2
   AWS_ROLE_ARN: arn:aws:iam::530259686333:role/sebalabs-github-gitops-publisher
   ECR_REGISTRY: 530259686333.dkr.ecr.us-west-2.amazonaws.com
@@ -30,7 +31,7 @@ jobs:
     if: github.ref == 'refs/heads/main'
     steps:
       - name: Checkout repository
-        uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Verify k8s/ tree contains no plaintext private keys
         shell: bash
@@ -76,8 +77,10 @@ jobs:
             -czf "$work/homelab-manifests.tar.gz" \
             k8s
 
-          aws ecr get-login-password --region "$AWS_REGION" | \
-            oras login "$ECR_REGISTRY" --username AWS --password-stdin
+          ecr_password="$(aws ecr get-login-password --region "$AWS_REGION")"
+          printf '%s' "$ecr_password" | oras login "$ECR_REGISTRY" --username AWS --password-stdin
+          printf '%s' "$ecr_password" | docker login "$ECR_REGISTRY" --username AWS --password-stdin
+          unset ecr_password
 
           digest="$(
             cd "$work"

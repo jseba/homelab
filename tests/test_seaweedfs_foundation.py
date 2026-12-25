@@ -104,8 +104,25 @@ class SeaweedfsFoundationManifestTests(unittest.TestCase):
             "none",
         )
         tpl = yq('select(.kind == "ExternalSecret") | .spec.target.template.data["s3.json"]', sec)
-        for identity in ('"name": "admin"', '"name": "backups"', '"name": "observability"'):
+        for identity in (
+            '"name": "admin"',
+            '"name": "backups"',
+            '"name": "observability"',
+            '"name": "forgejo"',
+            '"name": "woodpecker"',
+        ):
             self.assertIn(identity, tpl)
+        for scoped_action in (
+            '"Read:forgejo-storage"',
+            '"Write:forgejo-storage"',
+            '"List:forgejo-storage"',
+            '"Tagging:forgejo-storage"',
+            '"Read:woodpecker-cache"',
+            '"Write:woodpecker-cache"',
+            '"List:woodpecker-cache"',
+            '"Tagging:woodpecker-cache"',
+        ):
+            self.assertIn(scoped_action, tpl)
 
         ns_text = (SEAWEEDFS_DIR / "namespace.yaml").read_text(encoding="utf-8")
         self.assertIn("/srv/k8s-hdd-01/seaweedfs", ns_text)

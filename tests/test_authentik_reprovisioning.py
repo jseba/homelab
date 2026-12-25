@@ -136,10 +136,13 @@ class AuthentikReprovisioningBoundaryTests(unittest.TestCase):
         ob_pol = (ROOT / "tofu/openbao/policies.tf").read_text(encoding="utf-8")
         self.assertIn('eso-openbao-monitoring = {', ob_pol)
         self.assertIn('eso-openbao-nautobot = {', ob_pol)
+        self.assertIn('eso-openbao-forgejo = {', ob_pol)
+        self.assertIn('eso-openbao-woodpecker = {', ob_pol)
         self.assertIn('path "oidc/data/*"', ob_pol)
         self.assertIn('path "oidc/metadata/*"', ob_pol)
+        self.assertIn('path "oidc/data/forgejo"', ob_pol)
 
-        # 3. tofu/authentik publishes Grafana and Nautobot OIDC client secrets to OpenBao oidc/ mount.
+        # 3. tofu/authentik publishes Grafana, Nautobot, and Forgejo OIDC client secrets to OpenBao oidc/ mount.
         grafana_tf = (TOFU_AUTHENTIK / "grafana-pilot.tf").read_text(encoding="utf-8")
         self.assertIn('resource "vault_kv_secret_v2" "grafana_pilot_oidc"', grafana_tf)
         self.assertIn('mount               = "oidc"', grafana_tf)
@@ -149,6 +152,12 @@ class AuthentikReprovisioningBoundaryTests(unittest.TestCase):
         self.assertIn('resource "vault_kv_secret_v2" "nautobot_oidc"', nautobot_tf)
         self.assertIn('mount               = "oidc"', nautobot_tf)
         self.assertIn('name                = "nautobot"', nautobot_tf)
+
+        forgejo_tf = (TOFU_AUTHENTIK / "forgejo.tf").read_text(encoding="utf-8")
+        self.assertIn('resource "vault_kv_secret_v2" "forgejo_oidc"', forgejo_tf)
+        self.assertIn('mount               = "oidc"', forgejo_tf)
+        self.assertIn('name                = "forgejo"', forgejo_tf)
+        self.assertIn("https://git.apps.jseba.dev/user/oauth2/authentik/callback", forgejo_tf)
 
         tofu_sh = (TOFU_AUTHENTIK / "tofu.sh").read_text(encoding="utf-8")
         common_sh = (ROOT / "tofu/lib/tofu-common.sh").read_text(encoding="utf-8")

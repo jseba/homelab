@@ -20,6 +20,12 @@ locals {
     flux_source_controller = "system:serviceaccount:flux-system:source-controller"
     seaweedfs_backup       = "system:serviceaccount:seaweedfs:seaweedfs-db"
     seaweedfs_restore      = "system:serviceaccount:seaweedfs-restore:seaweedfs-db-restore"
+    forgejo_backup         = "system:serviceaccount:forgejo:forgejo-db"
+    forgejo_restore        = "system:serviceaccount:forgejo-restore:forgejo-db-restore"
+    forgejo_git_backup     = "system:serviceaccount:forgejo:forgejo-git-backup"
+    woodpecker_backup      = "system:serviceaccount:woodpecker:woodpecker-db"
+    woodpecker_restore     = "system:serviceaccount:woodpecker-restore:woodpecker-db-restore"
+    gitops_publisher       = "system:serviceaccount:woodpecker-gitops-publish:ecr-publisher"
   }
 
   oidc_discovery_document = jsonencode({

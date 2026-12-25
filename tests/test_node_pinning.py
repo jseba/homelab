@@ -161,7 +161,7 @@ class K8sManifestAndOciWorkflowTests(unittest.TestCase):
         tf_text = TOFU_GITOPS_OCI.read_text(encoding="utf-8")
         self.assertIn('name                 = "sebalabs/gitops-manifests"', tf_text)
         self.assertIn('name               = "sebalabs-github-gitops-publisher"', tf_text)
-        self.assertIn('values   = ["repo:${var.github_repository}:ref:refs/heads/main"]', tf_text)
+        self.assertIn("values   = [var.github_oidc_subject]", tf_text)
         self.assertIn('name               = "sebalabs-k8s-flux-source-controller"', tf_text)
 
 

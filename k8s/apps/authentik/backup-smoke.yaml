@@ -20,47 +20,53 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       containers:
-        - name: gcs
+        - name: s3
           image: ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar@sha256:c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0
           command: ["/venv/bin/python3", "-u", "-c"]
           args:
             - |
               import os
 
-              from google.api_core.exceptions import Forbidden
-              from google.cloud import storage
+              import boto3
+              from botocore.exceptions import ClientError
 
               supplied_object = os.environ["SMOKE_OBJECT"]
               if os.environ["SMOKE_MODE"] == "restore" and not supplied_object.startswith("smoke/"):
                   raise ValueError("Restore requires an object under smoke/")
-              bucket = storage.Client().bucket(os.environ["BACKUP_BUCKET"])
-              marker = b"authentik backup WIF smoke check"
+              bucket = os.environ["BACKUP_BUCKET"]
+              marker = b"authentik backup IRSA smoke check"
               probe = f"smoke/{os.environ['POD_UID']}.txt"
-              blob = bucket.blob(supplied_object or probe)
-              if not bucket.exists():
-                  raise RuntimeError("backup bucket is missing")
+              key = supplied_object or probe
+              s3 = boto3.client("s3", region_name=os.environ["AWS_REGION"])
               if not supplied_object:
-                  blob.upload_from_string(marker, if_generation_match=0)
-              if not any(match.name == blob.name for match in bucket.list_blobs(prefix=blob.name)):
+                  s3.put_object(Bucket=bucket, Key=key, Body=marker, IfNoneMatch="*")
+              listing = s3.list_objects_v2(Bucket=bucket, Prefix=key)
+              if not any(obj["Key"] == key for obj in listing.get("Contents", [])):
                   raise RuntimeError("smoke object missing from listing")
-              if blob.download_as_bytes() != marker:
+              body = s3.get_object(Bucket=bucket, Key=key)["Body"].read()
+              if body != marker:
                   raise RuntimeError("smoke marker mismatch")
               if supplied_object:
                   try:
-                      bucket.blob(probe).upload_from_string(marker, if_generation_match=0)
-                  except Forbidden:
-                      print("Restore identity read succeeded and write was denied")
+                      s3.put_object(Bucket=bucket, Key=probe, Body=marker, IfNoneMatch="*")
+                  except ClientError as exc:
+                      if exc.response["Error"]["Code"] in ("AccessDenied", "403"):
+                          print("Restore identity read succeeded and write was denied")
+                      else:
+                          raise
                   else:
                       raise RuntimeError("restore identity can write")
               else:
-                  print(blob.name)
+                  print(key)
           env:
-            - name: GOOGLE_CLOUD_PROJECT
-              value: project-1ddac4e9-eb29-4bf1-b5b
-            - name: GOOGLE_APPLICATION_CREDENTIALS
-              value: /projected/google-wif/credentials.json
+            - name: AWS_REGION
+              value: us-west-2
+            - name: AWS_ROLE_ARN
+              value: arn:aws:iam::530259686333:role/sebalabs-k8s-authentik-backup
+            - name: AWS_WEB_IDENTITY_TOKEN_FILE
+              value: /projected/aws/token
             - name: BACKUP_BUCKET
-              value: kosmos-a-authentik-backups-194267936710
+              value: sebalabs-k8s-authentik-backups-530259686333
             - name: SMOKE_OBJECT
               value: ""
             - name: SMOKE_MODE
@@ -81,19 +87,14 @@ spec:
             limits:
               memory: 256Mi
           volumeMounts:
-            - name: google-wif
-              mountPath: /projected/google-wif
+            - name: aws-token
+              mountPath: /projected/aws
               readOnly: true
       volumes:
-        - name: google-wif
+        - name: aws-token
           projected:
             sources:
               - serviceAccountToken:
-                  audience: //iam.googleapis.com/projects/194267936710/locations/global/workloadIdentityPools/kosmos-a/providers/kubernetes
+                  audience: sts.amazonaws.com
                   expirationSeconds: 3600
                   path: token
-              - secret:
-                  name: authentik-backup-adc
-                  items:
-                    - key: credentials.json
-                      path: credentials.json

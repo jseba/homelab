@@ -23,9 +23,9 @@ spec:
   projectedVolumeTemplate:
     sources:
       - serviceAccountToken:
-          audience: //iam.googleapis.com/projects/194267936710/locations/global/workloadIdentityPools/kosmos-a/providers/kubernetes
+          audience: sts.amazonaws.com
           expirationSeconds: 3600
-          path: google-wif/token
+          path: aws/token
   storage:
     storageClass: piraeus-local-flash
     size: 20Gi

@@ -12,9 +12,8 @@ import sys
 import urllib.error
 import urllib.request
 
-PRODUCTION_ADDR = "https://127.0.0.1:18200"
+PRODUCTION_ADDR = "https://openbao.apps.jseba.dev"
 RESTORE_ADDR = "https://127.0.0.1:18201"
-CA_FILE = "k8s/bootstrap/secrets/openbao-ca.pem"
 ATTEMPT = "sys/generate-root-token/attempt"
 POLICY = "openbao-root-recovery"
 
@@ -45,7 +44,7 @@ def main():
     signal.signal(signal.SIGTERM, terminate)
 
 
-    context = ssl.create_default_context(cafile=CA_FILE)
+    context = ssl.create_default_context()
     opener = urllib.request.build_opener(
         urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=context), NoRedirect()
     )
@@ -155,8 +154,8 @@ def main():
         shell_env.pop("VAULT_TOKEN", None)
         shell_env.pop("BASH_ENV", None)
         shell_env.pop("ENV", None)
-        shell_env.update(BAO_TOKEN=root_token, BAO_ADDR=addr,
-                         BAO_CACERT=os.path.abspath(CA_FILE), HISTFILE="/dev/null")
+        shell_env.pop("BAO_CACERT", None)
+        shell_env.update(BAO_TOKEN=root_token, BAO_ADDR=addr, HISTFILE="/dev/null")
         subprocess.run(["bash", "--noprofile", "--norc"], env=shell_env, check=True)
     finally:
         # Do not let repeated terminal interrupts interrupt token cleanup.

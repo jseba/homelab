@@ -7,19 +7,23 @@ metadata:
     argocd.argoproj.io/sync-wave: "-1"
 spec:
   configuration:
-    destinationPath: gs://kosmos-a-authentik-backups-194267936710/postgres
-    googleCredentials:
-      applicationCredentials:
-        name: authentik-backup-adc
-        key: credentials.json
+    destinationPath: s3://sebalabs-k8s-authentik-backups-530259686333/postgres
+    s3Credentials:
+      inheritFromIAMRole: true
     wal:
       compression: gzip
     data:
       compression: gzip
   instanceSidecarConfiguration:
     env:
-      - name: GOOGLE_CLOUD_PROJECT
-        value: project-1ddac4e9-eb29-4bf1-b5b
+      - name: AWS_REGION
+        value: us-west-2
+      - name: AWS_DEFAULT_REGION
+        value: us-west-2
+      - name: AWS_ROLE_ARN
+        value: arn:aws:iam::530259686333:role/sebalabs-k8s-authentik-backup
+      - name: AWS_WEB_IDENTITY_TOKEN_FILE
+        value: /projected/aws/token
   retentionPolicy: "30d"
 ---
 apiVersion: barmancloud.cnpg.io/v1
@@ -31,19 +35,23 @@ metadata:
     argocd.argoproj.io/sync-wave: "-1"
 spec:
   configuration:
-    destinationPath: gs://kosmos-a-authentik-backups-194267936710/postgres
-    googleCredentials:
-      applicationCredentials:
-        name: authentik-backup-adc
-        key: credentials.json
+    destinationPath: s3://sebalabs-k8s-authentik-backups-530259686333/postgres
+    s3Credentials:
+      inheritFromIAMRole: true
     wal:
       compression: gzip
     data:
       compression: gzip
   instanceSidecarConfiguration:
     env:
-      - name: GOOGLE_CLOUD_PROJECT
-        value: project-1ddac4e9-eb29-4bf1-b5b
+      - name: AWS_REGION
+        value: us-west-2
+      - name: AWS_DEFAULT_REGION
+        value: us-west-2
+      - name: AWS_ROLE_ARN
+        value: arn:aws:iam::530259686333:role/sebalabs-k8s-authentik-restore
+      - name: AWS_WEB_IDENTITY_TOKEN_FILE
+        value: /projected/aws/token
 ---
 apiVersion: postgresql.cnpg.io/v1
 kind: ScheduledBackup

@@ -9,12 +9,12 @@ repo_root=$(cd -- "$module_directory/../.." && pwd -P)
 source "$repo_root/tofu/lib/tofu-common.sh"
 tofu_common_init
 
-kube_context=${OPENBAO_TOFU_KUBE_CONTEXT:-sebalabs-kosmos-a}
+kube_context=${OPENBAO_TOFU_KUBE_CONTEXT:-k8s-admin}
 openbao_namespace=${OPENBAO_TOFU_NAMESPACE:-openbao-admin}
-bao_cacert="$repo_root/k8s/bootstrap/secrets/openbao-ca.pem"
 bootstrap_mode=${OPENBAO_TOFU_BOOTSTRAP:-0}
 subcommand=${1:-}
 
+export AWS_PROFILE="${AWS_PROFILE:-sebalabs-admin}"
 tofu_require_cmds tofu
 
 if tofu_subcommand_needs_state "$subcommand"; then
@@ -42,16 +42,15 @@ if [[ "$needs_openbao_api" == "1" ]]; then
         echo 'OPENBAO_TOFU_BOOTSTRAP=1 requires VAULT_TOKEN to be set.' >&2
         exit 1
       fi
-      tofu_openbao_ensure_addr "$kube_context" "$bao_cacert"
+      tofu_openbao_ensure_addr "$kube_context"
       export VAULT_ADDR="$TOFU_BAO_ADDR"
-      export VAULT_CACERT="$TOFU_BAO_CACERT"
       ;;
     0)
       if [[ -n "${VAULT_TOKEN:-}" ]]; then
         echo 'VAULT_TOKEN is already set. Unset it so tofu.sh mints a short-lived OpenBao token, or set OPENBAO_TOFU_BOOTSTRAP=1.' >&2
         exit 1
       fi
-      tofu_openbao_ensure_addr "$kube_context" "$bao_cacert"
+      tofu_openbao_ensure_addr "$kube_context"
       tofu_openbao_login_k8s "$kube_context" "$openbao_namespace" "$openbao_role"
       ;;
     *)

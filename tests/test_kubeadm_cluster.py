@@ -268,14 +268,14 @@ echo '{"data":"ENC[AES256_GCM,data:ZmFrZQ==]","sops":{"age":[{"recipient":"age1t
 """,
                 encoding="utf-8",
             )
-            (bin_dir / "gcloud").write_text(
+            (bin_dir / "aws").write_text(
                 f"""#!/bin/bash
 set -euo pipefail
 echo "$*" >> "{upload_log}"
 """,
                 encoding="utf-8",
             )
-            for tool in ("etcdctl", "etcdutl", "sops", "gcloud"):
+            for tool in ("etcdctl", "etcdutl", "sops", "aws"):
                 (bin_dir / tool).chmod(0o755)
 
             base_env = dict(
@@ -291,13 +291,14 @@ echo "$*" >> "{upload_log}"
             self.assertIn("not the etcd Raft leader", res_f.stdout)
             self.assertFalse(upload_log.exists())
 
-            # Leader takes snapshot, encrypts with SOPS, and uploads conditionally to GCS.
+            # Leader takes snapshot, encrypts with SOPS, and uploads conditionally to AWS S3.
             res_l = subprocess.run([str(bkp_path)], env=dict(base_env, MOCK_IS_LEADER="1"), capture_output=True, text=True, timeout=5)
             self.assertEqual(res_l.returncode, 0, res_l.stderr)
-            self.assertIn("uploaded encrypted snapshot gs://kosmos-a-etcd-backups-194267936710/", res_l.stdout)
+            self.assertIn("uploaded encrypted snapshot s3://sebalabs-k8s-etcd-backups-530259686333/", res_l.stdout)
             uploads = upload_log.read_text(encoding="utf-8")
-            self.assertIn("--if-generation-match=0", uploads)
-            self.assertIn("gs://kosmos-a-etcd-backups-194267936710/etcd-", uploads)
+            self.assertIn("--if-none-match *", uploads)
+            self.assertIn("--bucket sebalabs-k8s-etcd-backups-530259686333", uploads)
+            self.assertIn("--key etcd-", uploads)
 
     def test_bootstrap_and_rolling_upgrade_playbooks_compile_cleanly(self):
         with warnings.catch_warnings():

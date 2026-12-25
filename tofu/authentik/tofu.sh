@@ -9,35 +9,16 @@ repo_root=$(cd -- "$module_directory/../.." && pwd -P)
 source "$repo_root/tofu/lib/tofu-common.sh"
 tofu_common_init
 
-key_file=${AUTHENTIK_TOFU_STATE_KEY_FILE:-"$module_directory/state-key.sops.yaml"}
-kube_context=${AUTHENTIK_TOFU_KUBE_CONTEXT:-sebalabs-kosmos-a}
+kube_context=${AUTHENTIK_TOFU_KUBE_CONTEXT:-k8s-admin}
 openbao_namespace=${AUTHENTIK_TOFU_OPENBAO_NAMESPACE:-openbao-admin}
 openbao_role=${AUTHENTIK_TOFU_OPENBAO_ROLE:-authentik-tofu}
 openbao_secret_path=${AUTHENTIK_TOFU_OPENBAO_SECRET_PATH:-services/authentik/tofu}
-bao_cacert="$repo_root/k8s/bootstrap/secrets/openbao-ca.pem"
 bootstrap_mode=${AUTHENTIK_TOFU_BOOTSTRAP:-0}
 authentik_port_forward=${AUTHENTIK_TOFU_PORT_FORWARD:-0}
 subcommand=${1:-}
 
+export AWS_PROFILE="${AWS_PROFILE:-sebalabs-admin}"
 tofu_require_cmds tofu
-
-if tofu_subcommand_needs_state "$subcommand"; then
-  if [[ -n ${TF_ENCRYPTION:-} ]]; then
-    echo 'TF_ENCRYPTION is already set. Unset it before using this root.' >&2
-    exit 1
-  fi
-  if [[ $key_file != /* || ! -f $key_file ]]; then
-    echo 'Provide an existing absolute path for the encrypted Authentik state key.' >&2
-    exit 1
-  fi
-  tofu_require_cmds sops jq
-
-  state_passphrase=$(sops --decrypt --extract '["passphrase"]' "$key_file")
-  export TF_ENCRYPTION
-  TF_ENCRYPTION=$(AUTHENTIK_STATE_PASSPHRASE="$state_passphrase" jq -cn \
-    '{key_provider: {pbkdf2: {authentik: {passphrase: env.AUTHENTIK_STATE_PASSPHRASE}}}}')
-  unset state_passphrase
-fi
 
 needs_authentik_token=1
 case "$subcommand" in
@@ -64,7 +45,7 @@ if [[ $needs_authentik_token == 1 ]]; then
         exit 1
       fi
 
-      tofu_openbao_ensure_addr "$kube_context" "$bao_cacert"
+      tofu_openbao_ensure_addr "$kube_context"
       tofu_openbao_login_k8s "$kube_context" "$openbao_namespace" "$openbao_role"
 
       TF_VAR_authentik_token=$(

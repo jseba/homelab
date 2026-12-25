@@ -29,17 +29,18 @@ class TofuWrapperTests(unittest.TestCase):
             )
             self.assertEqual(res.returncode, 0, f"{script.relative_to(ROOT)}: {res.stderr}")
 
-    def test_openbao_tfvars_sops_encrypted_for_all_recipients(self):
-        sops_cfg = (ROOT / ".sops.yaml").read_text(encoding="utf-8")
-        expected_recipients = set(re.findall(r"age1[0-9a-z]+", sops_cfg.split("creation_rules:", 1)[1]))
-        self.assertGreaterEqual(len(expected_recipients), 3)
-
-        openbao_tfvars = ROOT / "tofu/openbao/tfvars.sops.json"
-        self.assertTrue(openbao_tfvars.is_file(), "missing tofu/openbao/tfvars.sops.json")
-        ob_data = json.loads(openbao_tfvars.read_text(encoding="utf-8"))
-        self.assertEqual(sorted(k for k in ob_data if k != "sops"), ["state_kms_key"])
-        self.assertTrue(ob_data["state_kms_key"].startswith("ENC[AES256_GCM,"))
-        self.assertEqual({entry["recipient"] for entry in ob_data["sops"]["age"]}, expected_recipients)
+    def test_openbao_and_authentik_use_shared_aws_kms_state_encryption(self):
+        for root_name in ("openbao", "authentik"):
+            enc_text = (ROOT / f"tofu/{root_name}/encryption.tf").read_text(encoding="utf-8")
+            self.assertIn('key_provider "aws_kms" "state"', enc_text)
+            self.assertIn("enforced = true", enc_text)
+            ver_text = (ROOT / f"tofu/{root_name}/versions.tf").read_text(encoding="utf-8")
+            self.assertIn('backend "s3"', ver_text)
+            self.assertIn('bucket       = "sebalabs-tofu-state-530259686333"', ver_text)
+            self.assertIn(f'key          = "{root_name}/terraform.tfstate"', ver_text)
+            self.assertIn("use_lockfile = true", ver_text)
+            var_text = (ROOT / f"tofu/{root_name}/variables.tf").read_text(encoding="utf-8")
+            self.assertIn('default     = "alias/sebalabs-tofu-state"', var_text)
 
     def test_tofu_gcp_wrapper_loads_tfvars_sops_and_respects_overrides(self):
         with tempfile.TemporaryDirectory(dir="/tmp") as tmpdir:
@@ -201,7 +202,7 @@ env | grep -E '^(VAULT_|TF_VAR_|TF_ENCRYPTION=)' | sort || true
             self.assertEqual(res_val.stdout.strip(), "")
             self.assertFalse(events_log.exists())
 
-            # 2. tofu/openbao plan uses openbao-tofu, starts & cleans up port-forward, revokes token
+            # 2. tofu/openbao plan uses openbao-tofu, connects directly to https://openbao.apps.jseba.dev, revokes token
             res_plan = subprocess.run(
                 ["bash", str(tmp / "tofu/openbao/tofu.sh"), "plan"],
                 env=base_env,
@@ -211,7 +212,8 @@ env | grep -E '^(VAULT_|TF_VAR_|TF_ENCRYPTION=)' | sort || true
             )
             self.assertEqual(res_plan.returncode, 0, res_plan.stderr)
             plan_env = dict(line.split("=", 1) for line in res_plan.stdout.strip().splitlines())
-            self.assertEqual(plan_env["VAULT_ADDR"], "https://127.0.0.1:48200")
+            self.assertEqual(plan_env["VAULT_ADDR"], "https://openbao.apps.jseba.dev")
+            self.assertNotIn("VAULT_CACERT", plan_env)
             self.assertEqual(plan_env["VAULT_TOKEN"], "short-lived-bao-token")
             self.assertEqual(plan_env["TF_VAR_state_kms_key"], "projects/p/locations/global/keyRings/r/cryptoKeys/openbao")
             events = events_log.read_text(encoding="utf-8")
@@ -230,7 +232,7 @@ env | grep -E '^(VAULT_|TF_VAR_|TF_ENCRYPTION=)' | sort || true
             self.assertEqual(res_apply.returncode, 0, res_apply.stderr)
             self.assertIn("role=openbao-tofu-apply ", events_log.read_text(encoding="utf-8"))
 
-            # 4. tofu/authentik plan with AUTHENTIK_TOFU_PORT_FORWARD=1 forwards both OpenBao and Authentik
+            # 4. tofu/authentik plan with AUTHENTIK_TOFU_PORT_FORWARD=1 uses https://openbao.apps.jseba.dev and forwards Authentik
             events_log.unlink()
             res_auth = subprocess.run(
                 ["bash", str(tmp / "tofu/authentik/tofu.sh"), "plan"],
@@ -241,7 +243,8 @@ env | grep -E '^(VAULT_|TF_VAR_|TF_ENCRYPTION=)' | sort || true
             )
             self.assertEqual(res_auth.returncode, 0, res_auth.stderr)
             auth_env = dict(line.split("=", 1) for line in res_auth.stdout.strip().splitlines())
-            self.assertEqual(auth_env["VAULT_ADDR"], "https://127.0.0.1:48200")
+            self.assertEqual(auth_env["VAULT_ADDR"], "https://openbao.apps.jseba.dev")
+            self.assertNotIn("VAULT_CACERT", auth_env)
             self.assertEqual(auth_env["VAULT_TOKEN"], "short-lived-bao-token")
             self.assertEqual(auth_env["TF_VAR_authentik_token"], "authentik-api-token")
             self.assertEqual(auth_env["TF_VAR_authentik_url"], "http://127.0.0.1:48080")

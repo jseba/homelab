@@ -23,8 +23,8 @@ Self-hosted Kubernetes-native CI engine (`ADR 0003`, `LAB-130`–`LAB-132`), rec
 
 The rootless (`UID/GID 1000`, `linux/amd64`) CI toolchain image is defined declaratively with Chainguard `apko` on Wolfi OS in [toolchain/apko.yaml](toolchain/apko.yaml) and built/published without a Docker daemon via [toolchain/build.sh](toolchain/build.sh) (which appends a SHA-256-verified static `koalaman/shellcheck` `v0.11.0` layer via `crane append`).
 
-- **Published digest (`v1`)**: `git.apps.jseba.dev/jseba/homelab-ci:v1@sha256:87fe4f8f81869fadb3cf2c69c7881a345819668ba118697d876c69b814dce923` (stored on SeaweedFS S3 `forgejo-storage`).
-- **Included tools**: `kubectl` (`1.36`), `helm` (`3.19`), `yq` (`4.x`), `jq`, `shellcheck` (`0.11.0`), `python3` (`3.14`) + `pyyaml`, `ansible-core`, `tofu` (`1.11`), `oras`, `cosign`, `aws` CLI v2, GNU `tar` (`--sort=name --mtime='@0'`), `git` (native SHA-256), `bash`, `curl`, `openssl`, `ca-certificates`.
+- **Published digest (`v2`)**: `git.apps.jseba.dev/jseba/homelab-ci:v2@sha256:bd29384757031ad21316b0b750ebf13ec439c98aebd6f8fa692dac922c1b7147` (stored on SeaweedFS S3 `forgejo-storage`).
+- **Included tools**: `kubectl` (`1.36`), `helm` (`3.19`), `yq` (`4.x`), `jq`, `shellcheck` (`0.11.0`), `python3` (`3.14`) + `pyyaml`, `ansible-core` + `community.general` (`10.7.0`), `tofu` (`1.11`), `sops`, `age`, `oras`, `cosign`, `aws` CLI v2, GNU `tar` (`--sort=name --mtime='@0'`), `git` (native SHA-256), `bash`, `curl`, `openssl`, `ca-certificates`.
 - **Local linting**: `devenv.nix` includes `woodpecker-cli` (`woodpecker-cli lint .woodpecker/`).
 
 ## Reusable `PSA restricted` Builder & Cache Patterns
@@ -36,7 +36,7 @@ All general CI steps execute inside `woodpecker-runs` (`PSA restricted`, `UID/GI
 ```yaml
 steps:
   - name: validate
-    image: git.apps.jseba.dev/jseba/homelab-ci:v1@sha256:87fe4f8f81869fadb3cf2c69c7881a345819668ba118697d876c69b814dce923
+    image: git.apps.jseba.dev/jseba/homelab-ci:v2@sha256:bd29384757031ad21316b0b750ebf13ec439c98aebd6f8fa692dac922c1b7147
     commands:
       - python3 -m unittest discover -s tests
       - kubectl kustomize k8s/apps/woodpecker >/dev/null
@@ -74,7 +74,7 @@ steps:
 ```yaml
 steps:
   - name: prepare-oci-auth
-    image: git.apps.jseba.dev/jseba/homelab-ci:v1@sha256:87fe4f8f81869fadb3cf2c69c7881a345819668ba118697d876c69b814dce923
+    image: git.apps.jseba.dev/jseba/homelab-ci:v2@sha256:bd29384757031ad21316b0b750ebf13ec439c98aebd6f8fa692dac922c1b7147
     environment:
       FORGEJO_OCI_USER:
         from_secret: forgejo_oci_user
@@ -108,7 +108,7 @@ steps:
 ```yaml
 steps:
   - name: s3-cache
-    image: git.apps.jseba.dev/jseba/homelab-ci:v1@sha256:87fe4f8f81869fadb3cf2c69c7881a345819668ba118697d876c69b814dce923
+    image: git.apps.jseba.dev/jseba/homelab-ci:v2@sha256:bd29384757031ad21316b0b750ebf13ec439c98aebd6f8fa692dac922c1b7147
     environment:
       AWS_EC2_METADATA_DISABLED: "true"
       AWS_DEFAULT_REGION: us-east-1

@@ -130,8 +130,8 @@ class K8sManifestAndOciWorkflowTests(unittest.TestCase):
     def test_gitops_oci_publish_workflow_and_tofu_contract(self):
         wf = yq_docs(WORKFLOW_OCI)[0]
         self.assertEqual(wf["permissions"], {"contents": "read", "id-token": "write"})
-        self.assertEqual(wf["on"]["push"]["branches"], ["main"])
-        self.assertIn("k8s/**", wf["on"]["push"]["paths"])
+        self.assertEqual(list(wf["on"].keys()), ["workflow_dispatch"])
+        self.assertNotIn("push", wf["on"])
         self.assertEqual(
             wf["env"]["ECR_REPOSITORY"],
             "530259686333.dkr.ecr.us-west-2.amazonaws.com/sebalabs/gitops-manifests",
@@ -139,6 +139,10 @@ class K8sManifestAndOciWorkflowTests(unittest.TestCase):
         self.assertEqual(
             wf["env"]["AWS_ROLE_ARN"],
             "arn:aws:iam::530259686333:role/sebalabs-github-gitops-publisher",
+        )
+        self.assertEqual(
+            wf["env"]["GITOPS_COSIGN_KMS_KEY"],
+            "awskms:///arn:aws:kms:us-west-2:530259686333:alias/sebalabs-k8s-gitops-cosign",
         )
 
         job = wf["jobs"]["publish"]

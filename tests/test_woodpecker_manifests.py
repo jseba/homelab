@@ -275,7 +275,7 @@ class WoodpeckerManifestTests(unittest.TestCase):
         self.assertEqual(apko_doc["accounts"]["run-as"], 1000)
         self.assertEqual(apko_doc["archs"], ["amd64"])
         pkgs = set(apko_doc["contents"]["packages"])
-        for expected_pkg in ("kubectl-1.36", "helm-3", "yq", "jq", "opentofu-1.11", "oras", "cosign", "aws-cli-2", "gnutar"):
+        for expected_pkg in ("kubectl-1.36", "helm-3", "yq", "jq", "opentofu-1.11", "sops", "age", "oras", "cosign", "aws-cli-2", "gnutar"):
             self.assertIn(expected_pkg, pkgs)
 
 

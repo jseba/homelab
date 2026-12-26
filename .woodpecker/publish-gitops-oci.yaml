@@ -19,7 +19,7 @@ labels:
 
 steps:
   - name: publish-and-sign-gitops-oci
-    image: git.apps.jseba.dev/jseba/homelab-ci:v1@sha256:87fe4f8f81869fadb3cf2c69c7881a345819668ba118697d876c69b814dce923
+    image: git.apps.jseba.dev/jseba/homelab-ci:v2@sha256:bd29384757031ad21316b0b750ebf13ec439c98aebd6f8fa692dac922c1b7147
     environment:
       ECR_REGISTRY: 530259686333.dkr.ecr.us-west-2.amazonaws.com
       ECR_REPOSITORY: 530259686333.dkr.ecr.us-west-2.amazonaws.com/sebalabs/gitops-manifests

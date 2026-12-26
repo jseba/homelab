@@ -18,7 +18,7 @@ labels:
 
 steps:
   - name: scan-private-keys
-    image: git.apps.jseba.dev/jseba/homelab-ci:v1@sha256:87fe4f8f81869fadb3cf2c69c7881a345819668ba118697d876c69b814dce923
+    image: git.apps.jseba.dev/jseba/homelab-ci:v2@sha256:bd29384757031ad21316b0b750ebf13ec439c98aebd6f8fa692dac922c1b7147
     commands:
       - set -euo pipefail
       - |
@@ -29,7 +29,7 @@ steps:
       - 'echo "OK: zero plaintext private keys under k8s/"'
 
   - name: kustomize-and-yaml-validate
-    image: git.apps.jseba.dev/jseba/homelab-ci:v1@sha256:87fe4f8f81869fadb3cf2c69c7881a345819668ba118697d876c69b814dce923
+    image: git.apps.jseba.dev/jseba/homelab-ci:v2@sha256:bd29384757031ad21316b0b750ebf13ec439c98aebd6f8fa692dac922c1b7147
     commands:
       - set -euo pipefail
       - echo "=== Validating YAML syntax under k8s/ ==="
@@ -54,7 +54,7 @@ steps:
         done
 
   - name: k8s-manifest-tests
-    image: git.apps.jseba.dev/jseba/homelab-ci:v1@sha256:87fe4f8f81869fadb3cf2c69c7881a345819668ba118697d876c69b814dce923
+    image: git.apps.jseba.dev/jseba/homelab-ci:v2@sha256:bd29384757031ad21316b0b750ebf13ec439c98aebd6f8fa692dac922c1b7147
     commands:
       - set -euo pipefail
       - |

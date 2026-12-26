@@ -34,6 +34,8 @@ contents:
     - py3.14-ansible-core
     - opentofu-1.11
     - opentofu-1.11-compat
+    - sops
+    - age
     - oras
     - cosign
     - aws-cli-2
@@ -68,6 +70,7 @@ environment:
   LANG: C.UTF-8
   PYTHONUNBUFFERED: "1"
   ANSIBLE_LOCAL_TEMP: /tmp/.ansible-tmp
+  ANSIBLE_COLLECTIONS_PATH: /usr/share/ansible/collections
 
 archs:
   - amd64

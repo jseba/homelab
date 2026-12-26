@@ -77,18 +77,12 @@ data:
 
     [packages]
     ENABLED = true
-    STORAGE_TYPE = minio
-
-    [lfs]
-    STORAGE_TYPE = minio
-
-    [attachment]
-    STORAGE_TYPE = minio
 
     [storage]
     STORAGE_TYPE = minio
     MINIO_ENDPOINT = seaweedfs-s3.seaweedfs.svc.cluster.local:8333
     MINIO_BUCKET = forgejo-storage
+    MINIO_BUCKET_LOOKUP = path
     MINIO_LOCATION = us-east-1
     MINIO_USE_SSL = true
     SERVE_DIRECT = false
@@ -177,6 +171,8 @@ spec:
       app.kubernetes.io/component: server
   template:
     metadata:
+      annotations:
+        forgejo.sebalabs.internal/config-revision: "2"
       labels:
         app.kubernetes.io/name: forgejo
         app.kubernetes.io/component: server

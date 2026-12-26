@@ -112,11 +112,16 @@ class ForgejoManifestTests(unittest.TestCase):
             "[packages]\nENABLED = true",
             "MINIO_ENDPOINT = seaweedfs-s3.seaweedfs.svc.cluster.local:8333",
             "MINIO_BUCKET = forgejo-storage",
+            "MINIO_BUCKET_LOOKUP = path",
             "MINIO_USE_SSL = true",
             "SERVE_DIRECT = false",
             "[metrics]\nENABLED = true",
         ):
             self.assertIn(expected, ini)
+        # Do not shadow [storage] with bare per-subsystem STORAGE_TYPE=minio blocks.
+        self.assertNotIn("[attachment]\nSTORAGE_TYPE = minio", ini)
+        self.assertNotIn("[lfs]\nSTORAGE_TYPE = minio", ini)
+        self.assertNotIn("[packages]\nENABLED = true\nSTORAGE_TYPE = minio", ini)
 
         dep = next(d for d in docs if d.get("kind") == "Deployment")
         pod = dep["spec"]["template"]["spec"]

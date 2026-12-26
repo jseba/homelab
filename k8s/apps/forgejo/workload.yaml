@@ -129,6 +129,9 @@ data:
 
     [mailer]
     ENABLED = false
+
+    [webhook]
+    ALLOWED_HOST_LIST = ci.apps.jseba.dev
 ---
 apiVersion: v1
 kind: Service
@@ -172,7 +175,7 @@ spec:
   template:
     metadata:
       annotations:
-        forgejo.sebalabs.internal/config-revision: "2"
+        forgejo.sebalabs.internal/config-revision: "3"
       labels:
         app.kubernetes.io/name: forgejo
         app.kubernetes.io/component: server

@@ -1,0 +1,187 @@
+"""Validate Woodpecker CI (LAB-130) Kubernetes manifests without live cluster access."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+WOODPECKER_DIR = ROOT / "k8s/apps/woodpecker"
+
+
+def yq_docs(path: Path) -> list[dict]:
+    res = subprocess.run(
+        ["yq", "eval-all", "-o=json", "[.]", str(path)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=5,
+    )
+    return [d for d in json.loads(res.stdout) if isinstance(d, dict)]
+
+
+class WoodpeckerManifestTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("kubectl"), "kubectl not installed")
+    def test_kustomize_builds_cleanly_with_zero_private_keys(self):
+        res = subprocess.run(
+            ["kubectl", "kustomize", str(WOODPECKER_DIR)],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertTrue(res.stdout.strip())
+        self.assertNotRegex(res.stdout, r"-----BEGIN ([A-Z0-9 ]+ )?PRIVATE KEY-----")
+
+    def test_namespaces_enforce_psa_restricted_and_disable_runs_default_token(self):
+        docs = yq_docs(WOODPECKER_DIR / "namespaces.yaml")
+        ns_by_name = {d["metadata"]["name"]: d for d in docs if d.get("kind") == "Namespace"}
+        self.assertEqual(set(ns_by_name.keys()), {"woodpecker", "woodpecker-restore", "woodpecker-runs"})
+        for name, ns in ns_by_name.items():
+            labels = ns["metadata"]["labels"]
+            self.assertEqual(labels["pod-security.kubernetes.io/enforce"], "restricted", name)
+            self.assertEqual(labels["pod-security.kubernetes.io/audit"], "restricted", name)
+            self.assertEqual(labels["pod-security.kubernetes.io/warn"], "restricted", name)
+
+        default_sa = next(d for d in docs if d.get("kind") == "ServiceAccount")
+        self.assertEqual(default_sa["metadata"]["name"], "default")
+        self.assertEqual(default_sa["metadata"]["namespace"], "woodpecker-runs")
+        self.assertIs(default_sa["automountServiceAccountToken"], False)
+
+    def test_cnpg_postgres_and_s3_backups_follow_platform_invariants(self):
+        pg = yq_docs(WOODPECKER_DIR / "postgres.yaml")[0]
+        self.assertEqual(pg["metadata"]["name"], "woodpecker-db")
+        self.assertEqual(pg["spec"]["instances"], 3)
+        self.assertEqual(pg["spec"]["storage"]["storageClass"], "piraeus-local-flash")
+        self.assertEqual(pg["spec"]["affinity"]["podAntiAffinityType"], "required")
+        self.assertIs(pg["spec"]["enablePDB"], True)
+        self.assertIs(pg["spec"]["enableSuperuserAccess"], False)
+        self.assertIn("@sha256:", pg["spec"]["imageName"])
+        self.assertEqual(pg["spec"]["postgresql"]["parameters"]["ssl_min_protocol_version"], "TLSv1.3")
+        self.assertIn("hostnossl all all all reject", pg["spec"]["postgresql"]["pg_hba"][0])
+        self.assertEqual(
+            pg["spec"]["projectedVolumeTemplate"]["sources"][0]["serviceAccountToken"]["audience"],
+            "sts.amazonaws.com",
+        )
+        plugin = pg["spec"]["plugins"][0]
+        self.assertEqual(plugin["name"], "barman-cloud.cloudnative-pg.io")
+        self.assertEqual(plugin["parameters"]["barmanObjectName"], "woodpecker-backups")
+        self.assertEqual(plugin["parameters"]["serverName"], "woodpecker-db-g1")
+        self.assertIn("@sha256:", plugin["parameters"]["sidecarImage"])
+
+        bkp_docs = yq_docs(WOODPECKER_DIR / "backup.yaml")
+        stores = {d["metadata"]["namespace"]: d for d in bkp_docs if d.get("kind") == "ObjectStore"}
+        self.assertEqual(set(stores.keys()), {"woodpecker", "woodpecker-restore"})
+        for ns, expected_role in (
+            ("woodpecker", "arn:aws:iam::530259686333:role/sebalabs-k8s-woodpecker-backup"),
+            ("woodpecker-restore", "arn:aws:iam::530259686333:role/sebalabs-k8s-woodpecker-restore"),
+        ):
+            st = stores[ns]
+            self.assertEqual(
+                st["spec"]["configuration"]["destinationPath"],
+                "s3://sebalabs-k8s-woodpecker-backups-530259686333/postgres",
+            )
+            self.assertIs(st["spec"]["configuration"]["s3Credentials"]["inheritFromIAMRole"], True)
+            env = {e["name"]: e["value"] for e in st["spec"]["instanceSidecarConfiguration"]["env"]}
+            self.assertEqual(env["AWS_ROLE_ARN"], expected_role)
+            self.assertEqual(env["AWS_WEB_IDENTITY_TOKEN_FILE"], "/projected/aws/token")
+
+        sched = next(d for d in bkp_docs if d.get("kind") == "ScheduledBackup")
+        self.assertEqual(sched["spec"]["cluster"]["name"], "woodpecker-db")
+
+    def test_server_is_post_cve_digest_pinned_psa_restricted_and_wired_to_forgejo(self):
+        docs = yq_docs(WOODPECKER_DIR / "server.yaml")
+        dep = next(d for d in docs if d.get("kind") == "Deployment")
+        pod = dep["spec"]["template"]["spec"]
+        self.assertIs(pod["automountServiceAccountToken"], False)
+        self.assertIs(pod["securityContext"]["runAsNonRoot"], True)
+        self.assertEqual(pod["securityContext"]["runAsUser"], 1000)
+        self.assertEqual(pod["securityContext"]["seccompProfile"]["type"], "RuntimeDefault")
+
+        for c in pod["initContainers"] + pod["containers"]:
+            self.assertIn("@sha256:", c["image"])
+            self.assertIs(c["securityContext"]["allowPrivilegeEscalation"], False)
+            self.assertIs(c["securityContext"]["readOnlyRootFilesystem"], True)
+            self.assertEqual(c["securityContext"]["capabilities"]["drop"], ["ALL"])
+
+        srv = pod["containers"][0]
+        self.assertIn("woodpeckerci/woodpecker-server:v3.21.0@sha256:", srv["image"])
+        env = {e["name"]: e["value"] for e in srv["env"]}
+        self.assertEqual(env["WOODPECKER_HOST"], "https://ci.apps.jseba.dev")
+        self.assertEqual(env["WOODPECKER_FORGEJO"], "true")
+        self.assertEqual(env["WOODPECKER_FORGEJO_URL"], "https://git.apps.jseba.dev")
+        self.assertEqual(env["WOODPECKER_METRICS_SERVER_ADDR"], ":9001")
+        self.assertEqual(env["WOODPECKER_DISABLE_USER_AGENT_REGISTRATION"], "true")
+        self.assertIn("woodpeckerci/plugin-git:2.12.1@sha256:", env["WOODPECKER_DEFAULT_CLONE_IMAGE"])
+        self.assertEqual(env["WOODPECKER_STATUS_CONTEXT"], "ci/woodpecker")
+
+    def test_general_agent_hardens_woodpecker_runs_and_mitigates_cve_2026_61549(self):
+        docs = yq_docs(WOODPECKER_DIR / "agent-general.yaml")
+        kinds = {d["kind"] for d in docs}
+        self.assertTrue(
+            {
+                "ServiceAccount",
+                "Role",
+                "RoleBinding",
+                "MutatingAdmissionPolicy",
+                "MutatingAdmissionPolicyBinding",
+                "ValidatingAdmissionPolicy",
+                "ValidatingAdmissionPolicyBinding",
+                "Deployment",
+            }.issubset(kinds)
+        )
+
+        role = next(d for d in docs if d.get("kind") == "Role")
+        self.assertEqual(role["metadata"]["namespace"], "woodpecker-runs")
+
+        dep = next(d for d in docs if d.get("kind") == "Deployment")
+        pod = dep["spec"]["template"]["spec"]
+        self.assertIs(pod["securityContext"]["runAsNonRoot"], True)
+        self.assertEqual(pod["securityContext"]["seccompProfile"]["type"], "RuntimeDefault")
+        c = pod["containers"][0]
+        self.assertIn("woodpeckerci/woodpecker-agent:v3.21.0@sha256:", c["image"])
+        self.assertIs(c["securityContext"]["allowPrivilegeEscalation"], False)
+        self.assertIs(c["securityContext"]["readOnlyRootFilesystem"], True)
+        self.assertEqual(c["securityContext"]["capabilities"]["drop"], ["ALL"])
+
+        env = {e["name"]: e["value"] for e in c["env"]}
+        self.assertEqual(env["WOODPECKER_BACKEND"], "kubernetes")
+        self.assertEqual(env["WOODPECKER_BACKEND_K8S_NAMESPACE"], "woodpecker-runs")
+        self.assertEqual(env["WOODPECKER_BACKEND_K8S_STORAGE_CLASS"], "piraeus-replicated")
+        self.assertEqual(env["WOODPECKER_BACKEND_K8S_STORAGE_RWX"], "false")
+        self.assertEqual(env["WOODPECKER_BACKEND_K8S_SECCTX_NONROOT"], "true")
+        self.assertEqual(env["WOODPECKER_BACKEND_K8S_SERVICE_ACCOUNT_NAME_ALLOW_FROM_STEP"], "false")
+        self.assertEqual(env["WOODPECKER_BACKEND_K8S_ALLOW_NATIVE_SECRETS"], "false")
+        self.assertIn("@sha256:", env["WOODPECKER_BACKEND_K8S_PERMISSION_INIT_IMAGE"])
+        self.assertIn("node-role.kubernetes.io/control-plane", env["WOODPECKER_BACKEND_K8S_POD_AFFINITY"])
+        self.assertIn("DoesNotExist", env["WOODPECKER_BACKEND_K8S_POD_AFFINITY"])
+        self.assertIn("elastic-wake-priority", env["WOODPECKER_BACKEND_K8S_POD_AFFINITY"])
+
+    def test_endpoints_network_policies_and_monitoring(self):
+        route = yq_docs(WOODPECKER_DIR / "httproute.yaml")[0]
+        self.assertEqual(route["spec"]["hostnames"], ["ci.apps.jseba.dev"])
+        self.assertEqual(
+            route["spec"]["parentRefs"][0],
+            {"name": "private-workloads", "namespace": "workload-gateway", "sectionName": "woodpecker-https"},
+        )
+
+        np_docs = yq_docs(WOODPECKER_DIR / "network-policy.yaml")
+        runs_cnp = next(d for d in np_docs if d["metadata"]["name"] == "woodpecker-runs-egress")
+        self.assertEqual(runs_cnp["metadata"]["namespace"], "woodpecker-runs")
+        cidr_rule = next(r for r in runs_cnp["spec"]["egress"] if "toCIDRSet" in r)
+        excepts = set(cidr_rule["toCIDRSet"][0]["except"])
+        self.assertTrue({"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"}.issubset(excepts))
+
+        mon_docs = yq_docs(WOODPECKER_DIR / "monitoring.yaml")
+        self.assertEqual({d["kind"] for d in mon_docs}, {"ServiceMonitor", "PrometheusRule"})
+        for d in mon_docs:
+            self.assertEqual(d["metadata"]["labels"]["release"], "prometheus-stack")
+
+
+if __name__ == "__main__":
+    unittest.main()

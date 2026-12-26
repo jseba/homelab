@@ -1,0 +1,231 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: woodpecker-server
+  namespace: woodpecker
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: woodpecker-server
+  namespace: woodpecker
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  labels:
+    app.kubernetes.io/name: woodpecker
+    app.kubernetes.io/component: server
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: woodpecker
+    app.kubernetes.io/component: server
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+      protocol: TCP
+    - name: grpc
+      port: 9000
+      targetPort: grpc
+      protocol: TCP
+    - name: metrics
+      port: 9001
+      targetPort: metrics
+      protocol: TCP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: woodpecker-server
+  namespace: woodpecker
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  labels:
+    app.kubernetes.io/name: woodpecker
+    app.kubernetes.io/component: server
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: woodpecker
+      app.kubernetes.io/component: server
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: woodpecker
+        app.kubernetes.io/component: server
+    spec:
+      serviceAccountName: woodpecker-server
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # Render PostgreSQL verify-full DSN into a 0600 tmpfs file so DB credentials
+        # never appear in container environment variables.
+        - name: render-dsn
+          image: docker.io/library/busybox:1.37.0-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              umask 077
+              pw=$(cat /run/secrets/db/password)
+              printf 'postgres://woodpecker:%s@woodpecker-db-rw.woodpecker.svc.cluster.local:5432/woodpecker?sslmode=verify-full&sslrootcert=/etc/woodpecker-postgres/ca.crt' "$pw" > /run/woodpecker/db-dsn
+              chmod 0600 /run/woodpecker/db-dsn
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: runtime
+              mountPath: /run/woodpecker
+            - name: db-secret
+              mountPath: /run/secrets/db
+              readOnly: true
+      containers:
+        - name: woodpecker-server
+          image: docker.io/woodpeckerci/woodpecker-server:v3.21.0@sha256:54000bd06b022dcac0b8fd987072c43766ed10b7643cf25ad9ff70af51196f08
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: WOODPECKER_HOST
+              value: https://ci.apps.jseba.dev
+            - name: WOODPECKER_SERVER_ADDR
+              value: ":8000"
+            - name: WOODPECKER_GRPC_ADDR
+              value: ":9000"
+            - name: WOODPECKER_METRICS_SERVER_ADDR
+              value: ":9001"
+            - name: WOODPECKER_STEP_LEVEL_METRICS
+              value: "true"
+            - name: WOODPECKER_DATABASE_DRIVER
+              value: postgres
+            - name: WOODPECKER_DATABASE_DATASOURCE_FILE
+              value: /run/woodpecker/db-dsn
+            - name: WOODPECKER_AGENT_SECRET_FILE
+              value: /run/secrets/agent/agent_secret
+            - name: WOODPECKER_FORGEJO
+              value: "true"
+            - name: WOODPECKER_FORGEJO_URL
+              value: https://git.apps.jseba.dev
+            - name: WOODPECKER_FORGEJO_CLIENT_FILE
+              value: /run/secrets/forgejo/client_id
+            - name: WOODPECKER_FORGEJO_SECRET_FILE
+              value: /run/secrets/forgejo/client_secret
+            - name: WOODPECKER_OPEN
+              value: "true"
+            - name: WOODPECKER_ADMIN
+              value: josh,jseba,forgejo-admin
+            - name: WOODPECKER_DISABLE_USER_AGENT_REGISTRATION
+              value: "true"
+            - name: WOODPECKER_DEFAULT_CLONE_IMAGE
+              value: docker.io/woodpeckerci/plugin-git:2.12.1@sha256:b8d2401997be68ec25d62bd753fe5d30236e029fe007a5e823177e0e485ae205
+            - name: WOODPECKER_PLUGINS_TRUSTED_CLONE
+              value: docker.io/woodpeckerci/plugin-git:2.12.1@sha256:b8d2401997be68ec25d62bd753fe5d30236e029fe007a5e823177e0e485ae205,woodpeckerci/plugin-git
+            - name: WOODPECKER_STATUS_CONTEXT
+              value: ci/woodpecker
+            - name: WOODPECKER_STATUS_CONTEXT_FORMAT
+              value: "{{ .context }}/{{ .event }}/{{ .workflow }}{{if not (eq .axis_id 0)}}/{{.axis_id}}{{end}}"
+            - name: WOODPECKER_MAX_PIPELINE_LOG_LINE_COUNT
+              value: "10000"
+            - name: WOODPECKER_LOG_LEVEL
+              value: info
+            - name: TMPDIR
+              value: /tmp
+          ports:
+            - name: http
+              containerPort: 8000
+              protocol: TCP
+            - name: grpc
+              containerPort: 9000
+              protocol: TCP
+            - name: metrics
+              containerPort: 9001
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 192Mi
+            limits:
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: runtime
+              mountPath: /run/woodpecker
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+            - name: postgres-ca
+              mountPath: /etc/woodpecker-postgres
+              readOnly: true
+            - name: agent-secret
+              mountPath: /run/secrets/agent
+              readOnly: true
+            - name: forgejo-oauth
+              mountPath: /run/secrets/forgejo
+              readOnly: true
+      volumes:
+        - name: runtime
+          emptyDir:
+            medium: Memory
+            sizeLimit: 8Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 128Mi
+        - name: postgres-ca
+          secret:
+            secretName: woodpecker-db-ca
+            items:
+              - key: ca.crt
+                path: ca.crt
+        - name: db-secret
+          secret:
+            secretName: woodpecker-db-app
+            items:
+              - key: password
+                path: password
+        - name: agent-secret
+          secret:
+            secretName: woodpecker-agent-secret
+        - name: forgejo-oauth
+          secret:
+            secretName: woodpecker-forgejo-oauth

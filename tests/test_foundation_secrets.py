@@ -249,6 +249,7 @@ class FoundationSecretsTests(unittest.TestCase):
             (ROOT / "k8s/apps/nautobot/rendered-config/postgres.yaml", "nautobot-db", "nautobot-db-g2"),
             (ROOT / "k8s/apps/seaweedfs/postgres.yaml", "seaweedfs-db", "seaweedfs-db-g2"),
             (ROOT / "k8s/apps/forgejo/postgres.yaml", "forgejo-db", "forgejo-db-g1"),
+            (ROOT / "k8s/apps/woodpecker/postgres.yaml", "woodpecker-db", "woodpecker-db-g1"),
         ]
         for path, cluster_name, expected_server in cases:
             doc = yq_docs(path)[0]

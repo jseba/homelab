@@ -1,0 +1,164 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: woodpecker-agent-gitops-publish
+  namespace: woodpecker
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: woodpecker-agent-gitops-publish
+  namespace: woodpecker
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  labels:
+    app.kubernetes.io/name: woodpecker
+    app.kubernetes.io/component: agent-gitops-publish
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: woodpecker
+      app.kubernetes.io/component: agent-gitops-publish
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: woodpecker
+        app.kubernetes.io/component: agent-gitops-publish
+    spec:
+      serviceAccountName: woodpecker-agent-gitops-publish
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: woodpecker-agent
+          image: docker.io/woodpeckerci/woodpecker-agent:v3.21.0@sha256:9cf65859a977c20b44f27d4a1d69a5d1fcb2dfae21d2f6a08711f2b3cfac4e72
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: WOODPECKER_SERVER
+              value: woodpecker-server.woodpecker.svc.cluster.local:9000
+            - name: WOODPECKER_AGENT_SECRET_FILE
+              value: /run/secrets/agent/agent_secret
+            - name: WOODPECKER_AGENT_CONFIG_FILE
+              value: ""
+            - name: WOODPECKER_HOSTNAME
+              value: woodpecker-agent-gitops-publish
+            # Leading '!' makes role=gitops-publisher a REQUIRED task label so this
+            # publisher agent never picks up general or unlabeled PR pipelines.
+            - name: WOODPECKER_AGENT_LABELS
+              value: platform=linux/amd64,!role=gitops-publisher
+            - name: WOODPECKER_MAX_WORKFLOWS
+              value: "1"
+            - name: WOODPECKER_HEALTHCHECK
+              value: "true"
+            - name: WOODPECKER_HEALTHCHECK_ADDR
+              value: ":3000"
+            - name: WOODPECKER_LOG_LEVEL
+              value: info
+            - name: WOODPECKER_BACKEND
+              value: kubernetes
+            - name: WOODPECKER_BACKEND_K8S_NAMESPACE
+              value: woodpecker-gitops-publish
+            - name: WOODPECKER_BACKEND_K8S_STORAGE_CLASS
+              value: piraeus-replicated
+            - name: WOODPECKER_BACKEND_K8S_STORAGE_RWX
+              value: "false"
+            - name: WOODPECKER_BACKEND_K8S_VOLUME_SIZE
+              value: 5Gi
+            - name: WOODPECKER_BACKEND_K8S_SECCTX_NONROOT
+              value: "true"
+            # Pipeline YAML may never select arbitrary ServiceAccounts; ecr-publisher
+            # is injected and enforced exclusively by admission policies in woodpecker-gitops-publish.
+            - name: WOODPECKER_BACKEND_K8S_SERVICE_ACCOUNT_NAME_ALLOW_FROM_STEP
+              value: "false"
+            - name: WOODPECKER_BACKEND_K8S_ALLOW_NATIVE_SECRETS
+              value: "false"
+            - name: WOODPECKER_BACKEND_K8S_POD_NODE_SELECTOR_ALLOW_FROM_STEP
+              value: "false"
+            - name: WOODPECKER_BACKEND_K8S_POD_AFFINITY_ALLOW_FROM_STEP
+              value: "false"
+            - name: WOODPECKER_BACKEND_K8S_POD_TOLERATIONS_ALLOW_FROM_STEP
+              value: "false"
+            - name: WOODPECKER_BACKEND_K8S_POD_LABELS_ALLOW_FROM_STEP
+              value: "false"
+            - name: WOODPECKER_BACKEND_K8S_POD_ANNOTATIONS_ALLOW_FROM_STEP
+              value: "false"
+            - name: WOODPECKER_BACKEND_K8S_RUNTIME_CLASS_ALLOW_FROM_STEP
+              value: "false"
+            - name: WOODPECKER_BACKEND_K8S_PERMISSION_INIT_IMAGE
+              value: docker.io/library/busybox:1.37.0-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d
+            - name: WOODPECKER_BACKEND_K8S_POD_LABELS
+              value: |
+                app.kubernetes.io/part-of: woodpecker
+                woodpecker.sebalabs.internal/pool: gitops-publisher
+            - name: WOODPECKER_BACKEND_K8S_POD_AFFINITY
+              value: |
+                nodeAffinity:
+                  preferredDuringSchedulingIgnoredDuringExecution:
+                    - weight: 100
+                      preference:
+                        matchExpressions:
+                          - key: node-role.kubernetes.io/control-plane
+                            operator: DoesNotExist
+                    - weight: 50
+                      preference:
+                        matchExpressions:
+                          - key: k8s.jseba.dev/role
+                            operator: In
+                            values:
+                              - storage-ssd
+                    - weight: 50
+                      preference:
+                        matchExpressions:
+                          - key: k8s.jseba.dev/elastic-wake-priority
+                            operator: Exists
+            - name: TMPDIR
+              value: /tmp
+          ports:
+            - name: healthz
+              containerPort: 3000
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: healthz
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: healthz
+            periodSeconds: 20
+            timeoutSeconds: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: agent-secret
+              mountPath: /run/secrets/agent
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: agent-secret
+          secret:
+            secretName: woodpecker-agent-secret

@@ -169,6 +169,79 @@ spec:
               ]
             }
           ] : []
+    # Mount public SeaweedFS internal CA bundle read-only onto non-clone step containers
+    # so CI steps can read/write the woodpecker-cache S3 bucket over verified internal TLS.
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: |
+          size(object.spec.containers) > 0 &&
+          !string(object.spec.containers[0].image).contains("plugin-git") &&
+          (!has(object.spec.volumes) || !object.spec.volumes.exists(v, v.name == "seaweedfs-ca")) ?
+          [
+            has(object.spec.volumes) ?
+              JSONPatch{
+                op: "add",
+                path: "/spec/volumes/-",
+                value: Object.spec.volumes{
+                  name: "seaweedfs-ca",
+                  configMap: Object.spec.volumes.configMap{
+                    name: "seaweedfs-ca"
+                  }
+                }
+              } :
+              JSONPatch{
+                op: "add",
+                path: "/spec/volumes",
+                value: [
+                  Object.spec.volumes{
+                    name: "seaweedfs-ca",
+                    configMap: Object.spec.volumes.configMap{
+                      name: "seaweedfs-ca"
+                    }
+                  }
+                ]
+              },
+            has(object.spec.containers[0].volumeMounts) ?
+              JSONPatch{
+                op: "add",
+                path: "/spec/containers/0/volumeMounts/-",
+                value: Object.spec.containers.volumeMounts{
+                  name: "seaweedfs-ca",
+                  mountPath: "/etc/ssl/seaweedfs",
+                  readOnly: true
+                }
+              } :
+              JSONPatch{
+                op: "add",
+                path: "/spec/containers/0/volumeMounts",
+                value: [
+                  Object.spec.containers.volumeMounts{
+                    name: "seaweedfs-ca",
+                    mountPath: "/etc/ssl/seaweedfs",
+                    readOnly: true
+                  }
+                ]
+              },
+            has(object.spec.containers[0].env) ?
+              JSONPatch{
+                op: "add",
+                path: "/spec/containers/0/env/-",
+                value: Object.spec.containers.env{
+                  name: "SEAWEEDFS_CA_BUNDLE",
+                  value: "/etc/ssl/seaweedfs/ca.crt"
+                }
+              } :
+              JSONPatch{
+                op: "add",
+                path: "/spec/containers/0/env",
+                value: [
+                  Object.spec.containers.env{
+                    name: "SEAWEEDFS_CA_BUNDLE",
+                    value: "/etc/ssl/seaweedfs/ca.crt"
+                  }
+                ]
+              }
+          ] : []
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: MutatingAdmissionPolicyBinding
@@ -280,11 +353,13 @@ spec:
             - name: WOODPECKER_BACKEND_K8S_NAMESPACE
               value: woodpecker-runs
             - name: WOODPECKER_BACKEND_K8S_STORAGE_CLASS
-              value: piraeus-replicated
+              value: piraeus-replicated-ephemeral
             - name: WOODPECKER_BACKEND_K8S_STORAGE_RWX
               value: "false"
             - name: WOODPECKER_BACKEND_K8S_VOLUME_SIZE
               value: 10Gi
+            - name: WOODPECKER_BACKEND_K8S_PULL_SECRET_NAMES
+              value: forgejo-oci-pull
             - name: WOODPECKER_BACKEND_K8S_SECCTX_NONROOT
               value: "true"
             - name: WOODPECKER_BACKEND_K8S_SERVICE_ACCOUNT_NAME_ALLOW_FROM_STEP

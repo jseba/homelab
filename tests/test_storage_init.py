@@ -99,7 +99,10 @@ class PiraeusClusterAndStorageClassTests(unittest.TestCase):
     def test_unified_storage_classes_define_replicated_and_local_flash(self):
         docs = yq_docs(PIRAEUS_SC_YAML)
         scs = {d["metadata"]["name"]: d for d in docs if d.get("kind") == "StorageClass"}
-        self.assertEqual(set(scs.keys()), {"piraeus-replicated", "piraeus-local-flash"})
+        self.assertEqual(
+            set(scs.keys()),
+            {"piraeus-replicated", "piraeus-replicated-ephemeral", "piraeus-local-flash"},
+        )
 
         rep = scs["piraeus-replicated"]
         self.assertEqual(rep["provisioner"], "linstor.csi.linbit.com")
@@ -110,6 +113,17 @@ class PiraeusClusterAndStorageClassTests(unittest.TestCase):
         self.assertEqual(rep["parameters"]["linstor.csi.linbit.com/autoPlace"], "2")
         self.assertEqual(rep["parameters"]["linstor.csi.linbit.com/disklessOnRemaining"], "true")
         self.assertEqual(rep["parameters"]["linstor.csi.linbit.com/allowRemoteVolumeAccess"], "true")
+
+        eph = scs["piraeus-replicated-ephemeral"]
+        self.assertEqual(eph["provisioner"], "linstor.csi.linbit.com")
+        self.assertEqual(eph["reclaimPolicy"], "Delete")
+        self.assertEqual(eph["volumeBindingMode"], "Immediate")
+        self.assertIs(eph["allowVolumeExpansion"], True)
+        self.assertEqual(eph["parameters"]["linstor.csi.linbit.com/storagePool"], "lvm-thin-flash")
+        self.assertEqual(eph["parameters"]["linstor.csi.linbit.com/autoPlace"], "2")
+        self.assertEqual(eph["parameters"]["linstor.csi.linbit.com/disklessOnRemaining"], "true")
+        self.assertEqual(eph["parameters"]["linstor.csi.linbit.com/allowRemoteVolumeAccess"], "true")
+        self.assertEqual(eph["parameters"]["linstor.csi.linbit.com/resourceGroup"], "piraeus-replicated")
 
         loc = scs["piraeus-local-flash"]
         self.assertEqual(loc["provisioner"], "linstor.csi.linbit.com")

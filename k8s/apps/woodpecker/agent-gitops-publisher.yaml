@@ -68,11 +68,13 @@ spec:
             - name: WOODPECKER_BACKEND_K8S_NAMESPACE
               value: woodpecker-gitops-publish
             - name: WOODPECKER_BACKEND_K8S_STORAGE_CLASS
-              value: piraeus-replicated
+              value: piraeus-replicated-ephemeral
             - name: WOODPECKER_BACKEND_K8S_STORAGE_RWX
               value: "false"
             - name: WOODPECKER_BACKEND_K8S_VOLUME_SIZE
               value: 5Gi
+            - name: WOODPECKER_BACKEND_K8S_PULL_SECRET_NAMES
+              value: forgejo-oci-pull
             - name: WOODPECKER_BACKEND_K8S_SECCTX_NONROOT
               value: "true"
             # Pipeline YAML may never select arbitrary ServiceAccounts; ecr-publisher

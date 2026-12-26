@@ -151,10 +151,11 @@ class WoodpeckerManifestTests(unittest.TestCase):
 
         map_doc = next(d for d in docs if d.get("kind") == "MutatingAdmissionPolicy")
         patch_types = [m["patchType"] for m in map_doc["spec"]["mutations"]]
-        self.assertEqual(patch_types, ["ApplyConfiguration", "JSONPatch", "JSONPatch"])
+        self.assertEqual(patch_types, ["ApplyConfiguration", "JSONPatch", "JSONPatch", "JSONPatch"])
         self.assertNotIn("capabilities", map_doc["spec"]["mutations"][0]["applyConfiguration"]["expression"])
         self.assertIn('drop: ["ALL"]', map_doc["spec"]["mutations"][1]["jsonPatch"]["expression"])
         self.assertIn("init-workdir", map_doc["spec"]["mutations"][2]["jsonPatch"]["expression"])
+        self.assertIn("seaweedfs-ca", map_doc["spec"]["mutations"][3]["jsonPatch"]["expression"])
 
         dep = next(d for d in docs if d.get("kind") == "Deployment")
         pod = dep["spec"]["template"]["spec"]
@@ -169,8 +170,9 @@ class WoodpeckerManifestTests(unittest.TestCase):
         env = {e["name"]: e["value"] for e in c["env"]}
         self.assertEqual(env["WOODPECKER_BACKEND"], "kubernetes")
         self.assertEqual(env["WOODPECKER_BACKEND_K8S_NAMESPACE"], "woodpecker-runs")
-        self.assertEqual(env["WOODPECKER_BACKEND_K8S_STORAGE_CLASS"], "piraeus-replicated")
+        self.assertEqual(env["WOODPECKER_BACKEND_K8S_STORAGE_CLASS"], "piraeus-replicated-ephemeral")
         self.assertEqual(env["WOODPECKER_BACKEND_K8S_STORAGE_RWX"], "false")
+        self.assertEqual(env["WOODPECKER_BACKEND_K8S_PULL_SECRET_NAMES"], "forgejo-oci-pull")
         self.assertEqual(env["WOODPECKER_BACKEND_K8S_SECCTX_NONROOT"], "true")
         self.assertEqual(env["WOODPECKER_BACKEND_K8S_SERVICE_ACCOUNT_NAME_ALLOW_FROM_STEP"], "false")
         self.assertEqual(env["WOODPECKER_BACKEND_K8S_ALLOW_NATIVE_SECRETS"], "false")
@@ -210,7 +212,9 @@ class WoodpeckerManifestTests(unittest.TestCase):
         env = {e["name"]: e["value"] for e in c["env"]}
         self.assertEqual(env["WOODPECKER_AGENT_LABELS"], "platform=linux/amd64,!role=gitops-publisher")
         self.assertEqual(env["WOODPECKER_BACKEND_K8S_NAMESPACE"], "woodpecker-gitops-publish")
+        self.assertEqual(env["WOODPECKER_BACKEND_K8S_STORAGE_CLASS"], "piraeus-replicated-ephemeral")
         self.assertEqual(env["WOODPECKER_BACKEND_K8S_STORAGE_RWX"], "false")
+        self.assertEqual(env["WOODPECKER_BACKEND_K8S_PULL_SECRET_NAMES"], "forgejo-oci-pull")
         self.assertEqual(env["WOODPECKER_BACKEND_K8S_SERVICE_ACCOUNT_NAME_ALLOW_FROM_STEP"], "false")
 
         pol_docs = yq_docs(WOODPECKER_DIR / "gitops-publisher-policy.yaml")
@@ -241,6 +245,38 @@ class WoodpeckerManifestTests(unittest.TestCase):
         self.assertEqual(pub_cnp["metadata"]["namespace"], "woodpecker-gitops-publish")
         cidr_rule = next(r for r in pub_cnp["spec"]["egress"] if "toCIDRSet" in r)
         self.assertTrue({"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"}.issubset(set(cidr_rule["toCIDRSet"][0]["except"])))
+
+    def test_forgejo_oci_pull_secrets_seaweedfs_ca_and_toolchain_apko_spec(self):
+        sec_docs = yq_docs(WOODPECKER_DIR / "secrets.yaml")
+        pull_es = {
+            d["metadata"]["namespace"]: d
+            for d in sec_docs
+            if d.get("kind") == "ExternalSecret" and d["metadata"]["name"] == "forgejo-oci-pull"
+        }
+        self.assertEqual(set(pull_es.keys()), {"woodpecker", "woodpecker-runs", "woodpecker-gitops-publish"})
+        for ns, es in pull_es.items():
+            self.assertEqual(es["spec"]["target"]["template"]["type"], "kubernetes.io/dockerconfigjson", ns)
+
+        reader_role = next(
+            d for d in sec_docs if d.get("kind") == "Role" and d["metadata"]["name"] == "forgejo-oci-pull-reader"
+        )
+        self.assertEqual(reader_role["metadata"]["namespace"], "woodpecker")
+        secret_rule = next(r for r in reader_role["rules"] if "secrets" in r["resources"])
+        self.assertEqual(secret_rule["resourceNames"], ["forgejo-oci-pull"])
+
+        ca_docs = yq_docs(WOODPECKER_DIR / "seaweedfs-ca.yaml")
+        self.assertEqual(len(ca_docs), 1)
+        self.assertEqual(ca_docs[0]["kind"], "ConfigMap")
+        self.assertEqual(ca_docs[0]["metadata"]["namespace"], "woodpecker-runs")
+        self.assertIn("BEGIN CERTIFICATE", ca_docs[0]["data"]["ca.crt"])
+        self.assertNotIn("PRIVATE KEY", ca_docs[0]["data"]["ca.crt"])
+
+        apko_doc = yq_docs(WOODPECKER_DIR / "toolchain/apko.yaml")[0]
+        self.assertEqual(apko_doc["accounts"]["run-as"], 1000)
+        self.assertEqual(apko_doc["archs"], ["amd64"])
+        pkgs = set(apko_doc["contents"]["packages"])
+        for expected_pkg in ("kubectl-1.36", "helm-3", "yq", "jq", "opentofu-1.11", "oras", "cosign", "aws-cli-2", "gnutar"):
+            self.assertIn(expected_pkg, pkgs)
 
 
 if __name__ == "__main__":

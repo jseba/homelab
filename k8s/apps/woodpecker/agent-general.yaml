@@ -133,6 +133,42 @@ spec:
                 }
               }
             ) : [])
+    # Pre-create workspace workingDir as UID/GID 1000 before the main step container starts
+    # so kubelet never creates /woodpecker/src/... owned by root:root 0755 on fresh PVCs.
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: |
+          size(object.spec.containers) > 0 &&
+          has(object.spec.containers[0].workingDir) &&
+          object.spec.containers[0].workingDir.startsWith("/woodpecker/") &&
+          has(object.spec.containers[0].volumeMounts) &&
+          size(object.spec.containers[0].volumeMounts) > 0 &&
+          (!has(object.spec.initContainers) || size(object.spec.initContainers) == 0) ?
+          [
+            JSONPatch{
+              op: "add",
+              path: "/spec/initContainers",
+              value: [
+                Object.spec.initContainers{
+                  name: "init-workdir",
+                  image: "docker.io/library/busybox:1.37.0-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d",
+                  imagePullPolicy: "IfNotPresent",
+                  command: ["mkdir", "-p", string(object.spec.containers[0].workingDir)],
+                  securityContext: Object.spec.initContainers.securityContext{
+                    allowPrivilegeEscalation: false,
+                    readOnlyRootFilesystem: true,
+                    capabilities: Object.spec.initContainers.securityContext.capabilities{
+                      drop: ["ALL"]
+                    }
+                  },
+                  volumeMounts: object.spec.containers[0].volumeMounts.map(m, Object.spec.initContainers.volumeMounts{
+                    name: string(m.name),
+                    mountPath: string(m.mountPath)
+                  })
+                }
+              ]
+            }
+          ] : []
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: MutatingAdmissionPolicyBinding

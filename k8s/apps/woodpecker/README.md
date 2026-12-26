@@ -23,7 +23,7 @@ Self-hosted Kubernetes-native CI engine (`ADR 0003`, `LAB-130`–`LAB-132`), rec
 
 The rootless (`UID/GID 1000`, `linux/amd64`) CI toolchain image is defined declaratively with Chainguard `apko` on Wolfi OS in [toolchain/apko.yaml](toolchain/apko.yaml) and built/published without a Docker daemon via [toolchain/build.sh](toolchain/build.sh) (which appends a SHA-256-verified static `koalaman/shellcheck` `v0.11.0` layer via `crane append`).
 
-- **Published digest (`v1`)**: `git.apps.jseba.dev/jseba/homelab-ci:v1@sha256:c1aab0cc562ffa8a42ba0ae354d19e833a284386caa0628a87723e45bc75995e` (stored on SeaweedFS S3 `forgejo-storage`).
+- **Published digest (`v1`)**: `git.apps.jseba.dev/jseba/homelab-ci:v1@sha256:87fe4f8f81869fadb3cf2c69c7881a345819668ba118697d876c69b814dce923` (stored on SeaweedFS S3 `forgejo-storage`).
 - **Included tools**: `kubectl` (`1.36`), `helm` (`3.19`), `yq` (`4.x`), `jq`, `shellcheck` (`0.11.0`), `python3` (`3.14`) + `pyyaml`, `ansible-core`, `tofu` (`1.11`), `oras`, `cosign`, `aws` CLI v2, GNU `tar` (`--sort=name --mtime='@0'`), `git` (native SHA-256), `bash`, `curl`, `openssl`, `ca-certificates`.
 - **Local linting**: `devenv.nix` includes `woodpecker-cli` (`woodpecker-cli lint .woodpecker/`).
 
@@ -36,7 +36,7 @@ All general CI steps execute inside `woodpecker-runs` (`PSA restricted`, `UID/GI
 ```yaml
 steps:
   - name: validate
-    image: git.apps.jseba.dev/jseba/homelab-ci:v1@sha256:c1aab0cc562ffa8a42ba0ae354d19e833a284386caa0628a87723e45bc75995e
+    image: git.apps.jseba.dev/jseba/homelab-ci:v1@sha256:87fe4f8f81869fadb3cf2c69c7881a345819668ba118697d876c69b814dce923
     commands:
       - python3 -m unittest discover -s tests
       - kubectl kustomize k8s/apps/woodpecker >/dev/null
@@ -69,21 +69,36 @@ steps:
 
 ### 3. Rootless Declarative OCI Build (Chainguard `apko`)
 
+`cgr.dev/chainguard/apko` is distroless (no `/bin/sh`), so prepare `.docker/config.json` on the shared ephemeral workspace in a prior `homelab-ci` step and invoke `/usr/bin/apko` directly via `entrypoint:`:
+
 ```yaml
 steps:
-  - name: build-apko-image
-    image: cgr.dev/chainguard/apko@sha256:04091d503307c4218fe57975bf97db540494e9370a554d3df4695423cf1174e9
+  - name: prepare-oci-auth
+    image: git.apps.jseba.dev/jseba/homelab-ci:v1@sha256:87fe4f8f81869fadb3cf2c69c7881a345819668ba118697d876c69b814dce923
     environment:
-      HOME: /tmp
-      DOCKER_CONFIG: /tmp/docker
       FORGEJO_OCI_USER:
         from_secret: forgejo_oci_user
       FORGEJO_OCI_TOKEN:
         from_secret: forgejo_oci_token
     commands:
-      - mkdir -p "$DOCKER_CONFIG" /tmp/apko-cache
-      - printf '{"auths":{"git.apps.jseba.dev":{"username":"%s","password":"%s"}}}\n' "$FORGEJO_OCI_USER" "$FORGEJO_OCI_TOKEN" > "$DOCKER_CONFIG/config.json"
-      - /usr/bin/apko publish --sbom=false --cache-dir=/tmp/apko-cache k8s/apps/woodpecker/toolchain/apko.yaml "git.apps.jseba.dev/jseba/homelab-ci:${CI_COMMIT_SHA:0:12}"
+      - mkdir -p .docker .apko-cache && chmod 0700 .docker
+      - AUTH_B64="$(printf '%s:%s' "$FORGEJO_OCI_USER" "$FORGEJO_OCI_TOKEN" | base64 | tr -d '\n')"
+      - printf '{"auths":{"git.apps.jseba.dev":{"auth":"%s"}}}\n' "$AUTH_B64" > .docker/config.json
+      - chmod 0600 .docker/config.json
+
+  - name: build-apko-image
+    image: cgr.dev/chainguard/apko@sha256:04091d503307c4218fe57975bf97db540494e9370a554d3df4695423cf1174e9
+    environment:
+      HOME: /tmp
+      DOCKER_CONFIG: .docker
+      SOURCE_DATE_EPOCH: "1766707200"
+    entrypoint:
+      - /usr/bin/apko
+      - publish
+      - --sbom=false
+      - --cache-dir=.apko-cache
+      - k8s/apps/woodpecker/toolchain/apko.yaml
+      - "git.apps.jseba.dev/jseba/homelab-ci:v1-wolfi-base"
 ```
 
 ### 4. SeaweedFS S3 Dependency Cache (`woodpecker-cache`)
@@ -93,7 +108,7 @@ steps:
 ```yaml
 steps:
   - name: s3-cache
-    image: git.apps.jseba.dev/jseba/homelab-ci:v1@sha256:c1aab0cc562ffa8a42ba0ae354d19e833a284386caa0628a87723e45bc75995e
+    image: git.apps.jseba.dev/jseba/homelab-ci:v1@sha256:87fe4f8f81869fadb3cf2c69c7881a345819668ba118697d876c69b814dce923
     environment:
       AWS_EC2_METADATA_DISABLED: "true"
       AWS_DEFAULT_REGION: us-east-1

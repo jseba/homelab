@@ -139,6 +139,12 @@ class WoodpeckerManifestTests(unittest.TestCase):
         role = next(d for d in docs if d.get("kind") == "Role")
         self.assertEqual(role["metadata"]["namespace"], "woodpecker-runs")
 
+        map_doc = next(d for d in docs if d.get("kind") == "MutatingAdmissionPolicy")
+        patch_types = [m["patchType"] for m in map_doc["spec"]["mutations"]]
+        self.assertEqual(patch_types, ["ApplyConfiguration", "JSONPatch"])
+        self.assertNotIn("capabilities", map_doc["spec"]["mutations"][0]["applyConfiguration"]["expression"])
+        self.assertIn('drop: ["ALL"]', map_doc["spec"]["mutations"][1]["jsonPatch"]["expression"])
+
         dep = next(d for d in docs if d.get("kind") == "Deployment")
         pod = dep["spec"]["template"]["spec"]
         self.assertIs(pod["securityContext"]["runAsNonRoot"], True)

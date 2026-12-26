@@ -1,5 +1,8 @@
 # Keyless AWS IRSA OCIRepository pulling single-layer k8s/ manifests from ECR
-# and enforcing keyless GitHub Actions Cosign signature verification.
+# and enforcing unified AWS KMS Cosign signature verification (ADR 0003).
+# Both steady-state Woodpecker CI (sebalabs-k8s-gitops-publisher) and break-glass
+# GitHub Actions (sebalabs-github-gitops-publisher) sign with the same AWS KMS key
+# (alias/sebalabs-k8s-gitops-cosign), verified against Secret/gitops-cosign-public-key.
 # Intentionally omits .spec.secretRef and .spec.serviceAccountName so provider: aws
 # authenticates directly via source-controller's pod-level AWS_ROLE_ARN + projected OIDC token.
 apiVersion: source.toolkit.fluxcd.io/v1
@@ -16,6 +19,5 @@ spec:
     tag: main
   verify:
     provider: cosign
-    matchOIDCIdentity:
-      - issuer: "^https://token\\.actions\\.githubusercontent\\.com$"
-        subject: "^https://github\\.com/jseba/homelab/\\.github/workflows/publish-gitops-oci\\.yml@refs/heads/main$"
+    secretRef:
+      name: gitops-cosign-public-key

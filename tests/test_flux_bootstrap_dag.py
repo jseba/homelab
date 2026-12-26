@@ -112,7 +112,7 @@ class FluxBootstrapDagAndBoundaryTests(unittest.TestCase):
         api_cnp = cnps["flux-kube-apiserver-egress"]
         self.assertEqual(api_cnp["spec"]["egress"][0]["toEntities"], ["kube-apiserver"])
 
-    def test_oci_repository_uses_pod_level_aws_provider_and_keyless_cosign_verification(self):
+    def test_oci_repository_uses_pod_level_aws_provider_and_kms_cosign_verification(self):
         docs = yq_docs(FLUX_DIR / "oci-repository.yaml")
         self.assertEqual(len(docs), 1)
         oci = docs[0]
@@ -128,15 +128,18 @@ class FluxBootstrapDagAndBoundaryTests(unittest.TestCase):
 
         verify = spec["verify"]
         self.assertEqual(verify["provider"], "cosign")
-        self.assertEqual(
-            verify["matchOIDCIdentity"],
-            [
-                {
-                    "issuer": "^https://token\\.actions\\.githubusercontent\\.com$",
-                    "subject": "^https://github\\.com/jseba/homelab/\\.github/workflows/publish-gitops-oci\\.yml@refs/heads/main$",
-                }
-            ],
-        )
+        self.assertEqual(verify["secretRef"], {"name": "gitops-cosign-public-key"})
+        self.assertNotIn("matchOIDCIdentity", verify)
+
+        pub_docs = yq_docs(FLUX_DIR / "cosign-public-key.yaml")
+        self.assertEqual(len(pub_docs), 1)
+        pub = pub_docs[0]
+        self.assertEqual(pub["kind"], "Secret")
+        self.assertEqual(pub["metadata"]["name"], "gitops-cosign-public-key")
+        self.assertEqual(pub["metadata"]["namespace"], "flux-system")
+        pem = pub["stringData"]["cosign.pub"]
+        self.assertIn("-----BEGIN PUBLIC KEY-----", pem)
+        self.assertNotIn("PRIVATE KEY", pem)
 
     def test_flux_wave_dag_is_acyclic_ordered_and_scoped_strictly_to_k8s_bootstrap(self):
         docs = yq_docs(FLUX_DIR / "waves.yaml")

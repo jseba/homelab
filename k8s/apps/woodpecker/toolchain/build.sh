@@ -50,7 +50,11 @@ fi
 mkdir -p "${TMPD}/layer/usr/local/bin"
 tar -xJf "${TMPD}/shellcheck.tar.xz" -C "${TMPD}"
 cp "${TMPD}/shellcheck-${SHELLCHECK_VERSION}/shellcheck" "${TMPD}/layer/usr/local/bin/shellcheck"
-chmod 0755 "${TMPD}/layer/usr/local/bin/shellcheck"
+chmod 0755 \
+  "${TMPD}/layer/usr" \
+  "${TMPD}/layer/usr/local" \
+  "${TMPD}/layer/usr/local/bin" \
+  "${TMPD}/layer/usr/local/bin/shellcheck"
 
 if tar --version 2>/dev/null | grep -qi gnu; then
   tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \

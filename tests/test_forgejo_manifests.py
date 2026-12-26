@@ -212,15 +212,20 @@ class ForgejoManifestTests(unittest.TestCase):
         self.assertEqual(pod["securityContext"]["runAsUser"], 1000)
         self.assertEqual(pod["securityContext"]["seccompProfile"]["type"], "RuntimeDefault")
 
-        # Co-scheduled on Forgejo pod node with read-only PVC mount.
+        # Co-scheduled on Forgejo pod node with container-level read-only mount (PVC-level
+        # readOnly is omitted so LINSTOR CSI can co-mount the active ext4 DRBD device).
         aff = pod["affinity"]["podAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"][0]
         self.assertEqual(aff["labelSelector"]["matchLabels"]["app.kubernetes.io/name"], "forgejo")
         pvc_vol = next(v for v in pod["volumes"] if v["name"] == "forgejo-data")
-        self.assertIs(pvc_vol["persistentVolumeClaim"]["readOnly"], True)
+        self.assertFalse(pvc_vol["persistentVolumeClaim"].get("readOnly", False))
 
         # All 3 privilege-separated stages pinned by digest and PSA restricted.
         containers = {c["name"]: c for c in pod["initContainers"] + pod["containers"]}
         self.assertEqual(set(containers.keys()), {"snapshot-git", "encrypt-age", "upload-s3"})
+        snap_data_mount = next(
+            m for m in containers["snapshot-git"]["volumeMounts"] if m["name"] == "forgejo-data"
+        )
+        self.assertIs(snap_data_mount["readOnly"], True)
         for name, c in containers.items():
             self.assertIn("@sha256:", c["image"], name)
             self.assertIs(c["securityContext"]["allowPrivilegeEscalation"], False, name)

@@ -286,10 +286,12 @@ spec:
                   readOnly: true
 
           volumes:
+            # Omit persistentVolumeClaim.readOnly so LINSTOR CSI does not pass -o ro,norecovery
+            # on an already-RW-mounted ext4 DRBD device ("Can't mount, would change RO state");
+            # read-only access is enforced at the container bind-mount level (volumeMounts.readOnly: true).
             - name: forgejo-data
               persistentVolumeClaim:
                 claimName: forgejo-data
-                readOnly: true
             - name: work
               emptyDir:
                 sizeLimit: 8Gi

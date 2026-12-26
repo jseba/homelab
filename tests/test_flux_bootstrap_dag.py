@@ -209,7 +209,7 @@ class FluxBootstrapDagAndBoundaryTests(unittest.TestCase):
         )
 
         apps = yq_docs(ARGOCD_DIR / "applications/k8s-apps.yaml")
-        self.assertEqual(len(apps), 7)
+        self.assertEqual(len(apps), 8)
         for app in apps:
             self.assertEqual(app["kind"], "Application")
             self.assertEqual(app["spec"]["project"], "core-services")

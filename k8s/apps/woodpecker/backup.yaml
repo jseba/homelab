@@ -1,0 +1,71 @@
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: woodpecker-backups
+  namespace: woodpecker
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  configuration:
+    destinationPath: s3://sebalabs-k8s-woodpecker-backups-530259686333/postgres
+    s3Credentials:
+      inheritFromIAMRole: true
+    wal:
+      compression: gzip
+    data:
+      compression: gzip
+  instanceSidecarConfiguration:
+    env:
+      - name: AWS_REGION
+        value: us-west-2
+      - name: AWS_DEFAULT_REGION
+        value: us-west-2
+      - name: AWS_ROLE_ARN
+        value: arn:aws:iam::530259686333:role/sebalabs-k8s-woodpecker-backup
+      - name: AWS_WEB_IDENTITY_TOKEN_FILE
+        value: /projected/aws/token
+  retentionPolicy: "30d"
+---
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: woodpecker-backups
+  namespace: woodpecker-restore
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  configuration:
+    destinationPath: s3://sebalabs-k8s-woodpecker-backups-530259686333/postgres
+    s3Credentials:
+      inheritFromIAMRole: true
+    wal:
+      compression: gzip
+    data:
+      compression: gzip
+  instanceSidecarConfiguration:
+    env:
+      - name: AWS_REGION
+        value: us-west-2
+      - name: AWS_DEFAULT_REGION
+        value: us-west-2
+      - name: AWS_ROLE_ARN
+        value: arn:aws:iam::530259686333:role/sebalabs-k8s-woodpecker-restore
+      - name: AWS_WEB_IDENTITY_TOKEN_FILE
+        value: /projected/aws/token
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: woodpecker-daily
+  namespace: woodpecker
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  schedule: "0 20 4 * * *"
+  immediate: true
+  backupOwnerReference: self
+  cluster:
+    name: woodpecker-db
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io

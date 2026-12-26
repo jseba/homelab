@@ -1,0 +1,299 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: woodpecker-agent-general
+  namespace: woodpecker
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+---
+# Namespace-scoped least-privilege RBAC strictly inside woodpecker-runs.
+# The general agent holds zero permissions in woodpecker, forgejo, or cluster scope.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: woodpecker-agent-general
+  namespace: woodpecker-runs
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "persistentvolumeclaims", "services", "secrets"]
+    verbs: ["create", "get", "list", "watch", "delete", "patch", "update"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: woodpecker-agent-general
+  namespace: woodpecker-runs
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: woodpecker-agent-general
+subjects:
+  - kind: ServiceAccount
+    name: woodpecker-agent-general
+    namespace: woodpecker
+---
+# MutatingAdmissionPolicy automatically injects PSA-restricted security defaults
+# onto every Woodpecker step pod (including built-in clone steps like plugin-git)
+# in woodpecker-runs before PodSecurityAdmission validates them.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: woodpecker-runs-psa-restricted-defaults
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+  reinvocationPolicy: IfNeeded
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: |
+          Object{
+            spec: Object.spec{
+              automountServiceAccountToken: false,
+              securityContext: Object.spec.securityContext{
+                runAsNonRoot: true,
+                runAsUser: has(object.spec.securityContext) && has(object.spec.securityContext.runAsUser) ? object.spec.securityContext.runAsUser : 1000,
+                runAsGroup: has(object.spec.securityContext) && has(object.spec.securityContext.runAsGroup) ? object.spec.securityContext.runAsGroup : 1000,
+                fsGroup: has(object.spec.securityContext) && has(object.spec.securityContext.fsGroup) ? object.spec.securityContext.fsGroup : 1000,
+                seccompProfile: Object.spec.securityContext.seccompProfile{
+                  type: "RuntimeDefault"
+                }
+              },
+              containers: object.spec.containers.map(c, Object.spec.containers{
+                name: c.name,
+                securityContext: Object.spec.containers.securityContext{
+                  allowPrivilegeEscalation: false,
+                  capabilities: Object.spec.containers.securityContext.capabilities{
+                    drop: ["ALL"]
+                  }
+                }
+              }),
+              initContainers: has(object.spec.initContainers) ? object.spec.initContainers.map(c, Object.spec.initContainers{
+                name: c.name,
+                securityContext: Object.spec.initContainers.securityContext{
+                  allowPrivilegeEscalation: false,
+                  capabilities: Object.spec.initContainers.securityContext.capabilities{
+                    drop: ["ALL"]
+                  }
+                }
+              }) : []
+            }
+          }
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: woodpecker-runs-psa-restricted-defaults
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  policyName: woodpecker-runs-psa-restricted-defaults
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: woodpecker-runs
+---
+# Defense-in-depth CVE-2026-61549 admission guardrail: block arbitrary serviceAccountName
+# or mounted Kubernetes API tokens in woodpecker-runs even if agent flags drift.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: woodpecker-runs-guardrail
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  validations:
+    - expression: "!has(object.spec.serviceAccountName) || object.spec.serviceAccountName == '' || object.spec.serviceAccountName == 'default'"
+      message: "Pods in woodpecker-runs may only use the unprivileged default ServiceAccount (CVE-2026-61549 guardrail)"
+    - expression: "has(object.spec.automountServiceAccountToken) && object.spec.automountServiceAccountToken == false"
+      message: "Pods in woodpecker-runs must set automountServiceAccountToken: false"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: woodpecker-runs-guardrail
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  policyName: woodpecker-runs-guardrail
+  validationActions:
+    - Deny
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: woodpecker-runs
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: woodpecker-agent-general
+  namespace: woodpecker
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  labels:
+    app.kubernetes.io/name: woodpecker
+    app.kubernetes.io/component: agent-general
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: woodpecker
+      app.kubernetes.io/component: agent-general
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: woodpecker
+        app.kubernetes.io/component: agent-general
+    spec:
+      serviceAccountName: woodpecker-agent-general
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: woodpecker-agent
+          image: docker.io/woodpeckerci/woodpecker-agent:v3.21.0@sha256:9cf65859a977c20b44f27d4a1d69a5d1fcb2dfae21d2f6a08711f2b3cfac4e72
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: WOODPECKER_SERVER
+              value: woodpecker-server.woodpecker.svc.cluster.local:9000
+            - name: WOODPECKER_AGENT_SECRET_FILE
+              value: /run/secrets/agent/agent_secret
+            - name: WOODPECKER_AGENT_CONFIG_FILE
+              value: ""
+            - name: WOODPECKER_HOSTNAME
+              value: woodpecker-agent-general
+            - name: WOODPECKER_AGENT_LABELS
+              value: platform=linux/amd64,role=general
+            - name: WOODPECKER_MAX_WORKFLOWS
+              value: "4"
+            - name: WOODPECKER_HEALTHCHECK
+              value: "true"
+            - name: WOODPECKER_HEALTHCHECK_ADDR
+              value: ":3000"
+            - name: WOODPECKER_LOG_LEVEL
+              value: info
+            - name: WOODPECKER_BACKEND
+              value: kubernetes
+            - name: WOODPECKER_BACKEND_K8S_NAMESPACE
+              value: woodpecker-runs
+            - name: WOODPECKER_BACKEND_K8S_STORAGE_CLASS
+              value: piraeus-replicated
+            - name: WOODPECKER_BACKEND_K8S_STORAGE_RWX
+              value: "false"
+            - name: WOODPECKER_BACKEND_K8S_VOLUME_SIZE
+              value: 10Gi
+            - name: WOODPECKER_BACKEND_K8S_SECCTX_NONROOT
+              value: "true"
+            - name: WOODPECKER_BACKEND_K8S_SERVICE_ACCOUNT_NAME_ALLOW_FROM_STEP
+              value: "false"
+            - name: WOODPECKER_BACKEND_K8S_ALLOW_NATIVE_SECRETS
+              value: "false"
+            - name: WOODPECKER_BACKEND_K8S_POD_NODE_SELECTOR_ALLOW_FROM_STEP
+              value: "false"
+            - name: WOODPECKER_BACKEND_K8S_POD_AFFINITY_ALLOW_FROM_STEP
+              value: "false"
+            - name: WOODPECKER_BACKEND_K8S_POD_TOLERATIONS_ALLOW_FROM_STEP
+              value: "false"
+            - name: WOODPECKER_BACKEND_K8S_POD_LABELS_ALLOW_FROM_STEP
+              value: "false"
+            - name: WOODPECKER_BACKEND_K8S_POD_ANNOTATIONS_ALLOW_FROM_STEP
+              value: "false"
+            - name: WOODPECKER_BACKEND_K8S_RUNTIME_CLASS_ALLOW_FROM_STEP
+              value: "false"
+            - name: WOODPECKER_BACKEND_K8S_PERMISSION_INIT_IMAGE
+              value: docker.io/library/busybox:1.37.0-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d
+            - name: WOODPECKER_BACKEND_K8S_POD_LABELS
+              value: |
+                app.kubernetes.io/part-of: woodpecker
+                woodpecker.sebalabs.internal/pool: general
+            # Prefer always-on SSD worker (kssd01) and elastic R640 workers (kew01..03)
+            # over converged control-plane nodes (kcp01..03) and HDD storage (khdd01).
+            - name: WOODPECKER_BACKEND_K8S_POD_AFFINITY
+              value: |
+                nodeAffinity:
+                  preferredDuringSchedulingIgnoredDuringExecution:
+                    - weight: 100
+                      preference:
+                        matchExpressions:
+                          - key: node-role.kubernetes.io/control-plane
+                            operator: DoesNotExist
+                    - weight: 50
+                      preference:
+                        matchExpressions:
+                          - key: k8s.jseba.dev/role
+                            operator: In
+                            values:
+                              - storage-ssd
+                    - weight: 50
+                      preference:
+                        matchExpressions:
+                          - key: k8s.jseba.dev/elastic-wake-priority
+                            operator: Exists
+            - name: TMPDIR
+              value: /tmp
+          ports:
+            - name: healthz
+              containerPort: 3000
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: healthz
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: healthz
+            periodSeconds: 20
+            timeoutSeconds: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: agent-secret
+              mountPath: /run/secrets/agent
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: agent-secret
+          secret:
+            secretName: woodpecker-agent-secret

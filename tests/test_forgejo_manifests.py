@@ -219,6 +219,16 @@ class ForgejoManifestTests(unittest.TestCase):
         pvc_vol = next(v for v in pod["volumes"] if v["name"] == "forgejo-data")
         self.assertFalse(pvc_vol["persistentVolumeClaim"].get("readOnly", False))
 
+        # Both Forgejo and forgejo-git-backup must pin the exact same SELinux MCS level
+        # so concurrent PVC co-mounts never relabel forgejo-data out from under Forgejo.
+        forgejo_dep = next(
+            d for d in yq_docs(FORGEJO_DIR / "workload.yaml") if d.get("kind") == "Deployment"
+        )
+        forgejo_selinux = forgejo_dep["spec"]["template"]["spec"]["securityContext"]["seLinuxOptions"]
+        backup_selinux = pod["securityContext"]["seLinuxOptions"]
+        self.assertEqual(forgejo_selinux["level"], "s0:c710,c810")
+        self.assertEqual(backup_selinux["level"], forgejo_selinux["level"])
+
         # All 3 privilege-separated stages pinned by digest and PSA restricted.
         containers = {c["name"]: c for c in pod["initContainers"] + pod["containers"]}
         self.assertEqual(set(containers.keys()), {"snapshot-git", "encrypt-age", "upload-s3"})

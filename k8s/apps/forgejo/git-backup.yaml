@@ -56,6 +56,10 @@ spec:
             runAsUser: 1000
             runAsGroup: 1000
             fsGroup: 1000
+            # Match Deployment/forgejo's deterministic MCS level so co-mounting forgejo-data
+            # never relabels the volume away from the live Forgejo pod under SELinux Enforcing.
+            seLinuxOptions:
+              level: "s0:c710,c810"
             seccompProfile:
               type: RuntimeDefault
           initContainers:

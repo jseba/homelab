@@ -1,0 +1,42 @@
+# Public root CA certificate for internal SeaweedFS S3 TLS (seaweedfs-ca, RSA-4096,
+# valid 2026-12-20 to 2036-12-17). Contains public certificate data only (zero private keys).
+# Refresh from `seaweedfs/seaweedfs-ca-tls` (`ca.crt`) after any clean-slate SeaweedFS rebuild.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: seaweedfs-ca
+  namespace: forgejo
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+data:
+  ca.crt: |
+    -----BEGIN CERTIFICATE-----
+    MIIFEDCCAvigAwIBAgIUcuPMwxyKtoBTITyVsxN95G3LaowwDQYJKoZIhvcNAQEN
+    BQAwIDEeMBwGA1UEAxMVa29zbW9zLWEtc2Vhd2VlZGZzLWNhMB4XDTI2MTIyMDE2
+    NTYxOFoXDTM2MTIxNzE2NTYxOFowIDEeMBwGA1UEAxMVa29zbW9zLWEtc2Vhd2Vl
+    ZGZzLWNhMIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEA0p6at4L4Fjjb
+    Oz0EPOsUnQpWdYZstz/B9gRkaZFXmn+Q/d1BrBBKhEgP+22PusMLWM2S8JXrtc11
+    EwYAAqeoxDeqAof7Em7dsaDNWXMnmdDHp/8L3brlfrtVXeQvesFz+fT25wjZg0ik
+    zDkw+k2DvgBkv5QsUs4y+zBTTlD4Tgs9lbqdUON7KtHywPwonzliWOOnFGvCO+nm
+    sf1ziy/kPGlHNrImnoMxO30yaVed80NMuIDaA3tPXYDEiCGS8tJoDxTWPTRCEuMT
+    iEP2c74usT/xxxtCPBSJY4vLiTSipVdhM5xolpmhODzvQk3jPcinGFlmKmHcjoaT
+    gzfQ+oiYt2a6sTYcCYVNazfjUcu+hxe2KsqR3n8HjnreughGEEQtGpPQD4gkvkZQ
+    cdaPZ2+r0Yx07FnuygXa1X8md6Nv7LD5nfcd1eCPDedlsICS1Q0bIDecNq62niHX
+    vZQz7xoqxed7JFTQkO5WBZXo7LNl11tEFUbwAmD3LEE7jSHK9r20ZPeoexVuY9I2
+    FV2K6aGMea9CmjrMX18BQ6WppLqDmgeRJ/GXxKcivpu7hIoEig2zNvrcvwkqoJZK
+    AFsaHrWdX3w0LtWf67wwlYakmYouWWIqGPDuhY5zslQ7ZJY8H9hSR86mpvGkk6iw
+    a4sf+HP3FyffB4hhsxF8XKNEwIgJoWUCAwEAAaNCMEAwDgYDVR0PAQH/BAQDAgKk
+    MA8GA1UdEwEB/wQFMAMBAf8wHQYDVR0OBBYEFHZU2aicL2rCoWTHqMhMtjfK4Z1B
+    MA0GCSqGSIb3DQEBDQUAA4ICAQDM/8n7+w4gZc8YNvjNP9fpBVwKBPdrJLMHN5Ly
+    2zDJywKAJVjzLxExJmSqRTV0ksK0ILfHHCZ7ZybKRYSLORPD65gJ0F2PE7hslmry
+    Ikk6EjBdWfuHYuuXW3FxqTe9e5lCGMKI6Q+En+VLISSthGNbrVgvoyg4cKXTHQhG
+    DQRbjtzBMtzWmvrxi6UTV0eepdOW/c/vBjtc9tJ3jk6YKRu7mlVruXNL35JOCc8w
+    8S2ar0vibeuhL5UkE6kbJzrqLMsa6AeyDfy9ibSq/Lv2/3DC8EAJEqDdtxJ+XG8I
+    jsK4M0AR+8XzdoYn/qzXJaGleIlZJ3qysXN+EFJ2xZULoTDGosTt0VamYHUi1YOC
+    DFHiW6lQz4h84I41lLrM3ZPlQ0IKwVexSv5/ssaVk0VgY9HzMFDiGOEptYedUQKv
+    M2js3koyi0NTNn/1mKij/cfVvLHfnn3Ed0FRlLuGrNzZOTcXP0zrSsTB1gCHVzac
+    uOpst7vZ+QgPBynNlGLk1j/TXC7KvrKmi2COgpnNmW4XtjezQPHzj6l1zdMmavGz
+    mfCvjQL8fKY8E9m7KYo9I7R6TFu9x/XXKWUFQMApTBpMFBg85r7BQiCSFJIMX/vg
+    hNuNO46DQCnffORTo0iRuK/3NMjuNWl1A+GuVjGgmRxDXvvJb8gKxN92Z3O4L32D
+    T4pJVQ==
+    -----END CERTIFICATE-----

@@ -1,0 +1,57 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: forgejo
+  namespace: forgejo
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+  labels:
+    release: prometheus-stack
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: forgejo
+      app.kubernetes.io/component: server
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 30s
+      scrapeTimeout: 10s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: forgejo
+  namespace: monitoring
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+  labels:
+    release: prometheus-stack
+spec:
+  groups:
+    - name: forgejo
+      rules:
+        - alert: ForgejoDown
+          expr: absent(up{namespace="forgejo",service="forgejo-http"} == 1)
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: Forgejo web and Git service is down
+            description: Forgejo Prometheus target in namespace forgejo has been unreachable for more than 5 minutes.
+        - alert: ForgejoPostgresNotReady
+          expr: cnpg_collector_up{namespace="forgejo"} == 0
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: Forgejo CNPG PostgreSQL instance unreachable
+            description: One or more instances of forgejo-db in namespace forgejo have failed Prometheus metrics collection for over 5 minutes.
+        - alert: ForgejoPostgresArchiveFailing
+          expr: cnpg_pg_stat_archiver_failed_count{namespace="forgejo"} > 0 and increase(cnpg_pg_stat_archiver_failed_count{namespace="forgejo"}[15m]) > 0
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: Forgejo PostgreSQL WAL archiving failures detected
+            description: Barman Cloud WAL archiving to s3://sebalabs-k8s-forgejo-backups-530259686333/postgres has failed repeatedly over the last 15 minutes.

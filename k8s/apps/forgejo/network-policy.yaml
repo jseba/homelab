@@ -1,0 +1,136 @@
+# Default-deny ingress and egress for Forgejo application pods, paired with scoped
+# CiliumNetworkPolicy rules for Gateway HTTPS, Cilium L2 SSH VIP, Authentik OIDC,
+# SeaweedFS S3, Woodpecker CI, Prometheus metrics, and outbound GitHub push-mirroring.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: forgejo-app
+  namespace: forgejo
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: forgejo
+      app.kubernetes.io/component: server
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              prometheus: prometheus-stack-prometheus
+      ports:
+        - protocol: TCP
+          port: 3000
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: woodpecker
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: woodpecker-runs
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: woodpecker-gitops-publish
+      ports:
+        - protocol: TCP
+          port: 3000
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: forgejo-db
+      ports:
+        - protocol: TCP
+          port: 5432
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: seaweedfs
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: seaweedfs
+              app.kubernetes.io/component: filer
+      ports:
+        - protocol: TCP
+          port: 8333
+    # Cilium Gateway Envoy evaluates originating-pod egress policy against the resolved backend pod/port
+    # after terminating TLS for https://sso.jseba-auth.dev (authentik-server:9000) and https://ci.apps.jseba.dev.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: authentik
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: authentik
+              app.kubernetes.io/component: server
+      ports:
+        - protocol: TCP
+          port: 9000
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: woodpecker
+      ports:
+        - protocol: TCP
+          port: 8000
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: forgejo-gateway-and-ssh
+  namespace: forgejo
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: forgejo
+      app.kubernetes.io/component: server
+  ingress:
+    # Private LAN/Tailscale HTTPS via Cilium Gateway/private-workloads (172.16.80.17:443 -> 3000).
+    - fromEntities:
+        - ingress
+      toPorts:
+        - ports:
+            - port: "3000"
+              protocol: TCP
+    # Cilium L2 LoadBalancer SSH VIP (172.16.80.19:22 -> 2222) after loadBalancerSourceRanges filtering.
+    # Cilium preserves identity=world across cross-node VXLAN LB SNAT; in-cluster pods never carry world.
+    - fromEntities:
+        - host
+        - remote-node
+        - world
+      toPorts:
+        - ports:
+            - port: "2222"
+              protocol: TCP
+  egress:
+    # Permit Cilium node-local Envoy proxy interception when Forgejo dials Authentik OIDC
+    # (https://sso.jseba-auth.dev) or Woodpecker webhooks (https://ci.apps.jseba.dev).
+    - toEntities:
+        - ingress
+    # Outbound HTTPS (443) for automated push-mirroring to private GitHub (github.com).
+    - toEntities:
+        - world
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP

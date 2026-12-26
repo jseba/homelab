@@ -1,0 +1,32 @@
+# Dedicated Cilium L2 LoadBalancer VIP (172.16.80.19:22 -> 2222) for Git-over-SSH
+# at ssh.git.apps.jseba.dev, allocated from CiliumLoadBalancerIPPool/forgejo-ssh.
+apiVersion: v1
+kind: Service
+metadata:
+  name: forgejo-ssh
+  namespace: forgejo
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+  labels:
+    app.kubernetes.io/name: forgejo
+    app.kubernetes.io/component: ssh
+spec:
+  type: LoadBalancer
+  loadBalancerClass: io.cilium/l2-announcer
+  allocateLoadBalancerNodePorts: false
+  externalTrafficPolicy: Cluster
+  ipFamilies:
+    - IPv4
+  ipFamilyPolicy: SingleStack
+  loadBalancerSourceRanges:
+    - 172.16.8.29/32
+    - 172.16.0.68/32
+    - 100.64.0.0/10
+  selector:
+    app.kubernetes.io/name: forgejo
+    app.kubernetes.io/component: server
+  ports:
+    - name: ssh
+      port: 22
+      targetPort: ssh
+      protocol: TCP

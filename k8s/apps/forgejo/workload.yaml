@@ -188,6 +188,10 @@ spec:
         runAsGroup: 1000
         fsGroup: 1000
         fsGroupChangePolicy: OnRootMismatch
+        # Pin a deterministic MCS level shared with CronJob/forgejo-git-backup so
+        # concurrent read-only backup mounts never relabel forgejo-data under SELinux Enforcing.
+        seLinuxOptions:
+          level: "s0:c710,c810"
         seccompProfile:
           type: RuntimeDefault
       initContainers:

@@ -141,9 +141,10 @@ class WoodpeckerManifestTests(unittest.TestCase):
 
         map_doc = next(d for d in docs if d.get("kind") == "MutatingAdmissionPolicy")
         patch_types = [m["patchType"] for m in map_doc["spec"]["mutations"]]
-        self.assertEqual(patch_types, ["ApplyConfiguration", "JSONPatch"])
+        self.assertEqual(patch_types, ["ApplyConfiguration", "JSONPatch", "JSONPatch"])
         self.assertNotIn("capabilities", map_doc["spec"]["mutations"][0]["applyConfiguration"]["expression"])
         self.assertIn('drop: ["ALL"]', map_doc["spec"]["mutations"][1]["jsonPatch"]["expression"])
+        self.assertIn("init-workdir", map_doc["spec"]["mutations"][2]["jsonPatch"]["expression"])
 
         dep = next(d for d in docs if d.get("kind") == "Deployment")
         pod = dep["spec"]["template"]["spec"]

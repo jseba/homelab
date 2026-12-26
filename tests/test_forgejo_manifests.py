@@ -174,6 +174,95 @@ class ForgejoManifestTests(unittest.TestCase):
         self.assertEqual({d["kind"] for d in mon_docs}, {"ServiceMonitor", "PrometheusRule"})
         for d in mon_docs:
             self.assertEqual(d["metadata"]["labels"]["release"], "prometheus-stack")
+        prom_rule = next(d for d in mon_docs if d.get("kind") == "PrometheusRule")
+        alert_names = {r["alert"] for r in prom_rule["spec"]["groups"][0]["rules"]}
+        self.assertTrue(
+            {
+                "ForgejoDown",
+                "ForgejoPostgresNotReady",
+                "ForgejoPostgresArchiveFailing",
+                "ForgejoGitBackupFailed",
+                "ForgejoGitBackupStale",
+            }.issubset(alert_names)
+        )
+
+    def test_encrypted_git_backup_cronjob_and_postgres_restore_template(self):
+        secret_docs = yq_docs(FORGEJO_DIR / "secrets.yaml")
+        ext_names = {d["metadata"]["name"] for d in secret_docs if d.get("kind") == "ExternalSecret"}
+        self.assertIn("forgejo-backup-recipients", ext_names)
+
+        backup_docs = yq_docs(FORGEJO_DIR / "git-backup.yaml")
+        self.assertEqual(
+            {d["kind"] for d in backup_docs},
+            {"ServiceAccount", "CronJob", "NetworkPolicy", "CiliumNetworkPolicy"},
+        )
+        sa = next(d for d in backup_docs if d.get("kind") == "ServiceAccount")
+        self.assertEqual(sa["metadata"]["name"], "forgejo-git-backup")
+        self.assertIs(sa["automountServiceAccountToken"], False)
+
+        cj = next(d for d in backup_docs if d.get("kind") == "CronJob")
+        self.assertEqual(cj["metadata"]["name"], "forgejo-git-backup")
+        pod = cj["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+        pod_labels = cj["spec"]["jobTemplate"]["spec"]["template"]["metadata"]["labels"]
+        # Must not match forgejo-postgres-ingress selector (app.kubernetes.io/name: forgejo).
+        self.assertNotEqual(pod_labels["app.kubernetes.io/name"], "forgejo")
+        self.assertEqual(pod["serviceAccountName"], "forgejo-git-backup")
+        self.assertIs(pod["automountServiceAccountToken"], False)
+        self.assertIs(pod["securityContext"]["runAsNonRoot"], True)
+        self.assertEqual(pod["securityContext"]["runAsUser"], 1000)
+        self.assertEqual(pod["securityContext"]["seccompProfile"]["type"], "RuntimeDefault")
+
+        # Co-scheduled on Forgejo pod node with read-only PVC mount.
+        aff = pod["affinity"]["podAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"][0]
+        self.assertEqual(aff["labelSelector"]["matchLabels"]["app.kubernetes.io/name"], "forgejo")
+        pvc_vol = next(v for v in pod["volumes"] if v["name"] == "forgejo-data")
+        self.assertIs(pvc_vol["persistentVolumeClaim"]["readOnly"], True)
+
+        # All 3 privilege-separated stages pinned by digest and PSA restricted.
+        containers = {c["name"]: c for c in pod["initContainers"] + pod["containers"]}
+        self.assertEqual(set(containers.keys()), {"snapshot-git", "encrypt-age", "upload-s3"})
+        for name, c in containers.items():
+            self.assertIn("@sha256:", c["image"], name)
+            self.assertIs(c["securityContext"]["allowPrivilegeEscalation"], False, name)
+            self.assertIs(c["securityContext"]["readOnlyRootFilesystem"], True, name)
+            self.assertEqual(c["securityContext"]["capabilities"]["drop"], ["ALL"], name)
+
+        # Privilege separation: only snapshot-git sees PVC, only encrypt-age sees recipients,
+        # only upload-s3 sees AWS IRSA token.
+        self.assertNotIn("aws-token", {m["name"] for m in containers["snapshot-git"]["volumeMounts"]})
+        self.assertNotIn("forgejo-data", {m["name"] for m in containers["encrypt-age"]["volumeMounts"]})
+        self.assertNotIn("aws-token", {m["name"] for m in containers["encrypt-age"]["volumeMounts"]})
+        self.assertNotIn("forgejo-data", {m["name"] for m in containers["upload-s3"]["volumeMounts"]})
+        self.assertIn("aws-token", {m["name"] for m in containers["upload-s3"]["volumeMounts"]})
+        self.assertIn("rm -f /work/forgejo-repos.tar.gz", containers["encrypt-age"]["command"][2])
+        upload_env = {e["name"]: e["value"] for e in containers["upload-s3"]["env"]}
+        self.assertEqual(
+            upload_env["AWS_ROLE_ARN"],
+            "arn:aws:iam::530259686333:role/sebalabs-k8s-forgejo-git-backup",
+        )
+
+        # On-demand postgres-restore template excluded from kustomization.yaml.
+        kust = yq_docs(FORGEJO_DIR / "kustomization.yaml")[0]
+        self.assertIn("git-backup.yaml", kust["resources"])
+        self.assertNotIn("postgres-restore.yaml", kust["resources"])
+
+        pg_restore = yq_docs(FORGEJO_DIR / "postgres-restore.yaml")[0]
+        self.assertEqual(pg_restore["metadata"]["name"], "forgejo-db-restore")
+        self.assertEqual(pg_restore["metadata"]["namespace"], "forgejo-restore")
+        self.assertEqual(pg_restore["spec"]["storage"]["storageClass"], "piraeus-local-flash")
+        self.assertEqual(pg_restore["spec"]["bootstrap"]["recovery"]["source"], "forgejo-db")
+        self.assertEqual(
+            pg_restore["spec"]["externalClusters"][0]["plugin"]["parameters"]["barmanObjectName"],
+            "forgejo-backups",
+        )
+        self.assertEqual(
+            pg_restore["spec"]["externalClusters"][0]["plugin"]["parameters"]["serverName"],
+            "forgejo-db-g1",
+        )
+        self.assertEqual(
+            pg_restore["spec"]["projectedVolumeTemplate"]["sources"][0]["serviceAccountToken"]["audience"],
+            "sts.amazonaws.com",
+        )
 
 
 if __name__ == "__main__":

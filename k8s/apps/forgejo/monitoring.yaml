@@ -55,3 +55,33 @@ spec:
           annotations:
             summary: Forgejo PostgreSQL WAL archiving failures detected
             description: Barman Cloud WAL archiving to s3://sebalabs-k8s-forgejo-backups-530259686333/postgres has failed repeatedly over the last 15 minutes.
+        - alert: ForgejoGitBackupFailed
+          expr: |
+            (
+              (
+                kube_cronjob_status_last_schedule_time{namespace="forgejo",cronjob="forgejo-git-backup"}
+                > kube_cronjob_status_last_successful_time{namespace="forgejo",cronjob="forgejo-git-backup"}
+              )
+              or (
+                kube_cronjob_status_last_schedule_time{namespace="forgejo",cronjob="forgejo-git-backup"}
+                unless kube_cronjob_status_last_successful_time{namespace="forgejo",cronjob="forgejo-git-backup"}
+              )
+            )
+            and on(namespace)
+            max by (namespace) (kube_job_status_failed{namespace="forgejo",job_name=~"forgejo-git-backup-.*"} > 0)
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: Forgejo encrypted Git repository backup failed
+            description: The latest forgejo-git-backup CronJob run in namespace forgejo failed without a subsequent successful encrypted S3 upload.
+        - alert: ForgejoGitBackupStale
+          expr: |
+            (time() - kube_cronjob_status_last_successful_time{namespace="forgejo",cronjob="forgejo-git-backup"}) > 108000
+            or absent(kube_cronjob_status_last_successful_time{namespace="forgejo",cronjob="forgejo-git-backup"})
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: Forgejo encrypted Git repository backup is stale (>30h)
+            description: CronJob forgejo-git-backup in namespace forgejo has not completed a successful encrypted bare-repository upload to s3://sebalabs-k8s-forgejo-backups-530259686333/git-repos/ in over 30 hours.

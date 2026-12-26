@@ -11,4 +11,5 @@ resources:
   - httproute.yaml
   - ssh-service.yaml
   - network-policy.yaml
+  - git-backup.yaml
   - monitoring.yaml

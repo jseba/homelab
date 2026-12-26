@@ -209,10 +209,8 @@ spec:
               adm_pwd=$(cat /run/secrets/app/admin_password)
               oidc_sec=$(cat /run/secrets/oidc/client_secret)
 
-              # Render app.ini deterministically via environment-to-ini (__FILE) with zero
-              # duplicate INI sections and zero plaintext secrets in git.
-              cp /etc/forgejo-config/app.base.ini /tmp/gitea/app.ini.tmp
-              chmod 0600 /tmp/gitea/app.ini.tmp
+              # Render app.ini deterministically from app.base.ini via environment-to-ini
+              # (__FILE) with zero duplicate INI sections and zero plaintext secrets in git.
               FORGEJO__database__PASSWD__FILE=/run/secrets/db/password \
               FORGEJO__storage__MINIO_ACCESS_KEY_ID__FILE=/run/secrets/s3/access_key \
               FORGEJO__storage__MINIO_SECRET_ACCESS_KEY__FILE=/run/secrets/s3/secret_key \
@@ -220,7 +218,9 @@ spec:
               FORGEJO__security__INTERNAL_TOKEN__FILE=/run/secrets/app/internal_token \
               FORGEJO__oauth2__JWT_SECRET__FILE=/run/secrets/app/jwt_secret \
               FORGEJO__server__LFS_JWT_SECRET__FILE=/run/secrets/app/lfs_jwt_secret \
-                /usr/local/bin/environment-to-ini --out /tmp/gitea/app.ini.tmp
+                /usr/local/bin/environment-to-ini \
+                  --config /etc/forgejo-config/app.base.ini \
+                  --out /tmp/gitea/app.ini.tmp
               chmod 0600 /tmp/gitea/app.ini.tmp
               mv /tmp/gitea/app.ini.tmp /var/lib/gitea/custom/conf/app.ini
 

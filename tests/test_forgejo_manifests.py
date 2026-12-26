@@ -133,7 +133,9 @@ class ForgejoManifestTests(unittest.TestCase):
             self.assertEqual(c["securityContext"]["capabilities"]["drop"], ["ALL"])
 
         init_script = pod["initContainers"][0]["command"][2]
-        self.assertIn("environment-to-ini --out", init_script)
+        self.assertIn("environment-to-ini", init_script)
+        self.assertIn("--config /etc/forgejo-config/app.base.ini", init_script)
+        self.assertIn("--out /tmp/gitea/app.ini.tmp", init_script)
         self.assertIn("https://sso.jseba-auth.dev/application/o/forgejo/.well-known/openid-configuration", init_script)
         self.assertIn('--admin-group "authentik Admins"', init_script)
         self.assertIn("--group-claim-name groups", init_script)

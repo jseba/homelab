@@ -31,6 +31,10 @@ spec:
           'workload-gateway/authentik-lets-encrypt': 'sso.jseba-auth.dev',
           'workload-gateway/nautobot-lets-encrypt-staging': 'nautobot.apps.jseba.dev',
           'workload-gateway/nautobot-lets-encrypt': 'nautobot.apps.jseba.dev',
+          'workload-gateway/forgejo-lets-encrypt-staging': 'git.apps.jseba.dev',
+          'workload-gateway/forgejo-lets-encrypt': 'git.apps.jseba.dev',
+          'workload-gateway/woodpecker-lets-encrypt-staging': 'ci.apps.jseba.dev',
+          'workload-gateway/woodpecker-lets-encrypt': 'ci.apps.jseba.dev',
           'workload-gateway/public-pilot-lets-encrypt-staging': 'public-pilot.apps.jseba.dev',
           'workload-gateway/public-pilot-lets-encrypt': 'public-pilot.apps.jseba.dev'
         }[?variables.issuerKey]
@@ -101,6 +105,10 @@ spec:
           'workload-gateway/authentik-lets-encrypt': 'sso.jseba-auth.dev',
           'workload-gateway/nautobot-lets-encrypt-staging': 'nautobot.apps.jseba.dev',
           'workload-gateway/nautobot-lets-encrypt': 'nautobot.apps.jseba.dev',
+          'workload-gateway/forgejo-lets-encrypt-staging': 'git.apps.jseba.dev',
+          'workload-gateway/forgejo-lets-encrypt': 'git.apps.jseba.dev',
+          'workload-gateway/woodpecker-lets-encrypt-staging': 'ci.apps.jseba.dev',
+          'workload-gateway/woodpecker-lets-encrypt': 'ci.apps.jseba.dev',
           'workload-gateway/public-pilot-lets-encrypt-staging': 'public-pilot.apps.jseba.dev',
           'workload-gateway/public-pilot-lets-encrypt': 'public-pilot.apps.jseba.dev'
         }[?variables.issuerKey]

@@ -306,6 +306,21 @@ router_services_dns_static_hosts:
     rr: A
     server: 172.16.80.18
     production_only: true
+  - hostname: git
+    domain: apps.jseba.dev
+    rr: A
+    server: 172.16.80.17
+    production_only: true
+  - hostname: ssh.git
+    domain: apps.jseba.dev
+    rr: A
+    server: 172.16.80.19
+    production_only: true
+  - hostname: ci
+    domain: apps.jseba.dev
+    rr: A
+    server: 172.16.80.17
+    production_only: true
 
 # Resolve public ACME challenges even for names answered privately on the LAN.
 router_services_dns_public_forward_names:
@@ -313,6 +328,8 @@ router_services_dns_public_forward_names:
   - _acme-challenge.grafana.apps.jseba.dev
   - _acme-challenge.nautobot.apps.jseba.dev
   - _acme-challenge.openbao.apps.jseba.dev
+  - _acme-challenge.git.apps.jseba.dev
+  - _acme-challenge.ci.apps.jseba.dev
 
 # Local zones dnsmasq answers authoritatively (never forwarded upstream) and
 # unbound stub-forwards back to dnsmasq. Reverse zones are mode-specific.
@@ -323,6 +340,8 @@ router_services_local_zones:
   - grafana.apps.jseba.dev
   - nautobot.apps.jseba.dev
   - openbao.apps.jseba.dev
+  - git.apps.jseba.dev
+  - ci.apps.jseba.dev
 router_services_reverse_v4_zone: 16.172.in-addr.arpa            # 172.16.0.0/16
 router_services_staging_reverse_v4_zone: 0.168.192.in-addr.arpa # 192.168.0.0/24
 # fd26:a8:6010::/56 nibble-reverse (computed from ULA /56)

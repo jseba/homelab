@@ -35,6 +35,18 @@ spec:
       namespace: seaweedfs-restore
     - server: https://kubernetes.default.svc
       namespace: cluster-autoscaler
+    - server: https://kubernetes.default.svc
+      namespace: forgejo
+    - server: https://kubernetes.default.svc
+      namespace: forgejo-restore
+    - server: https://kubernetes.default.svc
+      namespace: woodpecker
+    - server: https://kubernetes.default.svc
+      namespace: woodpecker-restore
+    - server: https://kubernetes.default.svc
+      namespace: woodpecker-runs
+    - server: https://kubernetes.default.svc
+      namespace: woodpecker-gitops-publish
     # Explicit denies for every Layer-0 Flux-managed foundation namespace:
     - server: "*"
       namespace: "!flux-system"

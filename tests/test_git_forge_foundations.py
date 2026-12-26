@@ -1,6 +1,8 @@
-"""Validate Git Forge & CI (LAB-126) AWS, OpenBao, Authentik, and SeaweedFS foundations."""
+"""Validate Git Forge & CI (LAB-126 / LAB-127) AWS, OpenBao, Authentik, SeaweedFS, and Layer-0 foundations."""
+import json
 from pathlib import Path
 import re
+import subprocess
 import unittest
 
 
@@ -8,6 +10,19 @@ ROOT = Path(__file__).resolve().parents[1]
 TOFU_AWS = ROOT / "tofu/aws"
 TOFU_OPENBAO = ROOT / "tofu/openbao"
 TOFU_AUTHENTIK = ROOT / "tofu/authentik"
+WORKLOAD_ENDPOINTS = ROOT / "k8s/bootstrap/workload-endpoints"
+
+
+def yq_docs(path: Path) -> list[dict]:
+    res = subprocess.run(
+        ["yq", "eval-all", "-o=json", "[.]", str(path)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=5,
+    )
+    return [d for d in json.loads(res.stdout) if isinstance(d, dict)]
 
 
 class GitForgeFoundationsTests(unittest.TestCase):
@@ -115,6 +130,119 @@ class GitForgeFoundationsTests(unittest.TestCase):
             "fetch_key         = false",
         ):
             self.assertIn(expected, forgejo_tf)
+
+    def test_layer0_route53_acme_policies_and_tls_certs_admit_forgejo_and_woodpecker(self):
+        policy_docs = [
+            d
+            for d in yq_docs(WORKLOAD_ENDPOINTS / "https/route53-policy.yaml")
+            if d.get("kind") == "ValidatingAdmissionPolicy"
+        ]
+        self.assertEqual(len(policy_docs), 2)
+        for pol in policy_docs:
+            vars_by_name = {v["name"]: v["expression"] for v in pol["spec"]["variables"]}
+            approved = vars_by_name["approvedHostname"]
+            for entry in (
+                "'workload-gateway/forgejo-lets-encrypt-staging': 'git.apps.jseba.dev'",
+                "'workload-gateway/forgejo-lets-encrypt': 'git.apps.jseba.dev'",
+                "'workload-gateway/woodpecker-lets-encrypt-staging': 'ci.apps.jseba.dev'",
+                "'workload-gateway/woodpecker-lets-encrypt': 'ci.apps.jseba.dev'",
+            ):
+                self.assertIn(entry, approved)
+
+        tls_docs = yq_docs(WORKLOAD_ENDPOINTS / "tls-certs.yaml")
+        issuers = {d["metadata"]["name"]: d for d in tls_docs if d.get("kind") == "Issuer"}
+        certs = {d["metadata"]["name"]: d for d in tls_docs if d.get("kind") == "Certificate"}
+        for issuer_name, dns_name in (
+            ("forgejo-lets-encrypt-staging", "git.apps.jseba.dev"),
+            ("forgejo-lets-encrypt", "git.apps.jseba.dev"),
+            ("woodpecker-lets-encrypt-staging", "ci.apps.jseba.dev"),
+            ("woodpecker-lets-encrypt", "ci.apps.jseba.dev"),
+        ):
+            self.assertIn(issuer_name, issuers)
+            self.assertEqual(issuers[issuer_name]["spec"]["acme"]["disableAccountKeyGeneration"], True)
+            solver = issuers[issuer_name]["spec"]["acme"]["solvers"][0]
+            self.assertEqual(solver["selector"]["dnsNames"], [dns_name])
+            self.assertEqual(solver["dns01"]["route53"]["hostedZoneID"], "Z007954423FUHXI9D1JD9")
+
+        for cert_name, secret_name, dns_name, issuer_name in (
+            ("forgejo", "forgejo-tls", "git.apps.jseba.dev", "forgejo-lets-encrypt"),
+            ("woodpecker", "woodpecker-tls", "ci.apps.jseba.dev", "woodpecker-lets-encrypt"),
+        ):
+            cert = certs[cert_name]
+            self.assertEqual(cert["spec"]["secretName"], secret_name)
+            self.assertEqual(cert["spec"]["dnsNames"], [dns_name])
+            self.assertEqual(cert["spec"]["issuerRef"]["name"], issuer_name)
+            self.assertEqual(cert["spec"]["privateKey"]["algorithm"], "RSA")
+            self.assertEqual(cert["spec"]["privateKey"]["size"], 3072)
+
+    def test_layer0_ssh_vip_and_announcement_policy_use_non_colliding_172_16_80_19(self):
+        pools = {d["metadata"]["name"]: d for d in yq_docs(WORKLOAD_ENDPOINTS / "vip.yaml")}
+        self.assertEqual(pools["private-workloads"]["spec"]["blocks"], [{"cidr": "172.16.80.17/32"}])
+        ssh_pool = pools["forgejo-ssh"]
+        self.assertEqual(ssh_pool["spec"]["blocks"], [{"cidr": "172.16.80.19/32"}])
+        self.assertEqual(
+            ssh_pool["spec"]["serviceSelector"]["matchLabels"],
+            {
+                "io.kubernetes.service.namespace": "forgejo",
+                "io.kubernetes.service.name": "forgejo-ssh",
+            },
+        )
+        # Verify no collision with openbao-private (172.16.80.18/32).
+        openbao_pools = [
+            d
+            for d in yq_docs(ROOT / "k8s/bootstrap/secrets/openbao-private-endpoint.yaml")
+            if d.get("kind") == "CiliumLoadBalancerIPPool"
+        ]
+        self.assertEqual(openbao_pools[0]["spec"]["blocks"], [{"cidr": "172.16.80.18/32"}])
+
+        announces = {d["metadata"]["name"]: d for d in yq_docs(WORKLOAD_ENDPOINTS / "announce.yaml")}
+        ssh_ann = announces["forgejo-ssh"]
+        self.assertEqual(
+            ssh_ann["spec"]["serviceSelector"]["matchLabels"],
+            {
+                "io.kubernetes.service.namespace": "forgejo",
+                "io.kubernetes.service.name": "forgejo-ssh",
+            },
+        )
+        self.assertIs(ssh_ann["spec"]["loadBalancerIPs"], True)
+        self.assertIs(ssh_ann["spec"]["externalIPs"], False)
+
+    def test_argocd_core_services_appproject_admits_forgejo_and_woodpecker_namespaces(self):
+        proj = yq_docs(ROOT / "k8s/bootstrap/argocd/projects/core-services.yaml")[0]
+        dests = proj["spec"]["destinations"]
+        allowed = {d["namespace"] for d in dests if not d["namespace"].startswith("!")}
+        denied = {d["namespace"][1:] for d in dests if d["namespace"].startswith("!")}
+        for ns in (
+            "forgejo",
+            "forgejo-restore",
+            "woodpecker",
+            "woodpecker-restore",
+            "woodpecker-runs",
+            "woodpecker-gitops-publish",
+        ):
+            self.assertIn(ns, allowed)
+        for layer0 in ("flux-system", "argocd", "kube-system", "openbao", "workload-gateway", "cnpg-system"):
+            self.assertIn(layer0, denied)
+
+    def test_router_lan_dns_publishes_forgejo_woodpecker_and_acme_forwards(self):
+        router_doc = yq_docs(ROOT / "ansible/host_vars/router.yml")[0]
+        hosts = {
+            f"{h['hostname']}.{h['domain']}": h
+            for h in router_doc["router_services_dns_static_hosts"]
+        }
+        self.assertEqual(hosts["git.apps.jseba.dev"]["server"], "172.16.80.17")
+        self.assertEqual(hosts["ssh.git.apps.jseba.dev"]["server"], "172.16.80.19")
+        self.assertEqual(hosts["ci.apps.jseba.dev"]["server"], "172.16.80.17")
+        for fqdn in ("git.apps.jseba.dev", "ssh.git.apps.jseba.dev", "ci.apps.jseba.dev"):
+            self.assertIs(hosts[fqdn]["production_only"], True)
+
+        forwards = set(router_doc["router_services_dns_public_forward_names"])
+        self.assertIn("_acme-challenge.git.apps.jseba.dev", forwards)
+        self.assertIn("_acme-challenge.ci.apps.jseba.dev", forwards)
+
+        local_zones = set(router_doc["router_services_local_zones"])
+        self.assertIn("git.apps.jseba.dev", local_zones)
+        self.assertIn("ci.apps.jseba.dev", local_zones)
 
 
 if __name__ == "__main__":

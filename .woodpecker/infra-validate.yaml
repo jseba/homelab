@@ -1,0 +1,44 @@
+when:
+  - event: pull_request
+    path:
+      include:
+        - "ansible/**"
+        - "tofu/**"
+        - "scripts/**"
+        - "tests/**"
+        - ".github/workflows/**"
+        - ".woodpecker/infra-validate.yaml"
+  - event: push
+    branch: main
+    path:
+      include:
+        - "ansible/**"
+        - "tofu/**"
+        - "scripts/**"
+        - "tests/**"
+        - ".github/workflows/**"
+        - ".woodpecker/infra-validate.yaml"
+  - event: manual
+
+labels:
+  platform: linux/amd64
+  role: general
+
+steps:
+  - name: shellcheck-and-tofu-fmt
+    image: git.apps.jseba.dev/jseba/homelab-ci:v1@sha256:87fe4f8f81869fadb3cf2c69c7881a345819668ba118697d876c69b814dce923
+    commands:
+      - set -euo pipefail
+      - echo "=== shellcheck ==="
+      - find scripts ansible tofu k8s -type f -name '*.sh' -print0 | xargs -0 shellcheck --severity=error
+      - echo "=== tofu fmt -check ==="
+      - tofu fmt -check -recursive tofu
+
+  - name: ansible-syntax-and-unittest
+    image: git.apps.jseba.dev/jseba/homelab-ci:v1@sha256:87fe4f8f81869fadb3cf2c69c7881a345819668ba118697d876c69b814dce923
+    commands:
+      - set -euo pipefail
+      - echo "=== Ansible playbook syntax check ==="
+      - ANSIBLE_CONFIG=ansible/ansible.cfg ansible-playbook --syntax-check -i ansible/k8s-inventory.yml ansible/kubeadm-cluster.yml ansible/leap-micro-node.yml ansible/host-storage.yml
+      - echo "=== Full Python unit test suite ==="
+      - python3 -m unittest discover -s tests

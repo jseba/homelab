@@ -5,5 +5,6 @@ resources:
   - rbac.yaml
   - controllers.yaml
   - network-policy.yaml
+  - cosign-public-key.yaml
   - oci-repository.yaml
   - waves.yaml

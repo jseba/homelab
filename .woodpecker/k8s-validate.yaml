@@ -1,0 +1,73 @@
+when:
+  - event: pull_request
+    path:
+      include:
+        - "k8s/**"
+        - ".woodpecker/k8s-validate.yaml"
+  - event: push
+    branch: main
+    path:
+      include:
+        - "k8s/**"
+        - ".woodpecker/k8s-validate.yaml"
+  - event: manual
+
+labels:
+  platform: linux/amd64
+  role: general
+
+steps:
+  - name: scan-private-keys
+    image: git.apps.jseba.dev/jseba/homelab-ci:v1@sha256:87fe4f8f81869fadb3cf2c69c7881a345819668ba118697d876c69b814dce923
+    commands:
+      - set -euo pipefail
+      - |
+        if grep -rnE -- "-----BEGIN ([A-Z0-9 ]+ )?PRIVATE KEY-----" k8s/; then
+          echo "ERROR: plaintext private key detected under k8s/" >&2
+          exit 1
+        fi
+      - 'echo "OK: zero plaintext private keys under k8s/"'
+
+  - name: kustomize-and-yaml-validate
+    image: git.apps.jseba.dev/jseba/homelab-ci:v1@sha256:87fe4f8f81869fadb3cf2c69c7881a345819668ba118697d876c69b814dce923
+    commands:
+      - set -euo pipefail
+      - echo "=== Validating YAML syntax under k8s/ ==="
+      - |
+        while IFS= read -r -d '' f; do
+          yq eval-all '.' "$f" >/dev/null
+        done < <(find k8s -type f \( -name '*.yaml' -o -name '*.yml' \) -print0)
+      - echo "=== Rendering Flux system and bootstrap waves ==="
+      - kubectl kustomize k8s/bootstrap/flux-system >/dev/null
+      - |
+        for d in k8s/bootstrap/waves/*/; do
+          echo "  kubectl kustomize $d"
+          kubectl kustomize "$d" >/dev/null
+        done
+      - echo "=== Rendering Layer-1 Argo CD applications ==="
+      - |
+        for d in k8s/apps/*/; do
+          if [ -f "$d/kustomization.yaml" ]; then
+            echo "  kubectl kustomize $d"
+            kubectl kustomize "$d" >/dev/null
+          fi
+        done
+
+  - name: k8s-manifest-tests
+    image: git.apps.jseba.dev/jseba/homelab-ci:v1@sha256:87fe4f8f81869fadb3cf2c69c7881a345819668ba118697d876c69b814dce923
+    commands:
+      - set -euo pipefail
+      - |
+        python3 -m unittest \
+          tests/test_cilium_bootstrap.py \
+          tests/test_flux_bootstrap_dag.py \
+          tests/test_forgejo_manifests.py \
+          tests/test_foundation_secrets.py \
+          tests/test_gateway_consolidation.py \
+          tests/test_git_forge_foundations.py \
+          tests/test_helm_values_consolidation.py \
+          tests/test_nautobot_render.py \
+          tests/test_node_pinning.py \
+          tests/test_seaweedfs_foundation.py \
+          tests/test_storage_init.py \
+          tests/test_woodpecker_manifests.py

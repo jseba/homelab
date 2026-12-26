@@ -1,0 +1,37 @@
+when:
+  - event: pull_request
+    path:
+      include:
+        - "services/idrac-externalgrpc/**"
+        - ".woodpecker/idrac-externalgrpc.yaml"
+  - event: push
+    branch: main
+    path:
+      include:
+        - "services/idrac-externalgrpc/**"
+        - ".woodpecker/idrac-externalgrpc.yaml"
+  - event: manual
+
+labels:
+  platform: linux/amd64
+  role: general
+
+steps:
+  - name: go-test-and-ko-build
+    image: ghcr.io/ko-build/ko:v0.19.2@sha256:559af34476e41aed95c567f08a85f1748882077bf1842c6ffa4c9a536be5d529
+    environment:
+      KO_DOCKER_REPO: ko.local
+      KO_DEFAULTBASEIMAGE: gcr.io/distroless/static-debian12:nonroot
+      HOME: /tmp
+      GOPATH: /tmp/go
+      GOCACHE: /tmp/gocache
+      GOMODCACHE: /tmp/gomodcache
+      XDG_CACHE_HOME: /tmp/cache
+    commands:
+      - set -euo pipefail
+      - mkdir -p "$GOCACHE" "$GOMODCACHE" "$XDG_CACHE_HOME" /tmp/ko-oci
+      - cd services/idrac-externalgrpc
+      - go vet ./...
+      - go test -race -v ./...
+      - /ko-app/ko build --platform=linux/amd64 --push=false --oci-layout-path=/tmp/ko-oci ./cmd/idrac-externalgrpc
+      - ls -la /tmp/ko-oci/index.json

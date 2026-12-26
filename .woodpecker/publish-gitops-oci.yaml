@@ -1,0 +1,77 @@
+# Isolated main-only GitOps OCI manifest publisher (ADR 0003, LAB-131/133).
+# Routed exclusively to woodpecker-agent-gitops-publish (!role=gitops-publisher) in
+# namespace woodpecker-gitops-publish, where MutatingAdmissionPolicy injects
+# ServiceAccount/ecr-publisher, projected sts.amazonaws.com OIDC token, AWS_ROLE_ARN,
+# AWS_REGION, and GITOPS_COSIGN_KMS_KEY (zero static AWS credentials).
+when:
+  - event: push
+    branch: main
+    path:
+      include:
+        - "k8s/**"
+        - ".woodpecker/publish-gitops-oci.yaml"
+  - event: manual
+    branch: main
+
+labels:
+  platform: linux/amd64
+  role: gitops-publisher
+
+steps:
+  - name: publish-and-sign-gitops-oci
+    image: git.apps.jseba.dev/jseba/homelab-ci:v1@sha256:87fe4f8f81869fadb3cf2c69c7881a345819668ba118697d876c69b814dce923
+    environment:
+      ECR_REGISTRY: 530259686333.dkr.ecr.us-west-2.amazonaws.com
+      ECR_REPOSITORY: 530259686333.dkr.ecr.us-west-2.amazonaws.com/sebalabs/gitops-manifests
+      COSIGN_YES: "true"
+    commands:
+      - set -euo pipefail
+      - umask 077
+      - |
+        if grep -rnE -- "-----BEGIN ([A-Z0-9 ]+ )?PRIVATE KEY-----" k8s/; then
+          echo "ERROR: plaintext private key detected under k8s/; refusing to publish OCI artifact." >&2
+          exit 1
+        fi
+      - |
+        work="$(mktemp -d /tmp/gitops-oci.XXXXXX)"
+        trap 'rm -rf -- "$work"' EXIT
+        export DOCKER_CONFIG="$work/docker"
+        mkdir -p "$DOCKER_CONFIG"
+        chmod 0700 "$DOCKER_CONFIG"
+
+        short_sha="$(printf '%s' "$CI_COMMIT_SHA" | cut -c1-12)"
+        created="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+        tar \
+          --sort=name \
+          --mtime='@0' \
+          --owner=0 \
+          --group=0 \
+          --numeric-owner \
+          -czf "$work/homelab-manifests.tar.gz" \
+          k8s
+
+        aws sts get-caller-identity --output json | jq '{Account, Arn}'
+        ecr_password="$(aws ecr get-login-password --region "$AWS_REGION")"
+        printf '%s' "$ecr_password" | oras login "$ECR_REGISTRY" --username AWS --password-stdin --registry-config "$DOCKER_CONFIG/config.json"
+        unset ecr_password
+
+        digest="$(
+          cd "$work"
+          oras push \
+            --registry-config "$DOCKER_CONFIG/config.json" \
+            "$ECR_REPOSITORY:sha-$short_sha,main" \
+            --annotation "org.opencontainers.image.source=https://git.apps.jseba.dev/$CI_REPO" \
+            --annotation "org.opencontainers.image.revision=$CI_COMMIT_SHA" \
+            --annotation "org.opencontainers.image.created=$created" \
+            --format json \
+            "homelab-manifests.tar.gz:application/vnd.oci.image.layer.v1.tar+gzip" \
+          | jq -er '.digest'
+        )"
+
+        echo "Published $ECR_REPOSITORY@$digest (tags: sha-$short_sha, main)"
+
+        cosign sign --yes --key "$GITOPS_COSIGN_KMS_KEY" "$ECR_REPOSITORY@$digest"
+        cosign public-key --key "$GITOPS_COSIGN_KMS_KEY" > "$work/cosign.pub"
+        cosign verify --key "$work/cosign.pub" "$ECR_REPOSITORY@$digest" >/dev/null
+        echo "Verified AWS KMS Cosign signature on $ECR_REPOSITORY@$digest"

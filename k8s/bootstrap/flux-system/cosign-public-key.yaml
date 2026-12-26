@@ -1,0 +1,18 @@
+# Exported PUBLIC SPKI verification key for AWS KMS Cosign key
+# alias/sebalabs-k8s-gitops-cosign (ECC_NIST_P256, ECDSA_SHA_256; ADR 0003).
+# Contains PUBLIC key material ONLY (zero private key material; private signing
+# key never leaves AWS KMS HSMs). Shared uniformly across steady-state Woodpecker
+# publishing (sebalabs-k8s-gitops-publisher) and break-glass GitHub Actions
+# publishing (sebalabs-github-gitops-publisher).
+apiVersion: v1
+kind: Secret
+metadata:
+  name: gitops-cosign-public-key
+  namespace: flux-system
+type: Opaque
+stringData:
+  cosign.pub: |
+    -----BEGIN PUBLIC KEY-----
+    MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAERaDdRX9UZqU4aVdv0IBcn3Rwv+4+
+    Geph8jIA2K1lSmnRggp8ck9Og6LKqkKV7YtXivbOAeKOCx8x0M/WJC5Nzg==
+    -----END PUBLIC KEY-----

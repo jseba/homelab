@@ -188,6 +188,10 @@ esac
             self.assertEqual(res_skip.returncode, 0, res_skip.stderr)
             self.assertIn("WARNING: skipping live Kubernetes JWKS verification", res_skip.stderr)
 
+    @unittest.skipUnless(
+        shutil.which("sops") and shutil.which("age-plugin-se") and shutil.which("age-plugin-yubikey"),
+        "requires sops with macOS Secure Enclave and YubiKey age plugins",
+    )
     def test_aws_refresh_jwks_is_idempotent_and_encrypts_for_all_recipients(self):
         with tempfile.TemporaryDirectory(dir="/tmp") as tmpdir:
             tmp = Path(tmpdir)

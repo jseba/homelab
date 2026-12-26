@@ -36,6 +36,8 @@ steps:
 
   - name: ansible-syntax-and-unittest
     image: git.apps.jseba.dev/jseba/homelab-ci:v2@sha256:bd29384757031ad21316b0b750ebf13ec439c98aebd6f8fa692dac922c1b7147
+    environment:
+      PYTHONPATH: /usr/share/ansible/collections
     commands:
       - set -euo pipefail
       - echo "=== Ansible playbook syntax check ==="

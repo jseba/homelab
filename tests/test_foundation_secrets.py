@@ -261,6 +261,10 @@ class FoundationSecretsTests(unittest.TestCase):
                 f"{path} serverName must carry a generation suffix distinct from {cluster_name}",
             )
 
+    @unittest.skipUnless(
+        shutil.which("sops") and shutil.which("age-plugin-se") and shutil.which("age-plugin-yubikey"),
+        "requires sops with macOS Secure Enclave and YubiKey age plugins",
+    )
     def test_aws_encrypt_secret_helper_validates_inputs_and_encrypts_with_sops(self):
         with tempfile.TemporaryDirectory(dir="/tmp") as tmpdir:
             tmp = Path(tmpdir)

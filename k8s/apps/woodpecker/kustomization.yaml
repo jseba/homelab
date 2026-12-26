@@ -8,6 +8,8 @@ resources:
   - postgres-network.yaml
   - server.yaml
   - agent-general.yaml
+  - agent-gitops-publisher.yaml
+  - gitops-publisher-policy.yaml
   - httproute.yaml
   - network-policy.yaml
   - monitoring.yaml

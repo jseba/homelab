@@ -41,17 +41,27 @@ class WoodpeckerManifestTests(unittest.TestCase):
     def test_namespaces_enforce_psa_restricted_and_disable_runs_default_token(self):
         docs = yq_docs(WOODPECKER_DIR / "namespaces.yaml")
         ns_by_name = {d["metadata"]["name"]: d for d in docs if d.get("kind") == "Namespace"}
-        self.assertEqual(set(ns_by_name.keys()), {"woodpecker", "woodpecker-restore", "woodpecker-runs"})
+        self.assertEqual(
+            set(ns_by_name.keys()),
+            {"woodpecker", "woodpecker-restore", "woodpecker-runs", "woodpecker-gitops-publish"},
+        )
         for name, ns in ns_by_name.items():
             labels = ns["metadata"]["labels"]
             self.assertEqual(labels["pod-security.kubernetes.io/enforce"], "restricted", name)
             self.assertEqual(labels["pod-security.kubernetes.io/audit"], "restricted", name)
             self.assertEqual(labels["pod-security.kubernetes.io/warn"], "restricted", name)
 
-        default_sa = next(d for d in docs if d.get("kind") == "ServiceAccount")
-        self.assertEqual(default_sa["metadata"]["name"], "default")
-        self.assertEqual(default_sa["metadata"]["namespace"], "woodpecker-runs")
-        self.assertIs(default_sa["automountServiceAccountToken"], False)
+        sas = {(d["metadata"]["namespace"], d["metadata"]["name"]): d for d in docs if d.get("kind") == "ServiceAccount"}
+        self.assertEqual(
+            set(sas.keys()),
+            {
+                ("woodpecker-runs", "default"),
+                ("woodpecker-gitops-publish", "default"),
+                ("woodpecker-gitops-publish", "ecr-publisher"),
+            },
+        )
+        for key, sa in sas.items():
+            self.assertIs(sa["automountServiceAccountToken"], False, key)
 
     def test_cnpg_postgres_and_s3_backups_follow_platform_invariants(self):
         pg = yq_docs(WOODPECKER_DIR / "postgres.yaml")[0]
@@ -188,6 +198,49 @@ class WoodpeckerManifestTests(unittest.TestCase):
         self.assertEqual({d["kind"] for d in mon_docs}, {"ServiceMonitor", "PrometheusRule"})
         for d in mon_docs:
             self.assertEqual(d["metadata"]["labels"]["release"], "prometheus-stack")
+
+    def test_gitops_publisher_agent_and_main_only_boundary(self):
+        agent_docs = yq_docs(WOODPECKER_DIR / "agent-gitops-publisher.yaml")
+        dep = next(d for d in agent_docs if d.get("kind") == "Deployment")
+        pod = dep["spec"]["template"]["spec"]
+        self.assertEqual(pod["serviceAccountName"], "woodpecker-agent-gitops-publish")
+        self.assertIs(pod["securityContext"]["runAsNonRoot"], True)
+        c = pod["containers"][0]
+        self.assertIn("woodpeckerci/woodpecker-agent:v3.21.0@sha256:", c["image"])
+        env = {e["name"]: e["value"] for e in c["env"]}
+        self.assertEqual(env["WOODPECKER_AGENT_LABELS"], "platform=linux/amd64,!role=gitops-publisher")
+        self.assertEqual(env["WOODPECKER_BACKEND_K8S_NAMESPACE"], "woodpecker-gitops-publish")
+        self.assertEqual(env["WOODPECKER_BACKEND_K8S_STORAGE_RWX"], "false")
+        self.assertEqual(env["WOODPECKER_BACKEND_K8S_SERVICE_ACCOUNT_NAME_ALLOW_FROM_STEP"], "false")
+
+        pol_docs = yq_docs(WOODPECKER_DIR / "gitops-publisher-policy.yaml")
+        role = next(d for d in pol_docs if d.get("kind") == "Role")
+        self.assertEqual(role["metadata"]["namespace"], "woodpecker-gitops-publish")
+
+        map_doc = next(d for d in pol_docs if d.get("kind") == "MutatingAdmissionPolicy")
+        self.assertEqual(map_doc["metadata"]["name"], "woodpecker-gitops-publish-defaults")
+        self.assertEqual(
+            [m["patchType"] for m in map_doc["spec"]["mutations"]],
+            ["ApplyConfiguration", "JSONPatch", "JSONPatch", "JSONPatch"],
+        )
+        self.assertIn('serviceAccountName: "ecr-publisher"', map_doc["spec"]["mutations"][0]["applyConfiguration"]["expression"])
+        self.assertIn("sebalabs-k8s-gitops-publisher", map_doc["spec"]["mutations"][3]["jsonPatch"]["expression"])
+        self.assertIn("alias/sebalabs-k8s-gitops-cosign", map_doc["spec"]["mutations"][3]["jsonPatch"]["expression"])
+
+        vap_doc = next(d for d in pol_docs if d.get("kind") == "ValidatingAdmissionPolicy")
+        self.assertEqual(vap_doc["metadata"]["name"], "woodpecker-gitops-publish-guardrail")
+        exprs = "\n".join(v["expression"] for v in vap_doc["spec"]["validations"])
+        self.assertIn("woodpecker-agent-gitops-publish", exprs)
+        self.assertIn("ecr-publisher", exprs)
+        self.assertIn("CI_PIPELINE_EVENT", exprs)
+        self.assertIn("CI_COMMIT_BRANCH", exprs)
+
+        pub_np = next(d for d in pol_docs if d["metadata"]["name"] == "woodpecker-gitops-publish-default-deny")
+        self.assertEqual(pub_np["metadata"]["namespace"], "woodpecker-gitops-publish")
+        pub_cnp = next(d for d in pol_docs if d["metadata"]["name"] == "woodpecker-gitops-publish-egress")
+        self.assertEqual(pub_cnp["metadata"]["namespace"], "woodpecker-gitops-publish")
+        cidr_rule = next(r for r in pub_cnp["spec"]["egress"] if "toCIDRSet" in r)
+        self.assertTrue({"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"}.issubset(set(cidr_rule["toCIDRSet"][0]["except"])))
 
 
 if __name__ == "__main__":

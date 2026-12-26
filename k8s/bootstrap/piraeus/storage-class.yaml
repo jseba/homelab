@@ -19,6 +19,25 @@ parameters:
 apiVersion: storage.k8s.io/v1
 kind: StorageClass
 metadata:
+  name: piraeus-replicated-ephemeral
+provisioner: linstor.csi.linbit.com
+reclaimPolicy: Delete
+# Ephemeral variant of piraeus-replicated for short-lived Woodpecker CI workspace PVCs.
+# Reuses the same 2-way replicated lvm-thin-flash resourceGroup and Immediate binding so
+# elastic workers (kew01..03) can attach disklessly over VLAN 240 while automatically
+# reclaiming LINSTOR DRBD volumes when CI pipelines complete.
+volumeBindingMode: Immediate
+allowVolumeExpansion: true
+parameters:
+  linstor.csi.linbit.com/storagePool: lvm-thin-flash
+  linstor.csi.linbit.com/autoPlace: "2"
+  linstor.csi.linbit.com/disklessOnRemaining: "true"
+  linstor.csi.linbit.com/allowRemoteVolumeAccess: "true"
+  linstor.csi.linbit.com/resourceGroup: piraeus-replicated
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
   name: piraeus-local-flash
 provisioner: linstor.csi.linbit.com
 reclaimPolicy: Retain

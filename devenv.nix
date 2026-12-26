@@ -89,6 +89,7 @@ in {
     bun
     python3
     shellcheck
+    woodpecker-cli
 
     # Secret management; credentials are supplied separately at runtime.
     sops
@@ -140,6 +141,7 @@ in {
       dig -v
       make --version
       pandoc --version
+      woodpecker-cli --version
       python3 -m unittest discover -s tests
     '';
   };

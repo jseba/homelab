@@ -3,6 +3,7 @@ kind: Kustomization
 resources:
   - namespaces.yaml
   - secrets.yaml
+  - seaweedfs-ca.yaml
   - backup.yaml
   - postgres.yaml
   - postgres-network.yaml

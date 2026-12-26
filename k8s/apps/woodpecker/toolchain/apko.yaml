@@ -1,0 +1,78 @@
+# Declarative, rootless (UID/GID 1000) homelab CI toolchain image built with
+# Chainguard apko on Wolfi OS (zero Docker daemon, PSA restricted compatible).
+# Mirrors devenv.nix validation tooling plus oras, cosign, and aws-cli-2 for
+# GitOps OCI publishing and SeaweedFS S3 caching.
+#
+# Static shellcheck v0.11.0 is appended as a reproducible layer by build.sh
+# because Wolfi does not package shellcheck.
+contents:
+  repositories:
+    - https://packages.wolfi.dev/os
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+  packages:
+    - wolfi-base
+    - ca-certificates-bundle
+    - bash
+    - coreutils
+    - findutils
+    - gawk
+    - grep
+    - sed
+    - gnutar
+    - gzip
+    - curl
+    - openssl
+    - git
+    - kubectl-1.36
+    - kubectl-1.36-default
+    - helm-3
+    - yq
+    - jq
+    - python-3.14
+    - py3.14-pyyaml
+    - py3.14-ansible-core
+    - opentofu-1.11
+    - opentofu-1.11-compat
+    - oras
+    - cosign
+    - aws-cli-2
+
+accounts:
+  groups:
+    - groupname: ci
+      gid: 1000
+  users:
+    - username: ci
+      uid: 1000
+      gid: 1000
+      homedir: /home/ci
+      shell: /bin/bash
+  run-as: 1000
+
+paths:
+  - path: /home/ci
+    type: directory
+    uid: 1000
+    gid: 1000
+    permissions: 0o755
+  - path: /tmp
+    type: directory
+    uid: 0
+    gid: 0
+    permissions: 0o1777
+
+environment:
+  PATH: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+  HOME: /home/ci
+  LANG: C.UTF-8
+  PYTHONUNBUFFERED: "1"
+  ANSIBLE_LOCAL_TEMP: /tmp/.ansible-tmp
+
+archs:
+  - amd64
+
+annotations:
+  org.opencontainers.image.title: homelab-ci
+  org.opencontainers.image.description: Rootless Wolfi CI toolchain for kosmos-a Woodpecker pipelines
+  org.opencontainers.image.source: https://git.apps.jseba.dev/jseba/homelab

@@ -122,3 +122,37 @@ spec:
           selector:
             matchLabels:
               kubernetes.io/metadata.name: nautobot
+    - name: forgejo-https
+      protocol: HTTPS
+      port: 443
+      hostname: git.apps.jseba.dev
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: forgejo-tls
+      allowedRoutes:
+        kinds:
+          - kind: HTTPRoute
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: forgejo
+    - name: woodpecker-https
+      protocol: HTTPS
+      port: 443
+      hostname: ci.apps.jseba.dev
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: woodpecker-tls
+      allowedRoutes:
+        kinds:
+          - kind: HTTPRoute
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: woodpecker

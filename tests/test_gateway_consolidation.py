@@ -38,7 +38,7 @@ class GatewayConsolidationTests(unittest.TestCase):
                 f"{path.relative_to(ROOT)} still references per-listener field managers: {matches}",
             )
 
-    def test_gateway_declares_all_five_listeners_in_one_resource(self):
+    def test_gateway_declares_all_seven_listeners_in_one_resource(self):
         docs = yq_docs(GATEWAY_YAML)
         configs = [d for d in docs if d.get("kind") == "CiliumGatewayClassConfig"]
         self.assertEqual(len(configs), 1)
@@ -61,6 +61,8 @@ class GatewayConsolidationTests(unittest.TestCase):
             "authentik-https": ("HTTPS", 443, "sso.jseba-auth.dev", "authentik-tls", "authentik"),
             "grafana-https": ("HTTPS", 443, "grafana.apps.jseba.dev", "grafana-tls", "monitoring"),
             "nautobot-https": ("HTTPS", 443, "nautobot.apps.jseba.dev", "nautobot-tls", "nautobot"),
+            "forgejo-https": ("HTTPS", 443, "git.apps.jseba.dev", "forgejo-tls", "forgejo"),
+            "woodpecker-https": ("HTTPS", 443, "ci.apps.jseba.dev", "woodpecker-tls", "woodpecker"),
         }
         self.assertEqual(set(listeners.keys()), set(expected.keys()))
 

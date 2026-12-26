@@ -15,3 +15,21 @@ spec:
     - "^enp24s0f1np1$"
   externalIPs: false
   loadBalancerIPs: true
+---
+apiVersion: cilium.io/v2alpha1
+kind: CiliumL2AnnouncementPolicy
+metadata:
+  name: forgejo-ssh
+spec:
+  serviceSelector:
+    matchLabels:
+      io.kubernetes.service.namespace: forgejo
+      io.kubernetes.service.name: forgejo-ssh
+  nodeSelector:
+    matchLabels:
+      k8s.jseba.dev/l2-announcer: "true"
+  interfaces:
+    - "^eno1np0$"
+    - "^enp24s0f1np1$"
+  externalIPs: false
+  loadBalancerIPs: true

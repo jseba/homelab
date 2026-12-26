@@ -9,3 +9,17 @@ spec:
     matchLabels:
       io.kubernetes.service.namespace: workload-gateway
       io.kubernetes.service.name: cilium-gateway-private-workloads
+---
+# Dedicated Git-over-SSH VIP (172.16.80.19; .18 is owned by openbao-private).
+# Gateway API stays on standard-install.yaml without experimental TCPRoute (ADR 0003).
+apiVersion: cilium.io/v2
+kind: CiliumLoadBalancerIPPool
+metadata:
+  name: forgejo-ssh
+spec:
+  blocks:
+    - cidr: 172.16.80.19/32
+  serviceSelector:
+    matchLabels:
+      io.kubernetes.service.namespace: forgejo
+      io.kubernetes.service.name: forgejo-ssh

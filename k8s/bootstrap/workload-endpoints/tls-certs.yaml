@@ -1,5 +1,6 @@
 # Layer-0 Gateway TLS Issuers and Certificates for workload-gateway listeners
-# (grafana-https, authentik-https, nautobot-https), managed by Flux Wave 3.
+# (grafana-https, authentik-https, nautobot-https, forgejo-https, woodpecker-https),
+# managed by Flux Wave 3.
 apiVersion: cert-manager.io/v1
 kind: Issuer
 metadata:
@@ -106,6 +107,120 @@ spec:
     - nautobot.apps.jseba.dev
   issuerRef:
     name: nautobot-lets-encrypt
+    kind: Issuer
+  privateKey:
+    algorithm: RSA
+    size: 3072
+    rotationPolicy: Always
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: forgejo-lets-encrypt-staging
+  namespace: workload-gateway
+spec:
+  acme:
+    server: https://acme-staging-v02.api.letsencrypt.org/directory
+    disableAccountKeyGeneration: true
+    privateKeySecretRef:
+      name: pilot-lets-encrypt-staging-account
+    solvers:
+      - selector:
+          dnsNames:
+            - git.apps.jseba.dev
+        dns01:
+          route53:
+            region: us-west-2
+            hostedZoneID: Z007954423FUHXI9D1JD9
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: forgejo-lets-encrypt
+  namespace: workload-gateway
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    disableAccountKeyGeneration: true
+    privateKeySecretRef:
+      name: pilot-lets-encrypt-account
+    solvers:
+      - selector:
+          dnsNames:
+            - git.apps.jseba.dev
+        dns01:
+          route53:
+            region: us-west-2
+            hostedZoneID: Z007954423FUHXI9D1JD9
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: forgejo
+  namespace: workload-gateway
+spec:
+  secretName: forgejo-tls
+  dnsNames:
+    - git.apps.jseba.dev
+  issuerRef:
+    name: forgejo-lets-encrypt
+    kind: Issuer
+  privateKey:
+    algorithm: RSA
+    size: 3072
+    rotationPolicy: Always
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: woodpecker-lets-encrypt-staging
+  namespace: workload-gateway
+spec:
+  acme:
+    server: https://acme-staging-v02.api.letsencrypt.org/directory
+    disableAccountKeyGeneration: true
+    privateKeySecretRef:
+      name: pilot-lets-encrypt-staging-account
+    solvers:
+      - selector:
+          dnsNames:
+            - ci.apps.jseba.dev
+        dns01:
+          route53:
+            region: us-west-2
+            hostedZoneID: Z007954423FUHXI9D1JD9
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: woodpecker-lets-encrypt
+  namespace: workload-gateway
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    disableAccountKeyGeneration: true
+    privateKeySecretRef:
+      name: pilot-lets-encrypt-account
+    solvers:
+      - selector:
+          dnsNames:
+            - ci.apps.jseba.dev
+        dns01:
+          route53:
+            region: us-west-2
+            hostedZoneID: Z007954423FUHXI9D1JD9
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: woodpecker
+  namespace: workload-gateway
+spec:
+  secretName: woodpecker-tls
+  dnsNames:
+    - ci.apps.jseba.dev
+  issuerRef:
+    name: woodpecker-lets-encrypt
     kind: Issuer
   privateKey:
     algorithm: RSA

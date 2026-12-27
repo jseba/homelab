@@ -125,6 +125,7 @@ class WoodpeckerManifestTests(unittest.TestCase):
         self.assertEqual(env["WOODPECKER_HOST"], "https://ci.apps.jseba.dev")
         self.assertEqual(env["WOODPECKER_FORGEJO"], "true")
         self.assertEqual(env["WOODPECKER_FORGEJO_URL"], "https://git.apps.jseba.dev")
+        self.assertEqual(env["WOODPECKER_ADMIN"], "josh_admin,forgejo-admin")
         self.assertEqual(env["WOODPECKER_METRICS_SERVER_ADDR"], ":9001")
         self.assertEqual(env["WOODPECKER_DISABLE_USER_AGENT_REGISTRATION"], "true")
         self.assertIn("woodpeckerci/plugin-git:2.12.1@sha256:", env["WOODPECKER_DEFAULT_CLONE_IMAGE"])

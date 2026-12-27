@@ -101,6 +101,12 @@ class HelmValuesConsolidationTests(unittest.TestCase):
         self.assertIs(ini["auth"]["disable_login_form"], False)
         self.assertIs(ini["auth.generic_oauth"]["enabled"], True)
         self.assertEqual(ini["auth.generic_oauth"]["client_id"], "kosmos-grafana-pilot")
+        self.assertEqual(
+            ini["auth.generic_oauth"]["role_attribute_path"],
+            "contains(groups[*], 'grafana-admins') && 'Admin' || contains(groups[*], 'grafana-viewers') && 'Viewer'",
+        )
+        self.assertIs(ini["auth.generic_oauth"]["role_attribute_strict"], True)
+        self.assertIs(ini["auth.generic_oauth"]["allow_assign_grafana_admin"], False)
         self.assertIs(ini["users"]["viewers_can_edit"], True)
         self.assertEqual(grafana["additionalDataSources"][0]["uid"], "victorialogs")
 

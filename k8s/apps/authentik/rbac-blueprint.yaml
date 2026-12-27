@@ -11,19 +11,94 @@ data:
       labels:
         blueprints.goauthentik.io/instantiate: "true"
     entries:
-      - id: oidc-operator-pilot-role
+      # Scoped daily-admin role for josh_admin: grants Authentik admin UI access,
+      # read visibility across identity/events/blueprints, and CRUD on applications,
+      # OAuth2 providers, and policies/bindings while explicitly excluding superuser
+      # escalation, role edits, user/password/token writes, and group-membership edits
+      # (those remain restricted to GitOps Blueprints and break-glass akadmin).
+      - id: homelab-daily-admin-role
         model: authentik_rbac.role
         identifiers:
-          name: OIDC Operator Pilot
+          name: Homelab Daily Admin
         attrs:
           permissions:
             - authentik_rbac.access_admin_interface
+            - authentik_rbac.view_role
+            - authentik_rbac.view_system_settings
+            - authentik_core.view_user
+            - authentik_core.view_group
+            - authentik_core.view_application
+            - authentik_core.view_user_applications
+            - authentik_core.view_token
+            - authentik_core.add_application
+            - authentik_core.change_application
+            - authentik_core.delete_application
+            - authentik_providers_oauth2.view_oauth2provider
+            - authentik_providers_oauth2.add_oauth2provider
+            - authentik_providers_oauth2.change_oauth2provider
+            - authentik_providers_oauth2.delete_oauth2provider
+            - authentik_flows.view_flow
+            - authentik_flows.view_stage
+            - authentik_policies.view_policy
+            - authentik_policies.add_policy
+            - authentik_policies.change_policy
+            - authentik_policies.delete_policy
+            - authentik_policies.view_policybinding
+            - authentik_policies.add_policybinding
+            - authentik_policies.change_policybinding
+            - authentik_policies.delete_policybinding
+            - authentik_events.view_event
+            - authentik_events.view_notification
+            - authentik_events.view_notificationrule
+            - authentik_blueprints.view_blueprintinstance
 
-      # Reconciles only the role assignment on josh_admin once that user exists
-      # (password, email, groups, and MFA devices remain managed out-of-band by
-      # the operator). Guarded with !Find so an empty DB does not fail User
-      # serializer validation (missing required `name`) or block creation of
-      # OIDC Operator Pilot before initial operator setup.
+      # Explicit non-superuser application and role groups (akadmin remains sole
+      # break-glass member of `authentik Admins`).
+      - id: forgejo-users-group
+        model: authentik_core.group
+        identifiers:
+          name: forgejo-users
+        attrs:
+          is_superuser: false
+
+      - id: forgejo-admins-group
+        model: authentik_core.group
+        identifiers:
+          name: forgejo-admins
+        attrs:
+          is_superuser: false
+
+      - id: forgejo-sebalabs-owners-group
+        model: authentik_core.group
+        identifiers:
+          name: forgejo-sebalabs-owners
+        attrs:
+          is_superuser: false
+
+      - id: grafana-viewers-group
+        model: authentik_core.group
+        identifiers:
+          name: grafana-viewers
+        attrs:
+          is_superuser: false
+
+      - id: grafana-admins-group
+        model: authentik_core.group
+        identifiers:
+          name: grafana-admins
+        attrs:
+          is_superuser: false
+
+      - id: k8s-admins-group
+        model: authentik_core.group
+        identifiers:
+          name: k8s-admins
+        attrs:
+          is_superuser: false
+
+      # Reconcile role and group memberships on josh_admin once that user exists
+      # (password, email, and MFA devices remain managed out-of-band by the operator).
+      # Guarded with !Find so an empty DB never fails clean-slate bootstrap.
       - model: authentik_core.user
         conditions:
           - !Condition [AND, !Find [authentik_core.user, [username, josh_admin]]]
@@ -31,9 +106,34 @@ data:
           username: josh_admin
         attrs:
           roles:
-            - !KeyOf oidc-operator-pilot-role
+            - !KeyOf homelab-daily-admin-role
+          groups:
+            - !KeyOf forgejo-users-group
+            - !KeyOf forgejo-admins-group
+            - !KeyOf grafana-viewers-group
+            - !KeyOf grafana-admins-group
+            - !KeyOf k8s-admins-group
 
-      # Retire unused LAB-14 pilot fixtures (idempotent no-op on a fresh DB).
+      # Reconcile low-privilege daily-driver memberships on josh once that user exists:
+      # zero Authentik admin roles, zero Forgejo/Woodpecker/Grafana/K8s admin groups.
+      - model: authentik_core.user
+        conditions:
+          - !Condition [AND, !Find [authentik_core.user, [username, josh]]]
+        identifiers:
+          username: josh
+        attrs:
+          roles: []
+          groups:
+            - !KeyOf forgejo-users-group
+            - !KeyOf forgejo-sebalabs-owners-group
+            - !KeyOf grafana-viewers-group
+
+      # Retire superseded pilot role and LAB-14 fixtures (idempotent no-ops on a fresh DB).
+      - model: authentik_rbac.role
+        state: absent
+        identifiers:
+          name: OIDC Operator Pilot
+
       - model: authentik_core.user
         state: absent
         identifiers:

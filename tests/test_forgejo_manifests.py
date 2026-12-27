@@ -142,8 +142,13 @@ class ForgejoManifestTests(unittest.TestCase):
         self.assertIn("--config /etc/forgejo-config/app.base.ini", init_script)
         self.assertIn("--out /tmp/gitea/app.ini.tmp", init_script)
         self.assertIn("https://sso.jseba-auth.dev/application/o/forgejo/.well-known/openid-configuration", init_script)
-        self.assertIn('--admin-group "authentik Admins"', init_script)
         self.assertIn("--group-claim-name groups", init_script)
+        self.assertIn("--required-claim-name groups", init_script)
+        self.assertIn("--required-claim-value forgejo-users", init_script)
+        self.assertIn('--admin-group "forgejo-admins"', init_script)
+        self.assertIn("""--group-team-map '{"forgejo-sebalabs-owners":{"sebalabs":["Owners"]}}'""", init_script)
+        self.assertIn("--group-team-map-removal", init_script)
+        self.assertNotIn("authentik Admins", init_script)
 
     def test_endpoints_network_policies_and_monitoring(self):
         route = yq_docs(FORGEJO_DIR / "httproute.yaml")[0]

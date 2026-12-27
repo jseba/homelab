@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Reproducible, rootless build and publish script for git.apps.jseba.dev/jseba/homelab-ci.
+# Reproducible, rootless build and publish script for git.apps.jseba.dev/sebalabs/homelab-ci.
 # Uses Chainguard apko (Wolfi OS) + crane append for the SHA-256-verified static
 # koalaman/shellcheck binary. Works identically on developer workstations (via
 # apko or docker-wrapped apko) and inside PSA restricted Woodpecker CI pods.
@@ -15,7 +15,7 @@ COMMUNITY_GENERAL_VERSION="10.7.0"
 COMMUNITY_GENERAL_URL="https://github.com/ansible-collections/community.general/archive/refs/tags/${COMMUNITY_GENERAL_VERSION}.tar.gz"
 COMMUNITY_GENERAL_SHA256="307ad37e0e2d79cd406dafdb7ac970f03cdbadf1753f24e7cf237c88bee364bc"
 
-IMAGE_REF="${1:-git.apps.jseba.dev/jseba/homelab-ci:v2}"
+IMAGE_REF="${1:-git.apps.jseba.dev/sebalabs/homelab-ci:v2}"
 BASE_REF="${IMAGE_REF}-wolfi-base"
 SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-1766707200}"
 export SOURCE_DATE_EPOCH

@@ -149,8 +149,9 @@ grafana:
       use_pkce: true
       login_attribute_path: preferred_username
       email_attribute_path: "email || join('@', [sub, 'authentik.invalid'])"
-      # Keep the JMESPath string literal inside the INI value.
-      role_attribute_path: "to_string('Viewer')"
+      # Map Authentik groups: grafana-admins -> Org Admin, grafana-viewers -> Viewer;
+      # strict mode rejects sign-ins lacking either group while keeping local admin as break-glass Server Admin.
+      role_attribute_path: "contains(groups[*], 'grafana-admins') && 'Admin' || contains(groups[*], 'grafana-viewers') && 'Viewer'"
       role_attribute_strict: true
       allow_assign_grafana_admin: false
   additionalDataSources:

@@ -26,7 +26,7 @@ labels:
 
 steps:
   - name: shellcheck-and-tofu-fmt
-    image: git.apps.jseba.dev/jseba/homelab-ci:v2@sha256:bd29384757031ad21316b0b750ebf13ec439c98aebd6f8fa692dac922c1b7147
+    image: git.apps.jseba.dev/sebalabs/homelab-ci:v2@sha256:bd29384757031ad21316b0b750ebf13ec439c98aebd6f8fa692dac922c1b7147
     commands:
       - set -euo pipefail
       - echo "=== shellcheck ==="
@@ -35,7 +35,7 @@ steps:
       - tofu fmt -check -recursive tofu
 
   - name: ansible-syntax-and-unittest
-    image: git.apps.jseba.dev/jseba/homelab-ci:v2@sha256:bd29384757031ad21316b0b750ebf13ec439c98aebd6f8fa692dac922c1b7147
+    image: git.apps.jseba.dev/sebalabs/homelab-ci:v2@sha256:bd29384757031ad21316b0b750ebf13ec439c98aebd6f8fa692dac922c1b7147
     environment:
       PYTHONPATH: /usr/share/ansible/collections
     commands:

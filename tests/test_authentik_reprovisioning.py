@@ -67,27 +67,113 @@ class AuthentikReprovisioningBoundaryTests(unittest.TestCase):
         bp = parse_blueprint_yaml(raw)
         entries = bp["entries"]
 
-        role_entry = next(e for e in entries if e.get("model") == "authentik_rbac.role")
-        self.assertEqual(role_entry["identifiers"]["name"], "OIDC Operator Pilot")
+        role_entry = next(
+            e
+            for e in entries
+            if e.get("model") == "authentik_rbac.role" and e.get("state") != "absent"
+        )
+        self.assertEqual(role_entry["identifiers"]["name"], "Homelab Daily Admin")
+        perms = role_entry["attrs"]["permissions"]
+        self.assertIn("authentik_rbac.access_admin_interface", perms)
+        self.assertIn("authentik_core.view_user", perms)
+        self.assertIn("authentik_core.view_group", perms)
+        self.assertIn("authentik_providers_oauth2.change_oauth2provider", perms)
+        forbidden_daily_admin_perms = (
+            "add_user",
+            "change_user",
+            "delete_user",
+            "impersonate",
+            "add_group",
+            "change_group",
+            "delete_group",
+            "add_role",
+            "change_role",
+            "delete_role",
+            "assign_role_permissions",
+            "add_token",
+            "change_token",
+            "delete_token",
+            "add_blueprintinstance",
+            "change_blueprintinstance",
+            "delete_blueprintinstance",
+            "superuser",
+        )
+        for perm in perms:
+            for forbidden in forbidden_daily_admin_perms:
+                self.assertNotIn(
+                    forbidden,
+                    perm,
+                    f"daily admin role must not allow privilege escalation via {perm}",
+                )
+
+        group_entries = [
+            e
+            for e in entries
+            if e.get("model") == "authentik_core.group" and e.get("state") != "absent"
+        ]
         self.assertEqual(
-            role_entry["attrs"]["permissions"],
-            ["authentik_rbac.access_admin_interface"],
+            {g["identifiers"]["name"] for g in group_entries},
+            {
+                "forgejo-users",
+                "forgejo-admins",
+                "forgejo-sebalabs-owners",
+                "grafana-viewers",
+                "grafana-admins",
+                "k8s-admins",
+            },
+        )
+        for g in group_entries:
+            self.assertIs(g["attrs"]["is_superuser"], False, g["identifiers"]["name"])
+
+        josh_admin_entry = next(
+            e
+            for e in entries
+            if e.get("model") == "authentik_core.user"
+            and e["identifiers"].get("username") == "josh_admin"
+        )
+        self.assertEqual(set(josh_admin_entry["attrs"].keys()), {"roles", "groups"})
+        self.assertEqual(josh_admin_entry["attrs"]["roles"], ["homelab-daily-admin-role"])
+        self.assertEqual(
+            josh_admin_entry["attrs"]["groups"],
+            [
+                "forgejo-users-group",
+                "forgejo-admins-group",
+                "grafana-viewers-group",
+                "grafana-admins-group",
+                "k8s-admins-group",
+            ],
+        )
+        self.assertEqual(
+            josh_admin_entry.get("conditions"),
+            [["AND", ["authentik_core.user", ["username", "josh_admin"]]]],
+        )
+        self.assertIn(
+            "!Condition [AND, !Find [authentik_core.user, [username, josh_admin]]]",
+            raw,
         )
 
         josh_entry = next(
             e
             for e in entries
             if e.get("model") == "authentik_core.user"
-            and e["identifiers"].get("username") == "josh_admin"
+            and e["identifiers"].get("username") == "josh"
         )
-        self.assertEqual(list(josh_entry["attrs"].keys()), ["roles"])
-        self.assertEqual(josh_entry["attrs"]["roles"], ["oidc-operator-pilot-role"])
+        self.assertEqual(set(josh_entry["attrs"].keys()), {"roles", "groups"})
+        self.assertEqual(josh_entry["attrs"]["roles"], [])
+        self.assertEqual(
+            josh_entry["attrs"]["groups"],
+            [
+                "forgejo-users-group",
+                "forgejo-sebalabs-owners-group",
+                "grafana-viewers-group",
+            ],
+        )
         self.assertEqual(
             josh_entry.get("conditions"),
-            [["AND", ["authentik_core.user", ["username", "josh_admin"]]]],
+            [["AND", ["authentik_core.user", ["username", "josh"]]]],
         )
         self.assertIn(
-            "!Condition [AND, !Find [authentik_core.user, [username, josh_admin]]]",
+            "!Condition [AND, !Find [authentik_core.user, [username, josh]]]",
             raw,
         )
 
@@ -98,6 +184,7 @@ class AuthentikReprovisioningBoundaryTests(unittest.TestCase):
         self.assertEqual(
             absent_targets,
             {
+                ("authentik_rbac.role", (("name", "OIDC Operator Pilot"),)),
                 ("authentik_core.user", (("username", "grafana_pilot"),)),
                 ("authentik_core.group", (("name", "Grafana Pilot"),)),
             },

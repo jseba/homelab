@@ -175,7 +175,7 @@ spec:
   template:
     metadata:
       annotations:
-        forgejo.sebalabs.internal/config-revision: "3"
+        forgejo.sebalabs.internal/config-revision: "4"
       labels:
         app.kubernetes.io/name: forgejo
         app.kubernetes.io/component: server
@@ -247,7 +247,9 @@ spec:
                   --must-change-password=false >/dev/null
               fi
 
-              # Idempotently configure declarative Authentik OIDC provider with admin group mapping.
+              # Idempotently configure declarative Authentik OIDC provider with scoped
+              # admin group (forgejo-admins), required access group (forgejo-users), and
+              # org-team synchronization (forgejo-sebalabs-owners -> sebalabs/Owners).
               auth_id=$(/usr/local/bin/forgejo admin auth list --config /var/lib/gitea/custom/conf/app.ini | awk 'NR>1 && $2 == "authentik" {print $1; exit}')
               if [ -n "$auth_id" ]; then
                 /usr/local/bin/forgejo admin auth update-oauth \
@@ -260,7 +262,11 @@ spec:
                   --auto-discover-url https://sso.jseba-auth.dev/application/o/forgejo/.well-known/openid-configuration \
                   --scopes openid --scopes email --scopes profile \
                   --group-claim-name groups \
-                  --admin-group "authentik Admins"
+                  --required-claim-name groups \
+                  --required-claim-value forgejo-users \
+                  --admin-group "forgejo-admins" \
+                  --group-team-map '{"forgejo-sebalabs-owners":{"sebalabs":["Owners"]}}' \
+                  --group-team-map-removal
               else
                 /usr/local/bin/forgejo admin auth add-oauth \
                   --config /var/lib/gitea/custom/conf/app.ini \
@@ -271,7 +277,11 @@ spec:
                   --auto-discover-url https://sso.jseba-auth.dev/application/o/forgejo/.well-known/openid-configuration \
                   --scopes openid --scopes email --scopes profile \
                   --group-claim-name groups \
-                  --admin-group "authentik Admins"
+                  --required-claim-name groups \
+                  --required-claim-value forgejo-users \
+                  --admin-group "forgejo-admins" \
+                  --group-team-map '{"forgejo-sebalabs-owners":{"sebalabs":["Owners"]}}' \
+                  --group-team-map-removal
               fi
           env:
             - name: GITEA_WORK_DIR

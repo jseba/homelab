@@ -78,4 +78,4 @@ archs:
 annotations:
   org.opencontainers.image.title: homelab-ci
   org.opencontainers.image.description: Rootless Wolfi CI toolchain for kosmos-a Woodpecker pipelines
-  org.opencontainers.image.source: https://git.apps.jseba.dev/jseba/homelab
+  org.opencontainers.image.source: https://git.apps.jseba.dev/sebalabs/homelab

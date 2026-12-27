@@ -200,7 +200,7 @@ data:
     jwk_set_url = https://sso.jseba-auth.dev/application/o/grafana-pilot/jwks/
     login_attribute_path = preferred_username
     name = Authentik
-    role_attribute_path = to_string('Viewer')
+    role_attribute_path = contains(groups[*], 'grafana-admins') && 'Admin' || contains(groups[*], 'grafana-viewers') && 'Viewer'
     role_attribute_strict = true
     scopes = openid profile email
     token_url = https://sso.jseba-auth.dev/application/o/token/
@@ -1609,7 +1609,7 @@ spec:
         app.kubernetes.io/instance: prometheus-stack
         app.kubernetes.io/version: "13.3.2"
       annotations:
-        checksum/config: 7a3225b43c340678483d40bfffb80db33348fd0756afb9db7404de48dde8dae2
+        checksum/config: e3c84a91b2705d8f4f6b21a9047c1a5f8d9c3e2b7a1604d912f5e8c4a1b730d2
         checksum/sc-dashboard-provider-config: e70bf6a851099d385178a76de9757bb0bef8299da6d8443602590e44f05fdf24
         kubectl.kubernetes.io/default-container: grafana
     spec:

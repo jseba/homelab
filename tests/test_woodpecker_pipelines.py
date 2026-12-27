@@ -48,12 +48,13 @@ class WoodpeckerPipelineTests(unittest.TestCase):
         self.assertEqual(k8s_doc["labels"]["role"], "general")
         pr_rule = next(r for r in k8s_doc["when"] if r.get("event") == "pull_request")
         self.assertIn("k8s/**", pr_rule["path"]["include"])
-        self.assertTrue(all(s["image"].startswith("git.apps.jseba.dev/jseba/homelab-ci:") for s in k8s_doc["steps"]))
+        self.assertTrue(all(s["image"].startswith("git.apps.jseba.dev/sebalabs/homelab-ci:") for s in k8s_doc["steps"]))
 
         infra_doc = yq_doc(WOODPECKER_DIR / "infra-validate.yaml")
         self.assertEqual(infra_doc["labels"]["role"], "general")
         infra_pr = next(r for r in infra_doc["when"] if r.get("event") == "pull_request")
         self.assertTrue({"ansible/**", "tofu/**", "scripts/**", "tests/**"}.issubset(set(infra_pr["path"]["include"])))
+        self.assertTrue(all(s["image"].startswith("git.apps.jseba.dev/sebalabs/homelab-ci:") for s in infra_doc["steps"]))
 
         go_doc = yq_doc(WOODPECKER_DIR / "idrac-externalgrpc.yaml")
         self.assertEqual(go_doc["labels"]["role"], "general")
@@ -73,7 +74,7 @@ class WoodpeckerPipelineTests(unittest.TestCase):
             self.assertIn(rule.get("event"), ("push", "manual"))
 
         step = pub["steps"][0]
-        self.assertTrue(step["image"].startswith("git.apps.jseba.dev/jseba/homelab-ci:"))
+        self.assertTrue(step["image"].startswith("git.apps.jseba.dev/sebalabs/homelab-ci:"))
         self.assertEqual(
             step["environment"]["ECR_REPOSITORY"],
             "530259686333.dkr.ecr.us-west-2.amazonaws.com/sebalabs/gitops-manifests",

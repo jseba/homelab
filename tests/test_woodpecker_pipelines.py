@@ -25,12 +25,14 @@ def yq_doc(path: Path) -> dict:
 
 
 class WoodpeckerPipelineTests(unittest.TestCase):
-    def test_all_four_modular_pipelines_exist_and_pin_digests(self):
+    def test_all_six_modular_pipelines_exist_and_pin_digests(self):
         expected = {
             "k8s-validate.yaml",
             "infra-validate.yaml",
             "idrac-externalgrpc.yaml",
+            "toolchain-validate.yaml",
             "publish-gitops-oci.yaml",
+            "publish-toolchain-oci.yaml",
         }
         actual = {p.name for p in WOODPECKER_DIR.glob("*.yaml")}
         self.assertEqual(actual, expected)
@@ -64,6 +66,41 @@ class WoodpeckerPipelineTests(unittest.TestCase):
         cmds = "\n".join(go_doc["steps"][0]["commands"])
         self.assertIn("go test -race", cmds)
         self.assertIn("/ko-app/ko build", cmds)
+
+        tc_val = yq_doc(WOODPECKER_DIR / "toolchain-validate.yaml")
+        self.assertEqual(tc_val["labels"], {"platform": "linux/amd64", "role": "general"})
+        tc_pr = next(r for r in tc_val["when"] if r.get("event") == "pull_request")
+        self.assertIn("k8s/apps/woodpecker/toolchain/**", tc_pr["path"]["include"])
+        self.assertEqual(
+            [s["name"] for s in tc_val["steps"]],
+            ["build-extra-layer", "build-wolfi-base", "verify-build-artifacts"],
+        )
+        self.assertIn("apko", tc_val["steps"][1]["image"])
+        self.assertIn("build", tc_val["steps"][1]["entrypoint"])
+        self.assertNotIn("publish", tc_val["steps"][1]["entrypoint"])
+
+    def test_toolchain_publish_pipeline_is_main_only_and_uses_registry_publisher(self):
+        pub = yq_doc(WOODPECKER_DIR / "publish-toolchain-oci.yaml")
+        self.assertEqual(pub["labels"], {"platform": "linux/amd64", "role": "registry-publisher"})
+        for rule in pub["when"]:
+            self.assertEqual(rule.get("branch"), "main")
+            self.assertIn(rule.get("event"), ("push", "manual"))
+        self.assertEqual(
+            [s["name"] for s in pub["steps"]],
+            ["build-extra-layer", "build-wolfi-base", "publish-toolchain-oci"],
+        )
+        self.assertIn("apko", pub["steps"][1]["image"])
+        self.assertIn("build", pub["steps"][1]["entrypoint"])
+
+        push_step = pub["steps"][2]
+        self.assertIn("crane:debug@sha256:", push_step["image"])
+        self.assertEqual(push_step["environment"]["IMAGE_REPO"], "git.apps.jseba.dev/sebalabs/homelab-ci")
+        script = push_step["entrypoint"][-1]
+        self.assertIn('$DOCKER_CONFIG/config.json', script)
+        self.assertIn("/ko-app/crane push .out/base.tar", script)
+        self.assertIn("/ko-app/crane append", script)
+        self.assertIn("/ko-app/crane delete", script)
+        self.assertNotIn("${", script)
 
     def test_publish_pipeline_is_main_only_isolated_and_uses_aws_kms_cosign(self):
         pub = yq_doc(WOODPECKER_DIR / "publish-gitops-oci.yaml")

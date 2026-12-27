@@ -11,6 +11,8 @@ resources:
   - agent-general.yaml
   - agent-gitops-publisher.yaml
   - gitops-publisher-policy.yaml
+  - agent-registry-publisher.yaml
+  - registry-publisher-policy.yaml
   - httproute.yaml
   - network-policy.yaml
   - monitoring.yaml

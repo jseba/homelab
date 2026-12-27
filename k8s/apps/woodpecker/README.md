@@ -10,26 +10,36 @@ Self-hosted Kubernetes-native CI engine (`ADR 0003`, `LAB-130`–`LAB-132`), rec
   - Digest-pinned `woodpeckerci/woodpecker-agent:v3.21.0` with namespace-scoped RBAC strictly inside `woodpecker-runs` (enforcing `pod-security.kubernetes.io/enforce: restricted`).
   - Step pods use ephemeral `10Gi` **`piraeus-replicated-ephemeral`** (`reclaimPolicy: Delete`, `Immediate` binding) RWO workspace PVCs (`WOODPECKER_BACKEND_K8S_STORAGE_RWX=false`), `WOODPECKER_BACKEND_K8S_SECCTX_NONROOT=true`, `WOODPECKER_BACKEND_K8S_PULL_SECRET_NAMES=forgejo-oci-pull`, and preferred node affinity favoring `kssd01` and elastic R640 workers (`kew01..03`) over `kcp01..03` `etcd` hosts.
   - **Defense-in-depth `CVE-2026-61549` & PSA hardening**: `WOODPECKER_BACKEND_K8S_SERVICE_ACCOUNT_NAME_ALLOW_FROM_STEP=false`, `ServiceAccount/default` (`automountServiceAccountToken: false`), `MutatingAdmissionPolicy/woodpecker-runs-psa-restricted-defaults` (injecting `runAsNonRoot`, UID/GID/fsGroup `1000`, `RuntimeDefault` seccomp, `allowPrivilegeEscalation: false`, `capabilities.drop: ["ALL"]`, `automountServiceAccountToken: false`, `init-workdir`, and read-only `ConfigMap/seaweedfs-ca` at `/etc/ssl/seaweedfs/ca.crt` + `SEAWEEDFS_CA_BUNDLE`), and `ValidatingAdmissionPolicy/woodpecker-runs-guardrail` rejecting any non-default `serviceAccountName` or mounted API token.
-  - **Read-only Forgejo OCI pull secret ([secrets.yaml](secrets.yaml))**: `ExternalSecret/forgejo-oci-pull` syncs the `read:package`-scoped `forgejo-ci-pull` credential from OpenBao `kv/services/woodpecker/registry` in `woodpecker`, then mirrors ONLY `Secret/forgejo-oci-pull` into `woodpecker-runs` and `woodpecker-gitops-publish` via least-privilege ESO Kubernetes `SecretStore`s (`resourceNames: ["forgejo-oci-pull"]`).
+  - **Read-only Forgejo OCI pull secret ([secrets.yaml](secrets.yaml))**: `ExternalSecret/forgejo-oci-pull` syncs the `read:package`-scoped `forgejo-ci-pull` credential from OpenBao `kv/services/woodpecker/registry` in `woodpecker`, then mirrors ONLY `Secret/forgejo-oci-pull` into `woodpecker-runs`, `woodpecker-gitops-publish`, and `woodpecker-registry-publish` via least-privilege ESO Kubernetes `SecretStore`s (`resourceNames: ["forgejo-oci-pull"]`).
   - **Network isolation**: Default-deny `NetworkPolicy` + `CiliumNetworkPolicy` in `woodpecker-runs` admitting only DNS, Forgejo (`git.apps.jseba.dev`), SeaweedFS S3 (`woodpecker-cache`), and public internet HTTPS (`443` excluding RFC1918 LAN, Tailscale, and iDRAC BMC CIDRs); denies `kube-apiserver` and all internal platform/admin namespaces.
 - **Isolated `main`-Only GitOps Publisher Agent ([agent-gitops-publisher.yaml](agent-gitops-publisher.yaml), [gitops-publisher-policy.yaml](gitops-publisher-policy.yaml))**:
   - Dedicated `woodpecker-agent-gitops-publish` agent advertising exclusive required label `WOODPECKER_AGENT_LABELS=platform=linux/amd64,!role=gitops-publisher` (so it never accepts general or unlabeled PR tasks) with RBAC strictly scoped to `woodpecker-gitops-publish` (`PSA restricted`), ephemeral `5Gi` `piraeus-replicated-ephemeral` PVCs, and `forgejo-oci-pull`.
   - `MutatingAdmissionPolicy/woodpecker-gitops-publish-defaults` pins `ServiceAccount/ecr-publisher` (`automountServiceAccountToken: false`), enforces `PSA restricted` + `init-workdir`, and injects a projected `sts.amazonaws.com` OIDC token (`/projected/aws/token`) + `AWS_ROLE_ARN=arn:aws:iam::530259686333:role/sebalabs-k8s-gitops-publisher` + `GITOPS_COSIGN_KMS_KEY=awskms:///arn:aws:kms:us-west-2:530259686333:alias/sebalabs-k8s-gitops-cosign` strictly onto non-clone publish containers (zero static AWS keys; `plugin-git` receives zero AWS tokens).
   - `ValidatingAdmissionPolicy/woodpecker-gitops-publish-guardrail` denies any Pod not created by `woodpecker-agent-gitops-publish` (or break-glass `system:masters`), enforces `ecr-publisher` with no K8s API token, and rejects any Woodpecker-created pod whose `CI_PIPELINE_EVENT` is not `push`/`manual` or whose `CI_COMMIT_BRANCH` is not `main`.
   - Default-deny `NetworkPolicy` + `CiliumNetworkPolicy` limits `woodpecker-gitops-publish` pods exclusively to DNS, Forgejo (`git.apps.jseba.dev`), and public HTTPS (`443` for AWS STS / ECR / KMS).
+- **Isolated Protected-Branch Forgejo OCI Registry Publisher ([agent-registry-publisher.yaml](agent-registry-publisher.yaml), [registry-publisher-policy.yaml](registry-publisher-policy.yaml))**:
+  - Dedicated `woodpecker-agent-registry-publish` agent advertising exclusive required label `WOODPECKER_AGENT_LABELS=platform=linux/amd64,!role=registry-publisher` with RBAC strictly scoped to `woodpecker-registry-publish` (`PSA restricted`), ephemeral `10Gi` `piraeus-replicated-ephemeral` PVCs, and `forgejo-oci-pull`.
+  - **Forgejo OCI Publish Policy**: Until a dedicated OCI registry replaces Forgejo's built-in container registry, OCI image pushes to `git.apps.jseba.dev/sebalabs/*` are restricted by policy and Kubernetes admission to CI jobs running on protected branches (`main`) via `forgejo-ci-push` (`sebalabs/oci-push` team, `units_map: {"repo.packages": "write"}`, `write:package` PAT in OpenBao `kv/services/woodpecker/registry-push`, provisioned via [scripts/provision-forgejo-oci-push.sh](../../../scripts/provision-forgejo-oci-push.sh)). Never store Forgejo push credentials as Woodpecker repo secrets and avoid manual operator pushes (Forgejo cannot yet block org `Owners` from pushing packages directly).
+  - `ExternalSecret/forgejo-oci-push` mirrors `kv/services/woodpecker/registry-push` **exclusively** into `woodpecker-registry-publish` via `Role/forgejo-oci-push-reader` (`resourceNames: ["forgejo-oci-push"]`); `woodpecker-runs` and `woodpecker-gitops-publish` have zero RBAC access to push credentials.
+  - `MutatingAdmissionPolicy/woodpecker-registry-publish-defaults` hardens pods to `PSA restricted` (`ServiceAccount/default`, `automountServiceAccountToken: false`), adds `init-workdir`, and mounts `Secret/forgejo-oci-push` at `/run/secrets/forgejo-push/config.json` (`DOCKER_CONFIG=/run/secrets/forgejo-push`) **strictly onto non-clone `publish-*` step containers** (so `clone` and `build-*` steps never see push credentials).
+  - `ValidatingAdmissionPolicy/woodpecker-registry-publish-guardrail` (`failurePolicy: Fail`) enforces that only `woodpecker-agent-registry-publish` (or `system:masters`) creates pods in `woodpecker-registry-publish`, rejects non-`default` ServiceAccounts or mounted K8s API tokens, admits only `CI_PIPELINE_EVENT in ('push', 'manual')`, `CI_COMMIT_BRANCH == 'main'`, and `CI_REPO.startsWith('sebalabs/')`, and denies mounting `forgejo-oci-push` on any non-`publish-*` or `plugin-git` container.
+  - Default-deny `NetworkPolicy` + `CiliumNetworkPolicy` limits `woodpecker-registry-publish` pods strictly to DNS, Forgejo (`git.apps.jseba.dev`), and public HTTPS (`443` excluding RFC1918 LAN, Tailscale, and iDRAC BMCs).
 - **Observability ([monitoring.yaml](monitoring.yaml), [postgres-network.yaml](postgres-network.yaml))**: Prometheus `ServiceMonitor/woodpecker` (`:9001/metrics`), `PodMonitor/woodpecker-postgres`, and `PrometheusRule/woodpecker`. Step pod stdout/stderr in `woodpecker-runs` flows automatically from `/var/log/pods` through `logging-agents/vector` into VictoriaLogs.
 
 ## Internal `homelab-ci` Toolchain Image
 
-The rootless (`UID/GID 1000`, `linux/amd64`) CI toolchain image is defined declaratively with Chainguard `apko` on Wolfi OS in [toolchain/apko.yaml](toolchain/apko.yaml) and built/published without a Docker daemon via [toolchain/build.sh](toolchain/build.sh) (which appends a SHA-256-verified static `koalaman/shellcheck` `v0.11.0` layer via `crane append`).
+The rootless (`UID/GID 1000`, `linux/amd64`) CI toolchain image is defined declaratively with Chainguard `apko` on Wolfi OS in [toolchain/apko.yaml](toolchain/apko.yaml) plus [toolchain/build-extra-layer.sh](toolchain/build-extra-layer.sh) (SHA-256-verified `koalaman/shellcheck` `v0.11.0` + Ansible `community.general` `10.7.0`).
 
-- **Published digest (`v2`)**: `git.apps.jseba.dev/sebalabs/homelab-ci:v2@sha256:bd29384757031ad21316b0b750ebf13ec439c98aebd6f8fa692dac922c1b7147` (stored on SeaweedFS S3 `forgejo-storage`).
+- **Automated CI build & publish**:
+  - PRs touching `k8s/apps/woodpecker/toolchain/**` run `.woodpecker/toolchain-validate.yaml` in `woodpecker-runs` (full `apko build` + extra layer verification, zero push credentials).
+  - Protected `main` merges (and manual `main` dispatches) run `.woodpecker/publish-toolchain-oci.yaml` in `woodpecker-registry-publish` (`role: registry-publisher`), publishing immutable `git.apps.jseba.dev/sebalabs/homelab-ci:sha-<short>` and `:main` via admission-injected `DOCKER_CONFIG`.
+- **Currently pinned digest (`v2`)**: `git.apps.jseba.dev/sebalabs/homelab-ci:v2@sha256:bd29384757031ad21316b0b750ebf13ec439c98aebd6f8fa692dac922c1b7147` (stored on SeaweedFS S3 `forgejo-storage`).
 - **Included tools**: `kubectl` (`1.36`), `helm` (`3.19`), `yq` (`4.x`), `jq`, `shellcheck` (`0.11.0`), `python3` (`3.14`) + `pyyaml`, `ansible-core` + `community.general` (`10.7.0`), `tofu` (`1.11`), `sops`, `age`, `oras`, `cosign`, `aws` CLI v2, GNU `tar` (`--sort=name --mtime='@0'`), `git` (native SHA-256), `bash`, `curl`, `openssl`, `ca-certificates`.
 - **Local linting**: `devenv.nix` includes `woodpecker-cli` (`woodpecker-cli lint .woodpecker/`).
 
 ## Reusable `PSA restricted` Builder & Cache Patterns
 
-All general CI steps execute inside `woodpecker-runs` (`PSA restricted`, `UID/GID 1000`, `SELinux Enforcing`, `capabilities.drop: ["ALL"]`, zero Docker daemon). Because Leap Micro 6.2 ships `containerd 1.7.33` without `hostUsers: false` user-namespace support, `ko`, Chainguard `apko`, and `oras` are standardized for 100% rootless in-cluster builds (deferring `kaniko` until `containerd 2.x`).
+All general PR CI steps execute inside `woodpecker-runs` (`PSA restricted`, `UID/GID 1000`, `SELinux Enforcing`, `capabilities.drop: ["ALL"]`, zero Docker daemon, zero OCI push credentials). Protected-branch image publishes run in `woodpecker-registry-publish` (`labels: {platform: linux/amd64, role: registry-publisher}`), where admission automatically mounts `$DOCKER_CONFIG` (`/run/secrets/forgejo-push/config.json`) ONLY on `publish-*` steps. Because Leap Micro 6.2 ships `containerd 1.7.33` without `hostUsers: false` user-namespace support, `ko`, Chainguard `apko`, `crane`, and `oras` are standardized for 100% rootless in-cluster builds (deferring `kaniko` until `containerd 2.x`).
 
 ### 1. Validation Step (`homelab-ci`)
 
@@ -43,11 +53,15 @@ steps:
       - shellcheck k8s/apps/woodpecker/toolchain/build.sh
 ```
 
-### 2. Rootless Go OCI Build (`ko`)
+### 2. Rootless Go OCI Publish (`ko`, protected `main` only)
 
 ```yaml
+labels:
+  platform: linux/amd64
+  role: registry-publisher
+
 steps:
-  - name: build-idrac-externalgrpc
+  - name: publish-idrac-externalgrpc
     image: ghcr.io/ko-build/ko:v0.19.2@sha256:559af34476e41aed95c567f08a85f1748882077bf1842c6ffa4c9a536be5d529
     environment:
       KO_DOCKER_REPO: git.apps.jseba.dev/sebalabs
@@ -55,50 +69,45 @@ steps:
       HOME: /tmp
       GOPATH: /tmp/go
       GOCACHE: /tmp/gocache
-      DOCKER_CONFIG: /tmp/docker
-      FORGEJO_OCI_USER:
-        from_secret: forgejo_oci_user
-      FORGEJO_OCI_TOKEN:
-        from_secret: forgejo_oci_token
     commands:
-      - mkdir -p "$DOCKER_CONFIG" "$GOCACHE"
-      - /ko-app/ko login git.apps.jseba.dev -u "$FORGEJO_OCI_USER" --password-stdin <<< "$FORGEJO_OCI_TOKEN"
+      - test -r "$DOCKER_CONFIG/config.json"
       - cd services/idrac-externalgrpc
-      - /ko-app/ko build --platform=linux/amd64 --bare --tags="${CI_COMMIT_SHA:0:12}" ./cmd/idrac-externalgrpc
+      - /ko-app/ko build --platform=linux/amd64 --bare --tags="sha-$(printf '%s' "$CI_COMMIT_SHA" | cut -c1-12)" ./cmd/idrac-externalgrpc
 ```
 
-### 3. Rootless Declarative OCI Build (Chainguard `apko`)
+### 3. Rootless Declarative OCI Build & Publish (`apko` + `crane`, protected `main` only)
 
-`cgr.dev/chainguard/apko` is distroless (no `/bin/sh`), so prepare `.docker/config.json` on the shared ephemeral workspace in a prior `homelab-ci` step and invoke `/usr/bin/apko` directly via `entrypoint:`:
+Build the Wolfi tarball in an unprivileged `build-*` step (zero push credentials), then push and append any extra layers in a `publish-*` step (admission injects `$DOCKER_CONFIG`):
 
 ```yaml
-steps:
-  - name: prepare-oci-auth
-    image: git.apps.jseba.dev/sebalabs/homelab-ci:v2@sha256:bd29384757031ad21316b0b750ebf13ec439c98aebd6f8fa692dac922c1b7147
-    environment:
-      FORGEJO_OCI_USER:
-        from_secret: forgejo_oci_user
-      FORGEJO_OCI_TOKEN:
-        from_secret: forgejo_oci_token
-    commands:
-      - mkdir -p .docker .apko-cache && chmod 0700 .docker
-      - AUTH_B64="$(printf '%s:%s' "$FORGEJO_OCI_USER" "$FORGEJO_OCI_TOKEN" | base64 | tr -d '\n')"
-      - printf '{"auths":{"git.apps.jseba.dev":{"auth":"%s"}}}\n' "$AUTH_B64" > .docker/config.json
-      - chmod 0600 .docker/config.json
+labels:
+  platform: linux/amd64
+  role: registry-publisher
 
-  - name: build-apko-image
+steps:
+  - name: build-wolfi-base
     image: cgr.dev/chainguard/apko@sha256:04091d503307c4218fe57975bf97db540494e9370a554d3df4695423cf1174e9
     environment:
       HOME: /tmp
-      DOCKER_CONFIG: .docker
       SOURCE_DATE_EPOCH: "1766707200"
     entrypoint:
       - /usr/bin/apko
-      - publish
+      - build
       - --sbom=false
       - --cache-dir=.apko-cache
       - k8s/apps/woodpecker/toolchain/apko.yaml
-      - "git.apps.jseba.dev/sebalabs/homelab-ci:v1-wolfi-base"
+      - git.apps.jseba.dev/sebalabs/homelab-ci:build
+      - .out/base.tar
+
+  - name: publish-toolchain-oci
+    image: gcr.io/go-containerregistry/crane:debug@sha256:dfb14543fc9d2b6231e50af38bb6631f60b21e5f93489c18b1f92f1f23e712b1
+    entrypoint:
+      - /busybox/sh
+      - -eu
+      - -c
+      - |
+        test -r "$DOCKER_CONFIG/config.json"
+        /ko-app/crane push .out/base.tar "git.apps.jseba.dev/sebalabs/homelab-ci:sha-$(printf '%s' "$CI_COMMIT_SHA" | cut -c1-12)"
 ```
 
 ### 4. SeaweedFS S3 Dependency Cache (`woodpecker-cache`)

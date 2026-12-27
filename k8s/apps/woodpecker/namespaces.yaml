@@ -77,3 +77,26 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "0"
 automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: woodpecker-registry-publish
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+  labels:
+    app.kubernetes.io/part-of: woodpecker
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+# Harden the default ServiceAccount in woodpecker-registry-publish so OCI registry
+# publish step pods never receive a Kubernetes API bearer token.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: default
+  namespace: woodpecker-registry-publish
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+automountServiceAccountToken: false

@@ -43,7 +43,13 @@ class WoodpeckerManifestTests(unittest.TestCase):
         ns_by_name = {d["metadata"]["name"]: d for d in docs if d.get("kind") == "Namespace"}
         self.assertEqual(
             set(ns_by_name.keys()),
-            {"woodpecker", "woodpecker-restore", "woodpecker-runs", "woodpecker-gitops-publish"},
+            {
+                "woodpecker",
+                "woodpecker-restore",
+                "woodpecker-runs",
+                "woodpecker-gitops-publish",
+                "woodpecker-registry-publish",
+            },
         )
         for name, ns in ns_by_name.items():
             labels = ns["metadata"]["labels"]
@@ -58,6 +64,7 @@ class WoodpeckerManifestTests(unittest.TestCase):
                 ("woodpecker-runs", "default"),
                 ("woodpecker-gitops-publish", "default"),
                 ("woodpecker-gitops-publish", "ecr-publisher"),
+                ("woodpecker-registry-publish", "default"),
             },
         )
         for key, sa in sas.items():
@@ -254,7 +261,10 @@ class WoodpeckerManifestTests(unittest.TestCase):
             for d in sec_docs
             if d.get("kind") == "ExternalSecret" and d["metadata"]["name"] == "forgejo-oci-pull"
         }
-        self.assertEqual(set(pull_es.keys()), {"woodpecker", "woodpecker-runs", "woodpecker-gitops-publish"})
+        self.assertEqual(
+            set(pull_es.keys()),
+            {"woodpecker", "woodpecker-runs", "woodpecker-gitops-publish", "woodpecker-registry-publish"},
+        )
         for ns, es in pull_es.items():
             self.assertEqual(es["spec"]["target"]["template"]["type"], "kubernetes.io/dockerconfigjson", ns)
 
@@ -264,6 +274,36 @@ class WoodpeckerManifestTests(unittest.TestCase):
         self.assertEqual(reader_role["metadata"]["namespace"], "woodpecker")
         secret_rule = next(r for r in reader_role["rules"] if "secrets" in r["resources"])
         self.assertEqual(secret_rule["resourceNames"], ["forgejo-oci-pull"])
+
+        # Push secret must sync ONLY to woodpecker and woodpecker-registry-publish (never woodpecker-runs or gitops-publish).
+        push_es = {
+            d["metadata"]["namespace"]: d
+            for d in sec_docs
+            if d.get("kind") == "ExternalSecret" and d["metadata"]["name"] == "forgejo-oci-push"
+        }
+        self.assertEqual(set(push_es.keys()), {"woodpecker", "woodpecker-registry-publish"})
+        for ns, es in push_es.items():
+            self.assertEqual(es["spec"]["target"]["template"]["type"], "kubernetes.io/dockerconfigjson", ns)
+
+        push_role = next(
+            d for d in sec_docs if d.get("kind") == "Role" and d["metadata"]["name"] == "forgejo-oci-push-reader"
+        )
+        self.assertEqual(push_role["metadata"]["namespace"], "woodpecker")
+        push_secret_rule = next(r for r in push_role["rules"] if "secrets" in r["resources"])
+        self.assertEqual(push_secret_rule["resourceNames"], ["forgejo-oci-push"])
+        push_rb = next(
+            d for d in sec_docs if d.get("kind") == "RoleBinding" and d["metadata"]["name"] == "forgejo-oci-push-reader"
+        )
+        self.assertEqual(
+            push_rb["subjects"],
+            [
+                {
+                    "kind": "ServiceAccount",
+                    "name": "eso-forgejo-push-reader",
+                    "namespace": "woodpecker-registry-publish",
+                }
+            ],
+        )
 
         ca_docs = yq_docs(WOODPECKER_DIR / "seaweedfs-ca.yaml")
         self.assertEqual(len(ca_docs), 1)
@@ -278,6 +318,57 @@ class WoodpeckerManifestTests(unittest.TestCase):
         pkgs = set(apko_doc["contents"]["packages"])
         for expected_pkg in ("kubectl-1.36", "helm-3", "yq", "jq", "opentofu-1.11", "sops", "age", "oras", "cosign", "aws-cli-2", "gnutar"):
             self.assertIn(expected_pkg, pkgs)
+
+    def test_registry_publisher_agent_and_protected_branch_boundary(self):
+        agent_docs = yq_docs(WOODPECKER_DIR / "agent-registry-publisher.yaml")
+        dep = next(d for d in agent_docs if d.get("kind") == "Deployment")
+        pod = dep["spec"]["template"]["spec"]
+        self.assertEqual(pod["serviceAccountName"], "woodpecker-agent-registry-publish")
+        self.assertIs(pod["securityContext"]["runAsNonRoot"], True)
+        c = pod["containers"][0]
+        self.assertIn("woodpeckerci/woodpecker-agent:v3.21.0@sha256:", c["image"])
+        env = {e["name"]: e["value"] for e in c["env"]}
+        self.assertEqual(env["WOODPECKER_AGENT_LABELS"], "platform=linux/amd64,!role=registry-publisher")
+        self.assertEqual(env["WOODPECKER_BACKEND_K8S_NAMESPACE"], "woodpecker-registry-publish")
+        self.assertEqual(env["WOODPECKER_BACKEND_K8S_STORAGE_CLASS"], "piraeus-replicated-ephemeral")
+        self.assertEqual(env["WOODPECKER_BACKEND_K8S_STORAGE_RWX"], "false")
+        self.assertEqual(env["WOODPECKER_BACKEND_K8S_PULL_SECRET_NAMES"], "forgejo-oci-pull")
+        self.assertEqual(env["WOODPECKER_BACKEND_K8S_SERVICE_ACCOUNT_NAME_ALLOW_FROM_STEP"], "false")
+        self.assertEqual(env["WOODPECKER_BACKEND_K8S_ALLOW_NATIVE_SECRETS"], "false")
+
+        pol_docs = yq_docs(WOODPECKER_DIR / "registry-publisher-policy.yaml")
+        role = next(d for d in pol_docs if d.get("kind") == "Role")
+        self.assertEqual(role["metadata"]["namespace"], "woodpecker-registry-publish")
+
+        map_doc = next(d for d in pol_docs if d.get("kind") == "MutatingAdmissionPolicy")
+        self.assertEqual(map_doc["metadata"]["name"], "woodpecker-registry-publish-defaults")
+        self.assertEqual(
+            [m["patchType"] for m in map_doc["spec"]["mutations"]],
+            ["ApplyConfiguration", "JSONPatch", "JSONPatch", "JSONPatch"],
+        )
+        push_expr = map_doc["spec"]["mutations"][3]["jsonPatch"]["expression"]
+        self.assertIn("CI_STEP_NAME", push_expr)
+        self.assertIn("publish-", push_expr)
+        self.assertIn("forgejo-oci-push", push_expr)
+        self.assertIn("/run/secrets/forgejo-push", push_expr)
+        self.assertIn("DOCKER_CONFIG", push_expr)
+
+        vap_doc = next(d for d in pol_docs if d.get("kind") == "ValidatingAdmissionPolicy")
+        self.assertEqual(vap_doc["metadata"]["name"], "woodpecker-registry-publish-guardrail")
+        exprs = "\n".join(v["expression"] for v in vap_doc["spec"]["validations"])
+        self.assertIn("woodpecker-agent-registry-publish", exprs)
+        self.assertIn("CI_PIPELINE_EVENT", exprs)
+        self.assertIn("CI_COMMIT_BRANCH", exprs)
+        self.assertIn("sebalabs/", exprs)
+        self.assertIn("forgejo-oci-push", exprs)
+        self.assertIn("publish-", exprs)
+
+        pub_np = next(d for d in pol_docs if d["metadata"]["name"] == "woodpecker-registry-publish-default-deny")
+        self.assertEqual(pub_np["metadata"]["namespace"], "woodpecker-registry-publish")
+        pub_cnp = next(d for d in pol_docs if d["metadata"]["name"] == "woodpecker-registry-publish-egress")
+        self.assertEqual(pub_cnp["metadata"]["namespace"], "woodpecker-registry-publish")
+        cidr_rule = next(r for r in pub_cnp["spec"]["egress"] if "toCIDRSet" in r)
+        self.assertTrue({"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"}.issubset(set(cidr_rule["toCIDRSet"][0]["except"])))
 
 
 if __name__ == "__main__":

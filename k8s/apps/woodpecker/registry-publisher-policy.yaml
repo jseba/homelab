@@ -1,0 +1,429 @@
+# Scoped RBAC, MutatingAdmissionPolicy, ValidatingAdmissionPolicy, and default-deny
+# NetworkPolicies for the isolated protected-branch Forgejo OCI registry publisher
+# boundary (woodpecker-registry-publish).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: woodpecker-agent-registry-publish
+  namespace: woodpecker-registry-publish
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "persistentvolumeclaims", "services", "secrets"]
+    verbs: ["create", "get", "list", "watch", "delete", "patch", "update"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: woodpecker-agent-registry-publish
+  namespace: woodpecker-registry-publish
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: woodpecker-agent-registry-publish
+subjects:
+  - kind: ServiceAccount
+    name: woodpecker-agent-registry-publish
+    namespace: woodpecker
+---
+# Automatically harden all pods in woodpecker-registry-publish to PSA restricted, pin
+# ServiceAccount/default (automountServiceAccountToken=false), pre-create /woodpecker/...
+# workingDir as UID/GID 1000, and mount Secret/forgejo-oci-push (DOCKER_CONFIG) strictly
+# onto non-clone publish-* step containers.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: woodpecker-registry-publish-defaults
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+  reinvocationPolicy: IfNeeded
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: |
+          Object{
+            spec: Object.spec{
+              serviceAccountName: "default",
+              automountServiceAccountToken: false,
+              securityContext: Object.spec.securityContext{
+                runAsNonRoot: true,
+                runAsUser: has(object.spec.securityContext) && has(object.spec.securityContext.runAsUser) ? object.spec.securityContext.runAsUser : 1000,
+                runAsGroup: has(object.spec.securityContext) && has(object.spec.securityContext.runAsGroup) ? object.spec.securityContext.runAsGroup : 1000,
+                fsGroup: has(object.spec.securityContext) && has(object.spec.securityContext.fsGroup) ? object.spec.securityContext.fsGroup : 1000,
+                seccompProfile: Object.spec.securityContext.seccompProfile{
+                  type: "RuntimeDefault"
+                }
+              }
+            }
+          }
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: |
+          [0, 1, 2, 3].filter(i, i < size(object.spec.containers)).map(i,
+            !has(object.spec.containers[i].securityContext) ?
+              JSONPatch{
+                op: "add",
+                path: "/spec/containers/" + string(i) + "/securityContext",
+                value: Object.spec.containers.securityContext{
+                  allowPrivilegeEscalation: false,
+                  capabilities: Object.spec.containers.securityContext.capabilities{
+                    drop: ["ALL"]
+                  }
+                }
+              } :
+              JSONPatch{
+                op: "add",
+                path: "/spec/containers/" + string(i) + "/securityContext/allowPrivilegeEscalation",
+                value: false
+              }
+          ) +
+          [0, 1, 2, 3].filter(i, i < size(object.spec.containers) && has(object.spec.containers[i].securityContext)).map(i,
+            JSONPatch{
+              op: "add",
+              path: "/spec/containers/" + string(i) + "/securityContext/capabilities",
+              value: Object.spec.containers.securityContext.capabilities{
+                drop: ["ALL"]
+              }
+            }
+          ) +
+          (has(object.spec.initContainers) ?
+            [0, 1, 2, 3].filter(i, i < size(object.spec.initContainers)).map(i,
+              !has(object.spec.initContainers[i].securityContext) ?
+                JSONPatch{
+                  op: "add",
+                  path: "/spec/initContainers/" + string(i) + "/securityContext",
+                  value: Object.spec.initContainers.securityContext{
+                    allowPrivilegeEscalation: false,
+                    capabilities: Object.spec.initContainers.securityContext.capabilities{
+                      drop: ["ALL"]
+                    }
+                  }
+                } :
+                JSONPatch{
+                  op: "add",
+                  path: "/spec/initContainers/" + string(i) + "/securityContext/allowPrivilegeEscalation",
+                  value: false
+                }
+            ) +
+            [0, 1, 2, 3].filter(i, i < size(object.spec.initContainers) && has(object.spec.initContainers[i].securityContext)).map(i,
+              JSONPatch{
+                op: "add",
+                path: "/spec/initContainers/" + string(i) + "/securityContext/capabilities",
+                value: Object.spec.initContainers.securityContext.capabilities{
+                  drop: ["ALL"]
+                }
+              }
+            ) : [])
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: |
+          size(object.spec.containers) > 0 &&
+          has(object.spec.containers[0].workingDir) &&
+          object.spec.containers[0].workingDir.startsWith("/woodpecker/") &&
+          has(object.spec.containers[0].volumeMounts) &&
+          size(object.spec.containers[0].volumeMounts) > 0 &&
+          (!has(object.spec.initContainers) || size(object.spec.initContainers) == 0) ?
+          [
+            JSONPatch{
+              op: "add",
+              path: "/spec/initContainers",
+              value: [
+                Object.spec.initContainers{
+                  name: "init-workdir",
+                  image: "docker.io/library/busybox:1.37.0-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d",
+                  imagePullPolicy: "IfNotPresent",
+                  command: ["mkdir", "-p", string(object.spec.containers[0].workingDir)],
+                  securityContext: Object.spec.initContainers.securityContext{
+                    allowPrivilegeEscalation: false,
+                    readOnlyRootFilesystem: true,
+                    capabilities: Object.spec.initContainers.securityContext.capabilities{
+                      drop: ["ALL"]
+                    }
+                  },
+                  volumeMounts: object.spec.containers[0].volumeMounts.map(m, Object.spec.initContainers.volumeMounts{
+                    name: string(m.name),
+                    mountPath: string(m.mountPath)
+                  })
+                }
+              ]
+            }
+          ] : []
+    # Inject Secret/forgejo-oci-push as /run/secrets/forgejo-push/config.json and
+    # DOCKER_CONFIG=/run/secrets/forgejo-push strictly onto non-clone publish-* steps.
+    # Clone and build-* steps never see Forgejo registry write credentials.
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: |
+          size(object.spec.containers) > 0 &&
+          !string(object.spec.containers[0].image).contains("plugin-git") &&
+          has(object.spec.containers[0].env) &&
+          object.spec.containers[0].env.exists(e, e.name == "CI_STEP_NAME" && e.value.startsWith("publish-")) &&
+          (!has(object.spec.volumes) || !object.spec.volumes.exists(v, v.name == "forgejo-oci-push")) ?
+          [
+            has(object.spec.volumes) ?
+              JSONPatch{
+                op: "add",
+                path: "/spec/volumes/-",
+                value: Object.spec.volumes{
+                  name: "forgejo-oci-push",
+                  secret: Object.spec.volumes.secret{
+                    secretName: "forgejo-oci-push",
+                    defaultMode: 288,
+                    items: [
+                      Object.spec.volumes.secret.items{
+                        key: ".dockerconfigjson",
+                        path: "config.json"
+                      }
+                    ]
+                  }
+                }
+              } :
+              JSONPatch{
+                op: "add",
+                path: "/spec/volumes",
+                value: [
+                  Object.spec.volumes{
+                    name: "forgejo-oci-push",
+                    secret: Object.spec.volumes.secret{
+                      secretName: "forgejo-oci-push",
+                      defaultMode: 288,
+                      items: [
+                        Object.spec.volumes.secret.items{
+                          key: ".dockerconfigjson",
+                          path: "config.json"
+                        }
+                      ]
+                    }
+                  }
+                ]
+              },
+            has(object.spec.containers[0].volumeMounts) ?
+              JSONPatch{
+                op: "add",
+                path: "/spec/containers/0/volumeMounts/-",
+                value: Object.spec.containers.volumeMounts{
+                  name: "forgejo-oci-push",
+                  mountPath: "/run/secrets/forgejo-push",
+                  readOnly: true
+                }
+              } :
+              JSONPatch{
+                op: "add",
+                path: "/spec/containers/0/volumeMounts",
+                value: [
+                  Object.spec.containers.volumeMounts{
+                    name: "forgejo-oci-push",
+                    mountPath: "/run/secrets/forgejo-push",
+                    readOnly: true
+                  }
+                ]
+              },
+            JSONPatch{
+              op: "add",
+              path: "/spec/containers/0/env/-",
+              value: Object.spec.containers.env{
+                name: "DOCKER_CONFIG",
+                value: "/run/secrets/forgejo-push"
+              }
+            }
+          ] : []
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: woodpecker-registry-publish-defaults
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  policyName: woodpecker-registry-publish-defaults
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: woodpecker-registry-publish
+---
+# Hard admission guardrail for woodpecker-registry-publish:
+# 1. Only woodpecker-agent-registry-publish (or break-glass cluster-admin) may create pods.
+# 2. Every pod must bind ServiceAccount/default with automountServiceAccountToken=false.
+# 3. Any Woodpecker-created pod must originate from a protected main-branch push or manual
+#    event on an org sebalabs/* repository (blocking pull_request, feature branches, and
+#    external/personal repos even if pipeline YAML targets role=registry-publisher).
+# 4. Only non-clone publish-* steps may mount Secret/forgejo-oci-push.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: woodpecker-registry-publish-guardrail
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  validations:
+    - expression: "request.userInfo.username == 'system:serviceaccount:woodpecker:woodpecker-agent-registry-publish' || 'system:masters' in request.userInfo.groups"
+      message: "Only woodpecker-agent-registry-publish may schedule pods in woodpecker-registry-publish"
+    - expression: "has(object.spec.serviceAccountName) && object.spec.serviceAccountName == 'default'"
+      message: "Pods in woodpecker-registry-publish must use ServiceAccount/default"
+    - expression: "has(object.spec.automountServiceAccountToken) && object.spec.automountServiceAccountToken == false"
+      message: "Pods in woodpecker-registry-publish must set automountServiceAccountToken: false"
+    - expression: "request.userInfo.username != 'system:serviceaccount:woodpecker:woodpecker-agent-registry-publish' || (size(object.spec.containers) > 0 && has(object.spec.containers[0].env) && object.spec.containers[0].env.exists(e, e.name == 'CI_PIPELINE_EVENT' && (e.value == 'push' || e.value == 'manual')) && object.spec.containers[0].env.exists(e, e.name == 'CI_COMMIT_BRANCH' && e.value == 'main') && object.spec.containers[0].env.exists(e, e.name == 'CI_REPO' && e.value.startsWith('sebalabs/')))"
+      message: "woodpecker-registry-publish admits only protected main-branch push or manual pipelines on sebalabs/* repositories"
+    - expression: "(!has(object.spec.volumes) || !object.spec.volumes.exists(v, has(v.secret) && v.secret.secretName == 'forgejo-oci-push')) || (size(object.spec.containers) > 0 && !string(object.spec.containers[0].image).contains('plugin-git') && has(object.spec.containers[0].env) && object.spec.containers[0].env.exists(e, e.name == 'CI_STEP_NAME' && e.value.startsWith('publish-')))"
+      message: "Secret/forgejo-oci-push may only be mounted into non-clone publish-* step containers"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: woodpecker-registry-publish-guardrail
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  policyName: woodpecker-registry-publish-guardrail
+  validationActions:
+    - Deny
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: woodpecker-registry-publish
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: woodpecker-agent-registry-publish
+  namespace: woodpecker
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: woodpecker
+      app.kubernetes.io/component: agent-registry-publish
+  policyTypes:
+    - Ingress
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: woodpecker
+              app.kubernetes.io/component: server
+      ports:
+        - protocol: TCP
+          port: 9000
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: woodpecker-agent-registry-publish-apiserver
+  namespace: woodpecker
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: woodpecker
+      app.kubernetes.io/component: agent-registry-publish
+  egress:
+    - toEntities:
+        - kube-apiserver
+      toPorts:
+        - ports:
+            - port: "6443"
+              protocol: TCP
+---
+# Strict default-deny policy for registry publisher step pods in woodpecker-registry-publish:
+# permits ONLY DNS, Forgejo (git clone + OCI registry push), and public HTTPS (Wolfi APK,
+# GitHub releases, upstream base images). Denies SeaweedFS, OpenBao, kube-apiserver, LAN,
+# Tailscale, and iDRAC BMCs.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: woodpecker-registry-publish-default-deny
+  namespace: woodpecker-registry-publish
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: forgejo
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: forgejo
+              app.kubernetes.io/component: server
+      ports:
+        - protocol: TCP
+          port: 3000
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: woodpecker-registry-publish-egress
+  namespace: woodpecker-registry-publish
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  endpointSelector: {}
+  egress:
+    # Permit Cilium Gateway hairpin when cloning or pushing OCI images to https://git.apps.jseba.dev.
+    - toEntities:
+        - ingress
+    # Permit public internet HTTPS (443) for upstream packages/images only; deny RFC1918 LAN,
+    # Tailscale CGNAT, link-local, OpenBao VIP, and iDRAC BMCs.
+    - toCIDRSet:
+        - cidr: 0.0.0.0/0
+          except:
+            - 10.0.0.0/8
+            - 172.16.0.0/12
+            - 192.168.0.0/16
+            - 100.64.0.0/10
+            - 169.254.0.0/16
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP

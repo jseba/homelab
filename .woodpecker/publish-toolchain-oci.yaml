@@ -1,0 +1,66 @@
+# Isolated protected-branch Forgejo OCI publisher for git.apps.jseba.dev/sebalabs/homelab-ci.
+# Routed exclusively to woodpecker-agent-registry-publish (!role=registry-publisher) in
+# namespace woodpecker-registry-publish, where ValidatingAdmissionPolicy enforces
+# main-branch push/manual builds on sebalabs/* and MutatingAdmissionPolicy mounts
+# Secret/forgejo-oci-push (DOCKER_CONFIG=/run/secrets/forgejo-push) STRICTLY onto the
+# publish-* step (clone and build-* steps receive zero push credentials).
+when:
+  - event: push
+    branch: main
+    path:
+      include:
+        - "k8s/apps/woodpecker/toolchain/**"
+        - ".woodpecker/publish-toolchain-oci.yaml"
+  - event: manual
+    branch: main
+
+labels:
+  platform: linux/amd64
+  role: registry-publisher
+
+steps:
+  - name: build-extra-layer
+    image: git.apps.jseba.dev/sebalabs/homelab-ci:v2@sha256:bd29384757031ad21316b0b750ebf13ec439c98aebd6f8fa692dac922c1b7147
+    commands:
+      - set -euo pipefail
+      - mkdir -p .out .apko-cache
+      - bash k8s/apps/woodpecker/toolchain/build-extra-layer.sh .out/extra-layer.tar
+
+  - name: build-wolfi-base
+    image: cgr.dev/chainguard/apko@sha256:04091d503307c4218fe57975bf97db540494e9370a554d3df4695423cf1174e9
+    environment:
+      HOME: /tmp
+      SOURCE_DATE_EPOCH: "1766707200"
+    entrypoint:
+      - /usr/bin/apko
+      - build
+      - --sbom=false
+      - --cache-dir=.apko-cache
+      - k8s/apps/woodpecker/toolchain/apko.yaml
+      - git.apps.jseba.dev/sebalabs/homelab-ci:build
+      - .out/base.tar
+
+  - name: publish-toolchain-oci
+    image: gcr.io/go-containerregistry/crane:debug@sha256:dfb14543fc9d2b6231e50af38bb6631f60b21e5f93489c18b1f92f1f23e712b1
+    environment:
+      IMAGE_REPO: git.apps.jseba.dev/sebalabs/homelab-ci
+    entrypoint:
+      - /busybox/sh
+      - -eu
+      - -c
+      - |
+        test -r "$DOCKER_CONFIG/config.json"
+        short_sha="$(printf '%s' "$CI_COMMIT_SHA" | cut -c1-12)"
+        base_ref="$IMAGE_REPO:sha-$short_sha-wolfi-base"
+        sha_ref="$IMAGE_REPO:sha-$short_sha"
+
+        /ko-app/crane push .out/base.tar "$base_ref"
+        final_ref="$(/ko-app/crane append \
+          --base "$base_ref" \
+          --new_layer .out/extra-layer.tar \
+          --new_tag "$sha_ref")"
+        /ko-app/crane tag "$final_ref" main
+        /ko-app/crane delete "$base_ref" || true
+
+        digest="$(/ko-app/crane digest "$sha_ref")"
+        echo "Published $IMAGE_REPO@$digest (tags: sha-$short_sha, main)"

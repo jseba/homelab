@@ -47,15 +47,23 @@ cleanup() {
 trap cleanup EXIT
 
 fj_admin() {
-  curl -fsS -H "Authorization: token ${FORGEJO_ADMIN_TOKEN}" "$@"
+  local resp_file="$TMPD/fj-resp.json"
+  local http_code
+  http_code="$(curl -sS -H "Authorization: token ${FORGEJO_ADMIN_TOKEN}" \
+    -o "$resp_file" -w '%{http_code}' "$@")"
+  if [ "$http_code" -lt 200 ] || [ "$http_code" -ge 300 ]; then
+    echo "error: Forgejo API request failed (HTTP ${http_code}): $(cat "$resp_file")" >&2
+    return 1
+  fi
+  cat "$resp_file"
 }
 
 echo "=== 1. Ensure non-admin service user ${BOT_USER} exists ==="
 BOT_PASS="$(openssl rand -base64 32 | tr -dc 'A-Za-z0-9' | head -c 32)"
-USER_CODE="$(curl -sS -H "Authorization: token ${FORGEJO_ADMIN_TOKEN}" \
-  -o /dev/null -w '%{http_code}' "${FORGEJO_URL}/api/v1/users/${BOT_USER}")"
+USER_EXISTS="$(fj_admin "${FORGEJO_URL}/api/v1/admin/users?limit=100" \
+  | jq -r --arg u "$BOT_USER" '[.[] | select(.login == $u)] | length')"
 
-if [ "$USER_CODE" = "404" ]; then
+if [ "$USER_EXISTS" = "0" ]; then
   jq -n --arg u "$BOT_USER" --arg e "$BOT_EMAIL" --arg pw "$BOT_PASS" '{
     username: $u,
     email: $e,

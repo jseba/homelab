@@ -87,6 +87,9 @@ class WoodpeckerPipelineTests(unittest.TestCase):
         self.assertIn("oras push", cmds)
         self.assertIn('cosign sign --yes --key "$GITOPS_COSIGN_KMS_KEY"', cmds)
         self.assertIn('cosign verify --key "$work/cosign.pub"', cmds)
+        self.assertIn("for attempt in 1 2 3 4 5 6; do", cmds)
+        # Woodpecker envsubst strips unknown ${...} expressions; keep local vars unbraced.
+        self.assertNotIn("${", cmds)
 
     def test_github_break_glass_workflow_is_workflow_dispatch_only_with_kms_cosign(self):
         wf = yq_doc(GH_WORKFLOW)
@@ -102,6 +105,7 @@ class WoodpeckerPipelineTests(unittest.TestCase):
         )
         text = GH_WORKFLOW.read_text(encoding="utf-8")
         self.assertIn('cosign sign --yes --key "$GITOPS_COSIGN_KMS_KEY"', text)
+        self.assertIn("for attempt in 1 2 3 4 5 6; do", text)
 
 
 if __name__ == "__main__":

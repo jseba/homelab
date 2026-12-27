@@ -99,5 +99,17 @@ jobs:
           echo "Published ${ECR_REPOSITORY}@${digest}"
           cosign sign --yes --key "$GITOPS_COSIGN_KMS_KEY" "${ECR_REPOSITORY}@${digest}"
           cosign public-key --key "$GITOPS_COSIGN_KMS_KEY" > "$work/cosign.pub"
-          cosign verify --key "$work/cosign.pub" "${ECR_REPOSITORY}@${digest}" >/dev/null
+          verified=0
+          for attempt in 1 2 3 4 5 6; do
+            if cosign verify --key "$work/cosign.pub" "${ECR_REPOSITORY}@${digest}" >/dev/null; then
+              verified=1
+              break
+            fi
+            echo "Waiting for ECR referrers propagation before retry (${attempt}/6)..." >&2
+            sleep 3
+          done
+          if [ "$verified" -ne 1 ]; then
+            echo "ERROR: cosign verify failed after 6 attempts on ${ECR_REPOSITORY}@${digest}" >&2
+            exit 1
+          fi
           echo "Verified AWS KMS Cosign signature on ${ECR_REPOSITORY}@${digest}"

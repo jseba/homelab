@@ -1,0 +1,97 @@
+"""Verify tofu/forgejo OpenTofu root boundaries, safety guardrails, and OpenBao wiring (LAB-147)."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import re
+import subprocess
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+TOFU_FORGEJO = ROOT / "tofu/forgejo"
+
+
+class ForgejoTofuTests(unittest.TestCase):
+    def test_provider_pinned_and_api_token_ephemeral(self):
+        versions = (TOFU_FORGEJO / "versions.tf").read_text(encoding="utf-8")
+        self.assertIn('source  = "svalabs/forgejo"', versions)
+        self.assertIn('version = "= 1.7.1"', versions)
+        self.assertIn('key          = "forgejo/terraform.tfstate"', versions)
+
+        providers = (TOFU_FORGEJO / "providers.tf").read_text(encoding="utf-8")
+        self.assertIn('default     = "https://git.apps.jseba.dev"', providers)
+        self.assertRegex(
+            providers,
+            r'variable\s+"forgejo_api_token"\s*\{[^}]*sensitive\s*=\s*true[^}]*ephemeral\s*=\s*true',
+        )
+
+    def test_ownership_boundaries_and_safety_guardrails(self):
+        tf_text = "\n".join(p.read_text(encoding="utf-8") for p in sorted(TOFU_FORGEJO.glob("*.tf")))
+
+        # Must never manage human OIDC users, break-glass forgejo-admin, Owners team, or PAT resources.
+        for forbidden in (
+            'resource "forgejo_personal_access_token"',
+            'login                 = "josh"',
+            'login                 = "josh_admin"',
+            'login                 = "forgejo-admin"',
+            'login                 = "forgejo-tofu"',
+            'name                      = "Owners"',
+        ):
+            self.assertNotIn(forbidden, tf_text)
+
+        # Canonical repository must archive on destroy; service users must deactivate on destroy and ignore password drift.
+        repos = (TOFU_FORGEJO / "repositories.tf").read_text(encoding="utf-8")
+        self.assertRegex(repos, r"archive_on_destroy\s*=\s*true")
+        self.assertRegex(repos, r"has_actions\s*=\s*false")
+        self.assertRegex(repos, r"has_packages\s*=\s*true")
+
+        users = (TOFU_FORGEJO / "users.tf").read_text(encoding="utf-8")
+        self.assertEqual(users.count("deactivate_on_destroy = true"), 2)
+        self.assertEqual(users.count("ignore_changes = [password, must_change_password]"), 2)
+
+        teams = (TOFU_FORGEJO / "teams.tf").read_text(encoding="utf-8")
+        self.assertIn('data "forgejo_organization" "sebalabs"', teams)
+        self.assertIn('"repo.packages" = "read"', teams)
+        self.assertIn('"repo.packages" = "write"', teams)
+
+        bp = (TOFU_FORGEJO / "branch_protections.tf").read_text(encoding="utf-8")
+        self.assertRegex(bp, r'branch_name\s*=\s*"main"')
+        self.assertRegex(bp, r"required_approvals\s*=\s*1")
+        self.assertRegex(bp, r'status_check_contexts\s*=\s*\["ci/woodpecker/pr/\*"\]')
+
+    def test_openbao_identity_and_policy_wired_for_forgejo_tofu(self):
+        res = subprocess.run(
+            ["yq", "eval-all", "-o=json", "[.]", str(ROOT / "k8s/bootstrap/secrets/openbao-identities.yaml")],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=5,
+        )
+        docs = [d for d in json.loads(res.stdout) if isinstance(d, dict)]
+        sa = next(
+            d
+            for d in docs
+            if d.get("kind") == "ServiceAccount"
+            and d["metadata"]["namespace"] == "openbao-admin"
+            and d["metadata"]["name"] == "forgejo-tofu"
+        )
+        self.assertIs(sa["automountServiceAccountToken"], False)
+
+        ob_pol = (ROOT / "tofu/openbao/policies.tf").read_text(encoding="utf-8")
+        self.assertIn("forgejo-tofu = {", ob_pol)
+        self.assertIn('kv_path         = "services/forgejo/tofu"', ob_pol)
+
+        justfile = (ROOT / "justfile").read_text(encoding="utf-8")
+        self.assertIn("tofu-forgejo *args:", justfile)
+        self.assertIn("@bash tofu/forgejo/tofu.sh", justfile)
+
+        prov_script = ROOT / "scripts/provision-forgejo-tofu.sh"
+        self.assertTrue(prov_script.exists())
+        res_bash = subprocess.run(["bash", "-n", str(prov_script)], capture_output=True, text=True, timeout=5)
+        self.assertEqual(res_bash.returncode, 0, res_bash.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -18,6 +18,7 @@ class TofuWrapperTests(unittest.TestCase):
             ROOT / "tofu/aws/tofu.sh",
             ROOT / "tofu/openbao/tofu.sh",
             ROOT / "tofu/authentik/tofu.sh",
+            ROOT / "tofu/forgejo/tofu.sh",
         ):
             res = subprocess.run(
                 ["bash", "-n", str(script)],
@@ -29,7 +30,7 @@ class TofuWrapperTests(unittest.TestCase):
             self.assertEqual(res.returncode, 0, f"{script.relative_to(ROOT)}: {res.stderr}")
 
     def test_openbao_and_authentik_use_shared_aws_kms_state_encryption(self):
-        for root_name in ("openbao", "authentik"):
+        for root_name in ("openbao", "authentik", "forgejo"):
             enc_text = (ROOT / f"tofu/{root_name}/encryption.tf").read_text(encoding="utf-8")
             self.assertIn('key_provider "aws_kms" "state"', enc_text)
             self.assertIn("enforced = true", enc_text)
@@ -47,12 +48,14 @@ class TofuWrapperTests(unittest.TestCase):
             (tmp / "tofu/lib").mkdir(parents=True)
             (tmp / "tofu/openbao").mkdir(parents=True)
             (tmp / "tofu/authentik").mkdir(parents=True)
+            (tmp / "tofu/forgejo").mkdir(parents=True)
             bin_dir = tmp / "bin"
             bin_dir.mkdir()
 
             shutil.copy2(ROOT / "tofu/lib/tofu-common.sh", tmp / "tofu/lib/tofu-common.sh")
             shutil.copy2(ROOT / "tofu/openbao/tofu.sh", tmp / "tofu/openbao/tofu.sh")
             shutil.copy2(ROOT / "tofu/authentik/tofu.sh", tmp / "tofu/authentik/tofu.sh")
+            shutil.copy2(ROOT / "tofu/forgejo/tofu.sh", tmp / "tofu/forgejo/tofu.sh")
 
             events_log = tmp / "events.log"
             pids_log = tmp / "pf.pids"
@@ -65,6 +68,7 @@ for arg in "$@"; do
     echo "$$" >> "{pids_log}"
     case "$*" in
       *0:80*) echo "Forwarding from 127.0.0.1:48080 -> 80" ;;
+      *0:3000*) echo "Forwarding from 127.0.0.1:43000 -> 3000" ;;
       *) echo "Forwarding from 127.0.0.1:49999 -> 1" ;;
     esac
     trap 'exit 0' TERM INT
@@ -159,6 +163,23 @@ env | grep -E '^(VAULT_|TF_VAR_|TF_ENCRYPTION=)' | sort || true
             self.assertEqual(auth_env["TF_VAR_authentik_token"], "authentik-api-token")
             self.assertEqual(auth_env["TF_VAR_authentik_url"], "http://127.0.0.1:48080")
             self.assertIn("bao:token revoke -self", events_log.read_text(encoding="utf-8"))
+
+            events_log.unlink()
+            res_fj = subprocess.run(
+                ["bash", str(tmp / "tofu/forgejo/tofu.sh"), "plan"],
+                env=dict(base_env, FORGEJO_TOFU_PORT_FORWARD="1"),
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(res_fj.returncode, 0, res_fj.stderr)
+            fj_env = dict(line.split("=", 1) for line in res_fj.stdout.strip().splitlines())
+            self.assertNotIn("VAULT_TOKEN", fj_env)
+            self.assertEqual(fj_env["TF_VAR_forgejo_api_token"], "authentik-api-token")
+            self.assertEqual(fj_env["TF_VAR_forgejo_host"], "http://127.0.0.1:43000")
+            fj_events = events_log.read_text(encoding="utf-8")
+            self.assertIn("role=forgejo-tofu ", fj_events)
+            self.assertIn("bao:token revoke -self", fj_events)
 
             for pid_str in pids_log.read_text(encoding="utf-8").splitlines():
                 pid = int(pid_str)

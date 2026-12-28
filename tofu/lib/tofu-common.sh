@@ -83,7 +83,7 @@ tofu_common_cleanup() {
     rm -rf -- "$TOFU_COMMON_WORKDIR"
   fi
 
-  unset TOFU_BAO_TOKEN VAULT_TOKEN VAULT_ADDR VAULT_CACERT TF_VAR_authentik_token TF_ENCRYPTION
+  unset TOFU_BAO_TOKEN VAULT_TOKEN VAULT_ADDR VAULT_CACERT TF_VAR_authentik_token TF_VAR_forgejo_api_token TF_ENCRYPTION
   exit "$status"
 }
 

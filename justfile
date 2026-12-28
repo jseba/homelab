@@ -44,6 +44,10 @@ aws-refresh-jwks context="k8s-admin":
 tofu-authentik *args:
     @bash tofu/authentik/tofu.sh "$@"
 
+# Manage Forgejo configuration with OpenTofu.
+tofu-forgejo *args:
+    @bash tofu/forgejo/tofu.sh "$@"
+
 # Manage OpenBao mounts, auth roles, and policies with OpenTofu.
 tofu-openbao *args:
     @bash tofu/openbao/tofu.sh "$@"

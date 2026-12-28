@@ -10,6 +10,12 @@ locals {
       mount           = "kv"
       kv_path         = "services/authentik/*"
     }
+    forgejo-tofu = {
+      namespace       = "openbao-admin"
+      service_account = "forgejo-tofu"
+      mount           = "kv"
+      kv_path         = "services/forgejo/tofu"
+    }
     eso-openbao-authentik = {
       namespace       = "authentik"
       service_account = "eso-openbao"

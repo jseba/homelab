@@ -9,7 +9,7 @@ data "forgejo_organization" "sebalabs" {
 # Do NOT manage sebalabs/Owners here: Owners membership is reconciled declaratively
 # by Authentik OIDC (--group-team-map + --group-team-map-removal).
 resource "forgejo_team" "oci_pull" {
-  organization_id           = data.forgejo_organization.sebalabs.id
+  organization              = data.forgejo_organization.sebalabs.name
   name                      = "oci-pull"
   description               = "Read-only OCI package pull for Woodpecker CI"
   permission                = "read"
@@ -27,7 +27,7 @@ resource "forgejo_team_member" "oci_pull_bot" {
 }
 
 resource "forgejo_team" "oci_push" {
-  organization_id           = data.forgejo_organization.sebalabs.id
+  organization              = data.forgejo_organization.sebalabs.name
   name                      = "oci-push"
   description               = "Package-only OCI push for Woodpecker CI protected-branch publisher"
   permission                = "write"

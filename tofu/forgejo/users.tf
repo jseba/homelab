@@ -14,6 +14,7 @@ resource "random_password" "ci_pull" {
 
 resource "forgejo_user" "ci_pull" {
   login                 = "forgejo-ci-pull"
+  login_name            = "forgejo-ci-pull"
   email                 = "forgejo-ci-pull@sebalabs.internal"
   full_name             = "Woodpecker CI Read-Only OCI Pull"
   password              = random_password.ci_pull.result
@@ -37,6 +38,7 @@ resource "random_password" "ci_push" {
 
 resource "forgejo_user" "ci_push" {
   login                 = "forgejo-ci-push"
+  login_name            = "forgejo-ci-push"
   email                 = "forgejo-ci-push@sebalabs.internal"
   full_name             = "Woodpecker CI Protected-Branch OCI Push"
   password              = random_password.ci_push.result

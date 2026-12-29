@@ -73,8 +73,13 @@ class WoodpeckerPipelineTests(unittest.TestCase):
         self.assertEqual(br_doc["labels"], {"platform": "linux/amd64", "role": "general"})
         br_pr = next(r for r in br_doc["when"] if r.get("event") == "pull_request")
         self.assertIn("services/woodpecker-openbao-bridge/**", br_pr["path"]["include"])
-        self.assertTrue(br_doc["steps"][0]["image"].startswith("ghcr.io/ko-build/ko:"))
-        br_cmds = "\n".join(br_doc["steps"][0]["commands"])
+        self.assertEqual([s["name"] for s in br_doc["steps"]], ["golangci-lint-and-govulncheck", "go-test-and-ko-build"])
+        self.assertTrue(br_doc["steps"][0]["image"].startswith("docker.io/golangci/golangci-lint:"))
+        br_lint_cmds = "\n".join(br_doc["steps"][0]["commands"])
+        self.assertIn("golangci-lint run", br_lint_cmds)
+        self.assertIn("govulncheck@", br_lint_cmds)
+        self.assertTrue(br_doc["steps"][1]["image"].startswith("ghcr.io/ko-build/ko:"))
+        br_cmds = "\n".join(br_doc["steps"][1]["commands"])
         self.assertIn("go test -race", br_cmds)
         self.assertIn("/ko-app/ko build --platform=linux/amd64 --push=false", br_cmds)
 
@@ -119,8 +124,14 @@ class WoodpeckerPipelineTests(unittest.TestCase):
         for rule in pub["when"]:
             self.assertEqual(rule.get("branch"), "main")
             self.assertIn(rule.get("event"), ("push", "manual"))
-        self.assertEqual([s["name"] for s in pub["steps"]], ["test-bridge", "publish-bridge-oci"])
-        push_step = pub["steps"][1]
+        self.assertEqual(
+            [s["name"] for s in pub["steps"]],
+            ["golangci-lint-and-govulncheck", "test-bridge", "publish-bridge-oci"],
+        )
+        lint_cmds = "\n".join(pub["steps"][0]["commands"])
+        self.assertIn("golangci-lint run", lint_cmds)
+        self.assertIn("govulncheck@", lint_cmds)
+        push_step = pub["steps"][2]
         self.assertEqual(
             push_step["environment"]["KO_DOCKER_REPO"],
             "git.apps.jseba.dev/sebalabs/woodpecker-openbao-bridge",

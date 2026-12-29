@@ -79,15 +79,15 @@ func (p *HTTPPubKeyProvider) PublicKey(ctx context.Context, forceRefresh bool) (
 	if client == nil {
 		client = &http.Client{Timeout: 5 * time.Second}
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.URL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.URL, nil) //nolint:gosec // Operator-configured Woodpecker public-key URL.
 	if err != nil {
 		return nil, err
 	}
-	resp, err := client.Do(req)
+	resp, err := client.Do(req) //nolint:gosec // Operator-configured Woodpecker public-key URL.
 	if err != nil {
 		return nil, fmt.Errorf("fetch woodpecker public key: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	if err != nil {

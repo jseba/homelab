@@ -18,6 +18,22 @@ labels:
   role: general
 
 steps:
+  - name: golangci-lint-and-govulncheck
+    image: docker.io/golangci/golangci-lint:v2.16.0@sha256:5063904345933b713b1751b767101777682159a5d103d0bcf20c60526514b00c
+    environment:
+      HOME: /tmp
+      GOPATH: /tmp/go
+      GOCACHE: /tmp/gocache
+      GOMODCACHE: /tmp/gomodcache
+      GOLANGCI_LINT_CACHE: /tmp/golangci-lint-cache
+      XDG_CACHE_HOME: /tmp/cache
+    commands:
+      - set -euo pipefail
+      - mkdir -p "$GOCACHE" "$GOMODCACHE" "$GOLANGCI_LINT_CACHE" "$XDG_CACHE_HOME"
+      - cd services/woodpecker-openbao-bridge
+      - golangci-lint run ./...
+      - go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
   - name: go-test-and-ko-build
     image: ghcr.io/ko-build/ko:v0.19.2@sha256:559af34476e41aed95c567f08a85f1748882077bf1842c6ffa4c9a536be5d529
     environment:
@@ -32,7 +48,6 @@ steps:
       - set -euo pipefail
       - mkdir -p "$GOCACHE" "$GOMODCACHE" "$XDG_CACHE_HOME" /tmp/ko-oci
       - cd services/woodpecker-openbao-bridge
-      - go vet ./...
       - go test -race -v ./...
       - /ko-app/ko build --platform=linux/amd64 --push=false --oci-layout-path=/tmp/ko-oci ./cmd/woodpecker-openbao-bridge
       - ls -la /tmp/ko-oci/index.json

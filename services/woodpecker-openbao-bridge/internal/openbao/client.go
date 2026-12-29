@@ -145,7 +145,7 @@ func (c *Client) getToken(ctx context.Context, forceRefresh bool) (string, error
 		return "", errors.New("projected openbao jwt is empty")
 	}
 
-	loginPayload, err := json.Marshal(struct {
+	loginPayload, err := json.Marshal(struct { //nolint:gosec // Intentional K8s JWT login payload for OpenBao auth/kubernetes/login.
 		Role string `json:"role"`
 		JWT  string `json:"jwt"`
 	}{
@@ -167,7 +167,7 @@ func (c *Client) getToken(ctx context.Context, forceRefresh bool) (string, error
 	if err != nil {
 		return "", fmt.Errorf("openbao kubernetes login request failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
@@ -217,7 +217,7 @@ func (c *Client) doAuthedGET(ctx context.Context, rawURL string) (int, []byte, e
 			return 0, nil, fmt.Errorf("openbao request failed: %w", err)
 		}
 		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if readErr != nil {
 			return resp.StatusCode, nil, fmt.Errorf("read openbao response: %w", readErr)
 		}

@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -20,14 +22,19 @@ func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
 		Level: slog.LevelInfo,
 	}))
+	if err := run(logger); err != nil {
+		logger.Error("woodpecker-openbao-bridge exited with error", "error", err.Error())
+		os.Exit(1)
+	}
+}
 
+func run(logger *slog.Logger) error {
 	listenAddr := envOrDefault("BRIDGE_LISTEN_ADDR", ":8080")
 	allowedOrgs := splitCSV(envOrDefault("BRIDGE_ALLOWED_ORGS", "sebalabs"))
 
 	resolver, err := policy.NewResolver(allowedOrgs)
 	if err != nil {
-		logger.Error("invalid resolver config", "error", err.Error())
-		os.Exit(1)
+		return fmt.Errorf("invalid resolver config: %w", err)
 	}
 
 	baoClient, err := openbao.NewClient(openbao.Config{
@@ -38,20 +45,17 @@ func main() {
 		JWTPath:         envOrDefault("OPENBAO_JWT_PATH", "/projected/openbao/token"),
 	})
 	if err != nil {
-		logger.Error("invalid openbao client config", "error", err.Error())
-		os.Exit(1)
+		return fmt.Errorf("invalid openbao client config: %w", err)
 	}
 
 	pubKeys, err := buildPubKeyProvider()
 	if err != nil {
-		logger.Error("invalid woodpecker public key config", "error", err.Error())
-		os.Exit(1)
+		return fmt.Errorf("invalid woodpecker public key config: %w", err)
 	}
 
 	handler, err := server.NewHandler(resolver, baoClient, pubKeys, logger)
 	if err != nil {
-		logger.Error("failed initializing handler", "error", err.Error())
-		os.Exit(1)
+		return fmt.Errorf("failed initializing handler: %w", err)
 	}
 
 	httpServer := &http.Server{
@@ -66,6 +70,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	errCh := make(chan error, 1)
 	go func() {
 		logger.Info("starting woodpecker-openbao-bridge",
 			"listen_addr", listenAddr,
@@ -74,24 +79,33 @@ func main() {
 			"openbao_mount", envOrDefault("OPENBAO_CI_MOUNT", "ci"),
 		)
 		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			logger.Error("http server error", "error", err.Error())
-			os.Exit(1)
+			errCh <- err
 		}
+		close(errCh)
 	}()
 
-	<-ctx.Done()
+	select {
+	case err := <-errCh:
+		if err != nil {
+			return fmt.Errorf("http server error: %w", err)
+		}
+		return nil
+	case <-ctx.Done():
+	}
+
 	logger.Info("shutting down woodpecker-openbao-bridge")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := httpServer.Shutdown(shutdownCtx); err != nil {
-		logger.Error("graceful shutdown failed", "error", err.Error())
-		os.Exit(1)
+		return fmt.Errorf("graceful shutdown failed: %w", err)
 	}
+	return nil
 }
 
 func buildPubKeyProvider() (server.PubKeyProvider, error) {
 	if pemFile := strings.TrimSpace(os.Getenv("WOODPECKER_PUBLIC_KEY_FILE")); pemFile != "" {
-		raw, err := os.ReadFile(pemFile)
+		cleanPath := filepath.Clean(pemFile)
+		raw, err := os.ReadFile(cleanPath) //nolint:gosec // Operator-configured static public key path.
 		if err != nil {
 			return nil, err
 		}

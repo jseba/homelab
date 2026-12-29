@@ -25,14 +25,16 @@ def yq_doc(path: Path) -> dict:
 
 
 class WoodpeckerPipelineTests(unittest.TestCase):
-    def test_all_six_modular_pipelines_exist_and_pin_digests(self):
+    def test_all_eight_modular_pipelines_exist_and_pin_digests(self):
         expected = {
             "k8s-validate.yaml",
             "infra-validate.yaml",
             "idrac-externalgrpc.yaml",
+            "woodpecker-openbao-bridge.yaml",
             "toolchain-validate.yaml",
             "publish-gitops-oci.yaml",
             "publish-toolchain-oci.yaml",
+            "publish-bridge-oci.yaml",
         }
         actual = {p.name for p in WOODPECKER_DIR.glob("*.yaml")}
         self.assertEqual(actual, expected)
@@ -66,6 +68,15 @@ class WoodpeckerPipelineTests(unittest.TestCase):
         cmds = "\n".join(go_doc["steps"][0]["commands"])
         self.assertIn("go test -race", cmds)
         self.assertIn("/ko-app/ko build", cmds)
+
+        br_doc = yq_doc(WOODPECKER_DIR / "woodpecker-openbao-bridge.yaml")
+        self.assertEqual(br_doc["labels"], {"platform": "linux/amd64", "role": "general"})
+        br_pr = next(r for r in br_doc["when"] if r.get("event") == "pull_request")
+        self.assertIn("services/woodpecker-openbao-bridge/**", br_pr["path"]["include"])
+        self.assertTrue(br_doc["steps"][0]["image"].startswith("ghcr.io/ko-build/ko:"))
+        br_cmds = "\n".join(br_doc["steps"][0]["commands"])
+        self.assertIn("go test -race", br_cmds)
+        self.assertIn("/ko-app/ko build --platform=linux/amd64 --push=false", br_cmds)
 
         tc_val = yq_doc(WOODPECKER_DIR / "toolchain-validate.yaml")
         self.assertEqual(tc_val["labels"], {"platform": "linux/amd64", "role": "general"})
@@ -101,6 +112,23 @@ class WoodpeckerPipelineTests(unittest.TestCase):
         self.assertIn("/ko-app/crane append", script)
         self.assertIn("/ko-app/crane delete", script)
         self.assertNotIn("${", script)
+
+    def test_bridge_publish_pipeline_is_main_only_and_uses_registry_publisher(self):
+        pub = yq_doc(WOODPECKER_DIR / "publish-bridge-oci.yaml")
+        self.assertEqual(pub["labels"], {"platform": "linux/amd64", "role": "registry-publisher"})
+        for rule in pub["when"]:
+            self.assertEqual(rule.get("branch"), "main")
+            self.assertIn(rule.get("event"), ("push", "manual"))
+        self.assertEqual([s["name"] for s in pub["steps"]], ["test-bridge", "publish-bridge-oci"])
+        push_step = pub["steps"][1]
+        self.assertEqual(
+            push_step["environment"]["KO_DOCKER_REPO"],
+            "git.apps.jseba.dev/sebalabs/woodpecker-openbao-bridge",
+        )
+        cmds = "\n".join(push_step["commands"])
+        self.assertIn('$DOCKER_CONFIG/config.json', cmds)
+        self.assertIn("/ko-app/ko build --platform=linux/amd64 --bare", cmds)
+        self.assertNotIn("${", cmds)
 
     def test_publish_pipeline_is_main_only_isolated_and_uses_aws_kms_cosign(self):
         pub = yq_doc(WOODPECKER_DIR / "publish-gitops-oci.yaml")

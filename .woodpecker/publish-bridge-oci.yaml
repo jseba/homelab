@@ -1,0 +1,54 @@
+# Isolated protected-branch Forgejo OCI publisher for woodpecker-openbao-bridge.
+# Routed exclusively to woodpecker-agent-registry-publish (!role=registry-publisher) in
+# namespace woodpecker-registry-publish, where ValidatingAdmissionPolicy enforces
+# main-branch push/manual builds on sebalabs/* and MutatingAdmissionPolicy mounts
+# Secret/forgejo-oci-push (DOCKER_CONFIG=/run/secrets/forgejo-push) STRICTLY onto the
+# publish-* step (clone and test-bridge steps receive zero push credentials).
+when:
+  - event: push
+    branch: main
+    path:
+      include:
+        - "services/woodpecker-openbao-bridge/**"
+        - ".woodpecker/publish-bridge-oci.yaml"
+  - event: manual
+    branch: main
+
+labels:
+  platform: linux/amd64
+  role: registry-publisher
+
+steps:
+  - name: test-bridge
+    image: ghcr.io/ko-build/ko:v0.19.2@sha256:559af34476e41aed95c567f08a85f1748882077bf1842c6ffa4c9a536be5d529
+    environment:
+      HOME: /tmp
+      GOPATH: /tmp/go
+      GOCACHE: /tmp/gocache
+      GOMODCACHE: /tmp/gomodcache
+      XDG_CACHE_HOME: /tmp/cache
+    commands:
+      - set -euo pipefail
+      - mkdir -p "$GOCACHE" "$GOMODCACHE" "$XDG_CACHE_HOME"
+      - cd services/woodpecker-openbao-bridge
+      - go vet ./...
+      - go test -race -v ./...
+
+  - name: publish-bridge-oci
+    image: ghcr.io/ko-build/ko:v0.19.2@sha256:559af34476e41aed95c567f08a85f1748882077bf1842c6ffa4c9a536be5d529
+    environment:
+      KO_DOCKER_REPO: git.apps.jseba.dev/sebalabs/woodpecker-openbao-bridge
+      KO_DEFAULTBASEIMAGE: gcr.io/distroless/static-debian12:nonroot
+      HOME: /tmp
+      GOPATH: /tmp/go
+      GOCACHE: /tmp/gocache
+      GOMODCACHE: /tmp/gomodcache
+      XDG_CACHE_HOME: /tmp/cache
+    commands:
+      - set -euo pipefail
+      - test -r "$DOCKER_CONFIG/config.json"
+      - mkdir -p "$GOCACHE" "$GOMODCACHE" "$XDG_CACHE_HOME"
+      - short_sha="$(printf '%s' "$CI_COMMIT_SHA" | cut -c1-12)"
+      - cd services/woodpecker-openbao-bridge
+      - ref="$(/ko-app/ko build --platform=linux/amd64 --bare --tags="sha-$short_sha,main" ./cmd/woodpecker-openbao-bridge)"
+      - 'echo "Published $ref (tags: sha-$short_sha, main)"'

@@ -78,6 +78,10 @@ locals {
         namespace       = "openbao-admin"
         service_account = "openbao-tofu-apply"
       }
+      woodpecker-openbao-bridge = {
+        namespace       = "woodpecker"
+        service_account = "woodpecker-openbao-bridge"
+      }
     },
     {
       for role_name, cfg in local.service_readers : role_name => {
@@ -113,6 +117,30 @@ locals {
     }
   EOT
 
+  # Scoped strictly to _placeholder sentinels under ci/ so tofu/forgejo can
+  # automatically scaffold org and repo KV paths without ever reading or
+  # overwriting real CI secrets.
+  forgejo_tofu_ci_scaffolding_policy = <<-EOT
+    path "ci/data/shared/+/_placeholder" {
+      capabilities = ["create", "read", "update", "delete"]
+    }
+    path "ci/metadata/shared/+/_placeholder" {
+      capabilities = ["create", "read", "update", "delete"]
+    }
+    path "ci/data/orgs/+/+/_placeholder" {
+      capabilities = ["create", "read", "update", "delete"]
+    }
+    path "ci/metadata/orgs/+/+/_placeholder" {
+      capabilities = ["create", "read", "update", "delete"]
+    }
+    path "ci/data/repos/+/+/+/_placeholder" {
+      capabilities = ["create", "read", "update", "delete"]
+    }
+    path "ci/metadata/repos/+/+/+/_placeholder" {
+      capabilities = ["create", "read", "update", "delete"]
+    }
+  EOT
+
   openbao_tofu_role_paths = join("\n", [
     for role_name in sort(keys(local.kubernetes_identities)) :
     "path \"auth/kubernetes/role/${role_name}\" { capabilities = [\"read\"] }"
@@ -125,12 +153,12 @@ locals {
 
   identity_policies = merge(
     {
-      eso-openbao        = <<-EOT
+      eso-openbao               = <<-EOT
         path "kv/data/kubernetes/cluster-secrets/*" {
           capabilities = ["read"]
         }
       EOT
-      openbao-publisher  = <<-EOT
+      openbao-publisher         = <<-EOT
         path "kv/data/kubernetes/cluster-secrets/*" {
           capabilities = ["create", "update"]
         }
@@ -143,11 +171,50 @@ locals {
         path "kv/metadata/services/*" {
           capabilities = ["read"]
         }
+        path "ci/data/*" {
+          capabilities = ["create", "update"]
+        }
+        path "ci/metadata/*" {
+          capabilities = ["create", "read", "update", "list"]
+        }
       EOT
-      openbao-tofu       = <<-EOT
+      woodpecker-openbao-bridge = <<-EOT
+        # Single read-only CI bridge policy strictly isolated to the ci/ mount
+        # (shared + sebalabs org/repos only; zero access to kv/ or oidc/).
+        path "ci/data/shared/*" {
+          capabilities = ["read"]
+        }
+        path "ci/metadata/shared" {
+          capabilities = ["list"]
+        }
+        path "ci/metadata/shared/*" {
+          capabilities = ["list", "read"]
+        }
+        path "ci/data/orgs/sebalabs/*" {
+          capabilities = ["read"]
+        }
+        path "ci/metadata/orgs/sebalabs" {
+          capabilities = ["list"]
+        }
+        path "ci/metadata/orgs/sebalabs/*" {
+          capabilities = ["list", "read"]
+        }
+        path "ci/data/repos/sebalabs/*" {
+          capabilities = ["read"]
+        }
+        path "ci/metadata/repos/sebalabs" {
+          capabilities = ["list"]
+        }
+        path "ci/metadata/repos/sebalabs/*" {
+          capabilities = ["list", "read"]
+        }
+      EOT
+      openbao-tofu              = <<-EOT
         path "sys/mounts/kv" { capabilities = ["read"] }
         path "sys/mounts/oidc" { capabilities = ["read"] }
         path "sys/mounts/oidc/tune" { capabilities = ["read"] }
+        path "sys/mounts/ci" { capabilities = ["read"] }
+        path "sys/mounts/ci/tune" { capabilities = ["read"] }
         path "sys/mounts/auth/kubernetes" { capabilities = ["read"] }
         path "sys/mounts/auth/recovery-userpass" { capabilities = ["read"] }
         path "sys/mounts/auth/kubernetes/tune" { capabilities = ["read"] }
@@ -170,11 +237,16 @@ locals {
         path "oidc/config" {
           capabilities = ["read"]
         }
+        path "ci/config" {
+          capabilities = ["read"]
+        }
       EOT
-      openbao-tofu-apply = <<-EOT
+      openbao-tofu-apply        = <<-EOT
         path "sys/mounts/kv" { capabilities = ["read"] }
         path "sys/mounts/oidc" { capabilities = ["create", "read", "update"] }
         path "sys/mounts/oidc/tune" { capabilities = ["read", "update"] }
+        path "sys/mounts/ci" { capabilities = ["create", "read", "update"] }
+        path "sys/mounts/ci/tune" { capabilities = ["read", "update"] }
         path "sys/mounts/auth/kubernetes" { capabilities = ["read"] }
         path "sys/mounts/auth/recovery-userpass" { capabilities = ["read"] }
         path "sys/mounts/auth/kubernetes/tune" { capabilities = ["read"] }
@@ -201,11 +273,20 @@ locals {
             max_versions         = []
           }
         }
+        path "ci/config" {
+          capabilities = ["create", "read", "update"]
+          allowed_parameters = {
+            cas_required         = []
+            delete_version_after = []
+            max_versions         = []
+          }
+        }
       EOT
     },
     local.service_reader_policies,
     {
       authentik-tofu      = "${local.service_reader_policies["authentik-tofu"]}\n${local.authentik_oidc_publisher_policy}"
+      forgejo-tofu        = "${local.service_reader_policies["forgejo-tofu"]}\n${local.forgejo_tofu_ci_scaffolding_policy}"
       eso-openbao-forgejo = <<-EOT
         ${local.service_reader_policies["eso-openbao-forgejo"]}
         path "oidc/data/forgejo" {

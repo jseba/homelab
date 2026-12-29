@@ -10,6 +10,10 @@ terraform {
       source  = "hashicorp/random"
       version = "~> 3.6"
     }
+    vault = {
+      source  = "opentofu/vault"
+      version = "= 5.14.0"
+    }
   }
 
   backend "s3" {

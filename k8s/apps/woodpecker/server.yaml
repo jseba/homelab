@@ -135,6 +135,12 @@ spec:
               value: josh_admin,forgejo-admin
             - name: WOODPECKER_DISABLE_USER_AGENT_REGISTRATION
               value: "true"
+            - name: WOODPECKER_SECRET_EXTENSION_ENDPOINT
+              value: http://woodpecker-openbao-bridge.woodpecker.svc.cluster.local:8080/secrets
+            - name: WOODPECKER_SECRET_EXTENSION_NETRC
+              value: "false"
+            - name: WOODPECKER_EXTENSIONS_ALLOWED_HOSTS
+              value: woodpecker-openbao-bridge.woodpecker.svc.cluster.local
             - name: WOODPECKER_DEFAULT_CLONE_IMAGE
               value: docker.io/woodpeckerci/plugin-git:2.12.1@sha256:b8d2401997be68ec25d62bd753fe5d30236e029fe007a5e823177e0e485ae205
             - name: WOODPECKER_PLUGINS_TRUSTED_CLONE

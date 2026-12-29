@@ -8,7 +8,7 @@ This root manages declarative Forgejo resources on `kosmos-a` (`https://git.apps
 | --- | --- | --- |
 | `app.ini`, OIDC auth source, break-glass `forgejo-admin` | [k8s/apps/forgejo/workload.yaml](../../k8s/apps/forgejo/workload.yaml) | Cold-bootstrap dependency (`init-bootstrap`) |
 | Human OIDC users (`josh`, `josh_admin`) & `sebalabs/Owners` | [k8s/apps/authentik/rbac-blueprint.yaml](../../k8s/apps/authentik/rbac-blueprint.yaml) | Reconciled by Forgejo OIDC `--group-team-map` + `--group-team-map-removal` |
-| Non-human CI users (`forgejo-ci-pull`, `forgejo-ci-push`), teams (`oci-pull`, `oci-push`), team memberships, org repos (`sebalabs/homelab`), branch protections (`main`) | **`tofu/forgejo/`** | Managed here via `svalabs/forgejo` |
+| Non-human CI users (`forgejo-ci-pull`, `forgejo-ci-push`), teams (`oci-pull`, `oci-push`), team memberships, org repos (`sebalabs/homelab`), branch protections (`main`), and OpenBao `ci/` KV path `_placeholder` scaffolding | **`tofu/forgejo/`** | Managed here via `svalabs/forgejo` + `opentofu/vault` (`forgejo-tofu` ACL is restricted strictly to `_placeholder` sentinels under `ci/`) |
 | `sebalabs` org object | Referenced via `data "forgejo_organization"` | Pending upstream `import` support (`svalabs/terraform-provider-forgejo#166` / `#248`) |
 | GitHub push-mirror (`sebalabs/homelab` → `github.com/jseba/homelab`) | OpenBao `kv/services/forgejo/mirror` + Forgejo API | Push mirrors unsupported in `svalabs/forgejo` (`#108`) |
 | Woodpecker OAuth2 client & bot PAT minting (`forgejo-ci-pull`, `forgejo-ci-push`, `forgejo-tofu`) | OpenBao seeding scripts (`scripts/provision-forgejo-*.sh`) | Forgejo API forbids PAT-authenticated PAT creation |
@@ -17,8 +17,8 @@ This root manages declarative Forgejo resources on `kosmos-a` (`https://git.apps
 
 `just tofu-forgejo` wraps [tofu.sh](tofu.sh) and [tofu/lib/tofu-common.sh](../lib/tofu-common.sh):
 
-1. Mints a 10-minute Kubernetes ServiceAccount JWT for `openbao-admin/forgejo-tofu` (`--audience=openbao`) and logs into OpenBao role `forgejo-tofu` (read-only on `kv/data/services/forgejo/tofu`).
-2. Reads the `forgejo-tofu` Site Admin API token (scopes `write:admin,write:organization,write:repository,write:user`, explicitly excluding `write:package`) into ephemeral `TF_VAR_forgejo_api_token` and unsets `VAULT_TOKEN` before invoking `tofu`.
+1. Mints a 10-minute Kubernetes ServiceAccount JWT for `openbao-admin/forgejo-tofu` (`--audience=openbao`) and logs into OpenBao role `forgejo-tofu` (read-only on `kv/data/services/forgejo/tofu` + `_placeholder`-only scaffolding under `ci/`).
+2. Reads the `forgejo-tofu` Site Admin API token (scopes `write:admin,write:organization,write:repository,write:user`, explicitly excluding `write:package`) into ephemeral `TF_VAR_forgejo_api_token` and exports `VAULT_TOKEN` for `ci_secrets.tf` path scaffolding.
 3. Revokes the short-lived OpenBao token and unsets `TF_VAR_forgejo_api_token` in an `EXIT` trap regardless of exit status.
 
 ```bash

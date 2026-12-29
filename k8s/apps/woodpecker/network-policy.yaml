@@ -27,6 +27,14 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: woodpecker
+              app.kubernetes.io/component: openbao-bridge
+      ports:
+        - protocol: TCP
+          port: 8000
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: woodpecker
       ports:
         - protocol: TCP
           port: 9000
@@ -73,6 +81,74 @@ spec:
       ports:
         - protocol: TCP
           port: 3000
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: woodpecker
+              app.kubernetes.io/component: openbao-bridge
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+# Default-deny policy for woodpecker-openbao-bridge: accepts traffic ONLY from
+# woodpecker-server on :8080 (woodpecker-runs and publisher namespaces are denied),
+# and allows egress ONLY to kube-dns, woodpecker-server:8000 (pubkey), and OpenBao:8200.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: woodpecker-openbao-bridge
+  namespace: woodpecker
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: woodpecker
+      app.kubernetes.io/component: openbao-bridge
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: woodpecker
+              app.kubernetes.io/component: server
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: woodpecker
+              app.kubernetes.io/component: server
+      ports:
+        - protocol: TCP
+          port: 8000
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: openbao
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: openbao
+              component: server
+      ports:
+        - protocol: TCP
+          port: 8200
 ---
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy

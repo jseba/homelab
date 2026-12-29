@@ -135,6 +135,15 @@ class WoodpeckerManifestTests(unittest.TestCase):
         self.assertEqual(env["WOODPECKER_ADMIN"], "josh_admin,forgejo-admin")
         self.assertEqual(env["WOODPECKER_METRICS_SERVER_ADDR"], ":9001")
         self.assertEqual(env["WOODPECKER_DISABLE_USER_AGENT_REGISTRATION"], "true")
+        self.assertEqual(
+            env["WOODPECKER_SECRET_EXTENSION_ENDPOINT"],
+            "http://woodpecker-openbao-bridge.woodpecker.svc.cluster.local:8080/secrets",
+        )
+        self.assertEqual(env["WOODPECKER_SECRET_EXTENSION_NETRC"], "false")
+        self.assertEqual(
+            env["WOODPECKER_EXTENSIONS_ALLOWED_HOSTS"],
+            "woodpecker-openbao-bridge.woodpecker.svc.cluster.local",
+        )
         self.assertIn("woodpeckerci/plugin-git:2.12.1@sha256:", env["WOODPECKER_DEFAULT_CLONE_IMAGE"])
         self.assertEqual(env["WOODPECKER_STATUS_CONTEXT"], "ci/woodpecker")
 
@@ -369,6 +378,36 @@ class WoodpeckerManifestTests(unittest.TestCase):
         self.assertEqual(pub_cnp["metadata"]["namespace"], "woodpecker-registry-publish")
         cidr_rule = next(r for r in pub_cnp["spec"]["egress"] if "toCIDRSet" in r)
         self.assertTrue({"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"}.issubset(set(cidr_rule["toCIDRSet"][0]["except"])))
+
+    def test_openbao_secret_bridge_is_hardened_and_network_isolated(self):
+        docs = yq_docs(WOODPECKER_DIR / "bridge.yaml")
+        sa = next(d for d in docs if d.get("kind") == "ServiceAccount")
+        self.assertEqual(sa["metadata"]["name"], "woodpecker-openbao-bridge")
+        self.assertIs(sa["automountServiceAccountToken"], False)
+
+        dep = next(d for d in docs if d.get("kind") == "Deployment")
+        pod = dep["spec"]["template"]["spec"]
+        self.assertEqual(pod["serviceAccountName"], "woodpecker-openbao-bridge")
+        self.assertIs(pod["automountServiceAccountToken"], False)
+        self.assertIs(pod["securityContext"]["runAsNonRoot"], True)
+        self.assertEqual(pod["securityContext"]["seccompProfile"]["type"], "RuntimeDefault")
+        c = pod["containers"][0]
+        self.assertIn("git.apps.jseba.dev/sebalabs/woodpecker-openbao-bridge:", c["image"])
+        self.assertIn("@sha256:", c["image"])
+        self.assertIs(c["securityContext"]["allowPrivilegeEscalation"], False)
+        self.assertIs(c["securityContext"]["readOnlyRootFilesystem"], True)
+        self.assertEqual(c["securityContext"]["capabilities"]["drop"], ["ALL"])
+        env = {e["name"]: e["value"] for e in c["env"]}
+        self.assertEqual(env["OPENBAO_ADDR"], "https://openbao.apps.jseba.dev:8200")
+        self.assertEqual(env["OPENBAO_CI_MOUNT"], "ci")
+        self.assertEqual(env["OPENBAO_ROLE"], "woodpecker-openbao-bridge")
+        self.assertEqual(env["BRIDGE_ALLOWED_ORGS"], "sebalabs")
+
+        np_docs = yq_docs(WOODPECKER_DIR / "network-policy.yaml")
+        bridge_np = next(d for d in np_docs if d["metadata"]["name"] == "woodpecker-openbao-bridge")
+        self.assertEqual(bridge_np["spec"]["ingress"][0]["from"][0]["podSelector"]["matchLabels"]["app.kubernetes.io/component"], "server")
+        runs_np = next(d for d in np_docs if d["metadata"]["name"] == "woodpecker-runs-default-deny")
+        self.assertNotIn("openbao-bridge", json.dumps(runs_np))
 
 
 if __name__ == "__main__":

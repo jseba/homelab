@@ -35,6 +35,27 @@ resource "vault_kv_secret_backend_v2" "oidc_config" {
   delete_version_after = 0
 }
 
+# Dedicated KV v2 mount for Woodpecker CI pipeline secrets (LAB-148).
+# Isolated from runtime infrastructure secrets in `kv/` and OIDC secrets in `oidc/`.
+# `cas_required = false` allows `tofu/forgejo` to declaratively scaffold `_placeholder`
+# paths while retaining 10-version history; operators may still pass explicit CAS.
+resource "vault_mount" "ci" {
+  path    = "ci"
+  type    = "kv"
+  options = { version = "2" }
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "vault_kv_secret_backend_v2" "ci_config" {
+  mount                = vault_mount.ci.path
+  cas_required         = false
+  max_versions         = 10
+  delete_version_after = 0
+}
+
 resource "vault_auth_backend" "kubernetes" {
   path = "kubernetes"
   type = "kubernetes"

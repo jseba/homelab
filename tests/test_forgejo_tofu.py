@@ -60,6 +60,14 @@ class ForgejoTofuTests(unittest.TestCase):
         self.assertRegex(bp, r"required_approvals\s*=\s*1")
         self.assertRegex(bp, r'status_check_contexts\s*=\s*\["ci/woodpecker/pr/\*"\]')
 
+        ci_sec = (TOFU_FORGEJO / "ci_secrets.tf").read_text(encoding="utf-8")
+        self.assertIn('resource "vault_kv_secret_v2" "ci_placeholders"', ci_sec)
+        self.assertIn('mount               = "ci"', ci_sec)
+        self.assertIn("shared/branches/_placeholder", ci_sec)
+        self.assertIn("shared/protected/_placeholder", ci_sec)
+        self.assertIn("orgs/${org}/branches/_placeholder", ci_sec)
+        self.assertIn("repos/${slug}/tags/_placeholder", ci_sec)
+
     def test_openbao_identity_and_policy_wired_for_forgejo_tofu(self):
         res = subprocess.run(
             ["yq", "eval-all", "-o=json", "[.]", str(ROOT / "k8s/bootstrap/secrets/openbao-identities.yaml")],
@@ -82,6 +90,16 @@ class ForgejoTofuTests(unittest.TestCase):
         ob_pol = (ROOT / "tofu/openbao/policies.tf").read_text(encoding="utf-8")
         self.assertIn("forgejo-tofu = {", ob_pol)
         self.assertIn('kv_path         = "services/forgejo/tofu"', ob_pol)
+        self.assertIn("woodpecker-openbao-bridge = {", ob_pol)
+        self.assertIn('path "ci/data/shared/*"', ob_pol)
+        self.assertIn('path "ci/data/orgs/sebalabs/*"', ob_pol)
+        self.assertIn('path "ci/data/repos/sebalabs/*"', ob_pol)
+        self.assertIn('path "ci/data/repos/+/+/+/_placeholder"', ob_pol)
+        self.assertNotIn('path "ci/data/*" {\n      capabilities = ["create", "read"', ob_pol)
+
+        ob_main = (ROOT / "tofu/openbao/main.tf").read_text(encoding="utf-8")
+        self.assertIn('resource "vault_mount" "ci"', ob_main)
+        self.assertIn('path    = "ci"', ob_main)
 
         justfile = (ROOT / "justfile").read_text(encoding="utf-8")
         self.assertIn("tofu-forgejo *args:", justfile)

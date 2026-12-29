@@ -53,9 +53,6 @@ if [[ $needs_forgejo_token == 1 ]]; then
           jq -er '.data.data.token | select(type == "string" and length > 0)'
       )
       export TF_VAR_forgejo_api_token
-
-      # tofu/forgejo does not use the Vault provider; avoid passing VAULT_TOKEN to tofu.
-      unset VAULT_TOKEN
       ;;
     *)
       echo 'FORGEJO_TOFU_BOOTSTRAP must be 0 or 1.' >&2

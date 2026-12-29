@@ -23,3 +23,8 @@ provider "forgejo" {
   host      = var.forgejo_host
   api_token = var.forgejo_api_token
 }
+
+provider "vault" {
+  skip_child_token = true
+  skip_tls_verify  = false
+}

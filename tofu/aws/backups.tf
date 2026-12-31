@@ -1,19 +1,8 @@
+# Tier-1 workload backup buckets, CNPG backup/restore IRSA roles, and Forgejo
+# bare-repository backup IRSA role. Cluster DR buckets (openbao, etcd) remain
+# in out-of-cluster Tier-0 tofu/aws-admin/backups.tf.
 locals {
   backup_buckets = {
-    openbao = {
-      bucket         = "sebalabs-k8s-openbao-backups-${var.aws_account_id}"
-      noncurrent_age = 90
-      current_age    = null
-      smoke_age      = null
-      git_repos_age  = null
-    }
-    etcd = {
-      bucket         = "sebalabs-k8s-etcd-backups-${var.aws_account_id}"
-      noncurrent_age = 7
-      current_age    = 30
-      smoke_age      = null
-      git_repos_age  = null
-    }
     authentik = {
       bucket         = "sebalabs-k8s-authentik-backups-${var.aws_account_id}"
       noncurrent_age = 8
@@ -268,7 +257,7 @@ data "aws_iam_policy_document" "cnpg_backup_trust" {
     actions = ["sts:AssumeRoleWithWebIdentity"]
     principals {
       type        = "Federated"
-      identifiers = [aws_iam_openid_connect_provider.kubernetes.arn]
+      identifiers = [data.aws_iam_openid_connect_provider.kubernetes.arn]
     }
     condition {
       test     = "StringEquals"
@@ -331,7 +320,7 @@ data "aws_iam_policy_document" "forgejo_git_backup_trust" {
     actions = ["sts:AssumeRoleWithWebIdentity"]
     principals {
       type        = "Federated"
-      identifiers = [aws_iam_openid_connect_provider.kubernetes.arn]
+      identifiers = [data.aws_iam_openid_connect_provider.kubernetes.arn]
     }
     condition {
       test     = "StringEquals"

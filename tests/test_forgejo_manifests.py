@@ -146,7 +146,10 @@ class ForgejoManifestTests(unittest.TestCase):
         self.assertIn("--required-claim-name groups", init_script)
         self.assertIn("--required-claim-value forgejo-users", init_script)
         self.assertIn('--admin-group "forgejo-admins"', init_script)
-        self.assertIn("""--group-team-map '{"forgejo-sebalabs-owners":{"sebalabs":["Owners"]}}'""", init_script)
+        self.assertIn(
+            """--group-team-map '{"forgejo-sebalabs-owners":{"sebalabs":["Owners"]},"forgejo-sebalabs-maintainers":{"sebalabs":["maintainers"]},"platform-admins":{"sebalabs":["platform-admins"]}}'""",
+            init_script,
+        )
         self.assertIn("--group-team-map-removal", init_script)
         self.assertNotIn("authentik Admins", init_script)
 

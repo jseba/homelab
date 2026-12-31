@@ -9,7 +9,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 K8S_DIR = ROOT / "k8s"
 WORKFLOW_OCI = ROOT / ".github/workflows/publish-gitops-oci.yml"
-TOFU_GITOPS_OCI = ROOT / "tofu/aws/ecr.tf"
+TOFU_GITOPS_OCI = ROOT / "tofu/aws-admin/ecr.tf"
 
 TALOS_HOSTNAME_RE = re.compile(r"\btalos-[a-z0-9]{3}-[a-z0-9]{3}\b")
 PEM_PRIVATE_KEY_RE = re.compile(r"-----BEGIN ([A-Z0-9 ]+ )?PRIVATE KEY-----")

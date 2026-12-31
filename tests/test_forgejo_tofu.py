@@ -52,13 +52,33 @@ class ForgejoTofuTests(unittest.TestCase):
 
         teams = (TOFU_FORGEJO / "teams.tf").read_text(encoding="utf-8")
         self.assertIn('data "forgejo_organization" "sebalabs"', teams)
+        self.assertIn('resource "forgejo_team" "maintainers"', teams)
+        self.assertIn('resource "forgejo_team" "platform_admins"', teams)
         self.assertIn('"repo.packages" = "read"', teams)
         self.assertIn('"repo.packages" = "write"', teams)
+        # Human/OIDC team memberships must never be managed by forgejo_team_member.
+        self.assertNotIn("forgejo_team.maintainers.id", teams)
+        self.assertNotIn("forgejo_team.platform_admins.id", teams)
 
         bp = (TOFU_FORGEJO / "branch_protections.tf").read_text(encoding="utf-8")
         self.assertRegex(bp, r'branch_name\s*=\s*"main"')
         self.assertRegex(bp, r"required_approvals\s*=\s*1")
+        self.assertRegex(bp, r"block_on_official_review_requests\s*=\s*true")
         self.assertRegex(bp, r'status_check_contexts\s*=\s*\["ci/woodpecker/pr/\*"\]')
+
+        codeowners = (ROOT / "CODEOWNERS").read_text(encoding="utf-8")
+        for expected_rule in (
+            r"^(\.(forgejo|gitea|github)/|docs/)?CODEOWNERS$ @sebalabs/platform-admins",
+            r"^\.sops\.yaml$ @sebalabs/platform-admins",
+            r"^k8s/bootstrap/.* @sebalabs/platform-admins",
+            r"^k8s/apps/authentik/.* @sebalabs/platform-admins",
+            r"^k8s/apps/forgejo/.* @sebalabs/platform-admins",
+            r"^k8s/apps/atlantis/.* @sebalabs/platform-admins",
+            r"^\.woodpecker/.* @sebalabs/platform-admins",
+            r"^\.github/.* @sebalabs/platform-admins",
+            r"^tofu/.* @sebalabs/platform-admins",
+        ):
+            self.assertIn(expected_rule, codeowners)
 
         ci_sec = (TOFU_FORGEJO / "ci_secrets.tf").read_text(encoding="utf-8")
         self.assertIn('resource "vault_kv_secret_v2" "ci_placeholders"', ci_sec)

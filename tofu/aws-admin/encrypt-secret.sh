@@ -6,15 +6,15 @@ umask 077
 usage() {
   cat >&2 <<'EOF'
 Usage:
-  bash tofu/aws/encrypt-secret.sh acme-staging <PEM_PATH>
-  bash tofu/aws/encrypt-secret.sh acme-prod <PEM_PATH>
-  bash tofu/aws/encrypt-secret.sh linstor-controller <CA_CRT> <TLS_CRT> <TLS_KEY>
-  bash tofu/aws/encrypt-secret.sh linstor-satellite <CA_CRT> <TLS_CRT> <TLS_KEY>
-  bash tofu/aws/encrypt-secret.sh authentik-signing-key <KEY_PATH>
-  bash tofu/aws/encrypt-secret.sh nautobot-secret-key <KEY_PATH>
-  bash tofu/aws/encrypt-secret.sh argocd-github-app <APP_ID> <INSTALLATION_ID> <PEM_PATH>
-  bash tofu/aws/encrypt-secret.sh init-tfvars <STATE_KMS_KEY_ID> [KUBE_CONTEXT]
-  bash tofu/aws/encrypt-secret.sh refresh-jwks [KUBE_CONTEXT]
+  bash tofu/aws-admin/encrypt-secret.sh acme-staging <PEM_PATH>
+  bash tofu/aws-admin/encrypt-secret.sh acme-prod <PEM_PATH>
+  bash tofu/aws-admin/encrypt-secret.sh linstor-controller <CA_CRT> <TLS_CRT> <TLS_KEY>
+  bash tofu/aws-admin/encrypt-secret.sh linstor-satellite <CA_CRT> <TLS_CRT> <TLS_KEY>
+  bash tofu/aws-admin/encrypt-secret.sh authentik-signing-key <KEY_PATH>
+  bash tofu/aws-admin/encrypt-secret.sh nautobot-secret-key <KEY_PATH>
+  bash tofu/aws-admin/encrypt-secret.sh argocd-github-app <APP_ID> <INSTALLATION_ID> <PEM_PATH>
+  bash tofu/aws-admin/encrypt-secret.sh init-tfvars <STATE_KMS_KEY_ID> [KUBE_CONTEXT]
+  bash tofu/aws-admin/encrypt-secret.sh refresh-jwks [KUBE_CONTEXT]
 
 Set SKIP_DECRYPT_VERIFY=1 to skip round-trip sops --decrypt verification
 (for example when encrypting with public age recipients without a hardware key attached).
@@ -181,7 +181,7 @@ refresh_jwks() {
   live_canon=$(printf '%s' "$live_jwks" | jq -Sc "$jwks_canon_filter")
 
   if [[ "$current_canon" == "$live_canon" ]]; then
-    echo "tofu/aws/tfvars.sops.json already matches live cluster '$kube_context'."
+    echo "tofu/aws-admin/tfvars.sops.json already matches live cluster '$kube_context'."
     return 0
   fi
 

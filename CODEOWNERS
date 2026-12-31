@@ -1,0 +1,18 @@
+# Forgejo CODEOWNERS (Go regexp syntax).
+# Enforced on main via branch protection (block_on_official_review_requests = true).
+# @sebalabs/platform-admins membership is reconciled exclusively from Authentik OIDC.
+
+# Protect CODEOWNERS files themselves and SOPS encryption policy.
+^(\.(forgejo|gitea|github)/|docs/)?CODEOWNERS$ @sebalabs/platform-admins
+^\.sops\.yaml$ @sebalabs/platform-admins
+
+# Cluster bootstrap, identity, Forgejo OIDC config, and Atlantis control plane.
+^k8s/bootstrap/.* @sebalabs/platform-admins
+^k8s/apps/authentik/.* @sebalabs/platform-admins
+^k8s/apps/forgejo/.* @sebalabs/platform-admins
+^k8s/apps/atlantis/.* @sebalabs/platform-admins
+
+# CI workflows and all OpenTofu roots.
+^\.woodpecker/.* @sebalabs/platform-admins
+^\.github/.* @sebalabs/platform-admins
+^tofu/.* @sebalabs/platform-admins

@@ -1,57 +1,36 @@
-# OpenTofu state management
+# OpenTofu State Management & Root Boundaries
 
-All OpenTofu roots in this repository store **client-side encrypted state** in one out-of-band Google Cloud Storage bucket (`gs://kosmos-a-tofu-state-194267936710`, project `project-1ddac4e9-eb29-4bf1-b5b`):
+All OpenTofu roots in this repository store **client-side AWS KMS encrypted state** (`aes_gcm` + `alias/sebalabs-tofu-state`, enforced for both state and plans) in one out-of-band Amazon S3 bucket (`s3://sebalabs-tofu-state-530259686333`, `us-west-2`, native S3 lockfile `use_lockfile = true`):
 
-| Root | GCS Prefix | Client-side encryption | Wrapper |
-| --- | --- | --- | --- |
-| `tofu/gcp` | `gcp` | `aes_gcm` + GCP KMS (`kosmos-a-tofu-state/google-secrets`) | `just tofu-gcp` (auto-loads `tofu/gcp/tfvars.sops.json`) |
-| `tofu/openbao` | `openbao` | `aes_gcm` + GCP KMS (`kosmos-a-tofu-state/openbao`) | `just tofu-openbao` (auto-loads `tofu/openbao/tfvars.sops.json`, manages OpenBao port-forward + short-lived role token) |
-| `tofu/authentik` | `authentik` | `aes_gcm` + SOPS `pbkdf2` (`tofu/authentik/state-key.sops.yaml`) | `just tofu-authentik` (manages OpenBao port-forward + short-lived `authentik-tofu` token) |
+| Root | Trust Tier | S3 State Key | SOPS Keys | Wrapper | Responsibilities |
+| --- | --- | --- | --- | --- | --- |
+| `tofu/aws-admin` | **Tier 0 (out-of-cluster ONLY)** | `aws-admin/terraform.tfstate` | Yes (`*.sops.json`) | `just tofu-aws-admin` | CloudTrail/alerts, K8s & GitHub OIDC + CloudFront JWKS, KMS keys (`openbao_seal`, `gitops_cosign`), `sebalabs/gitops-manifests` ECR & publisher/Flux roles, `apps.jseba.dev` DNS zone, `openbao`/`etcd` DR backup buckets, static bootstrap Secrets Manager payloads & core ESO roles, Atlantis IRSA roles & IAM permission boundaries. **Never managed in-cluster.** |
+| `tofu/aws` | Tier 1 (workload) | `aws/terraform.tfstate` | None | `just tofu-aws` | Routine app AWS resources: app S3 backup buckets & CNPG backup/restore IRSA roles (`authentik`, `nautobot`, `seaweedfs`, `forgejo`, `woodpecker`), `forgejo-git-backup` write-only role, app ECR repos (`nautobot`, `cluster-autoscaler`), and app ESO roles. Reads Tier-0 OIDC/Secrets metadata via read-only `data` sources. |
+| `tofu/openbao` | Tier 1 (in-cluster) | `openbao/terraform.tfstate` | None | `just tofu-openbao` | OpenBao KV v2 mounts (`kv/`, `oidc/`, `ci/`), Kubernetes auth roles, and least-privilege ACL policies. Defaults to read-only `openbao-tofu` on `plan`/`refresh` and `openbao-tofu-apply` on `apply`. |
+| `tofu/authentik` | Tier 1 (in-cluster) | `authentik/terraform.tfstate` | None | `just tofu-authentik` | Authentik OAuth2 providers, applications, and OIDC client secret publishing to OpenBao `oidc/`. (Users, groups, and roles remain owned by `k8s/apps/authentik/rbac-blueprint.yaml`.) |
+| `tofu/forgejo` | Tier 1 (in-cluster) | `forgejo/terraform.tfstate` | None | `just tofu-forgejo` | Declarative Forgejo CI bot accounts, org teams (`maintainers`, `platform-admins`, `oci-pull`, `oci-push`), repositories, `main` branch protection, and OpenBao `ci/` `_placeholder` scaffolding. |
 
-All three root wrappers share [tofu/lib/tofu-common.sh](lib/tofu-common.sh):
+## Security Invariants
 
-* **In-memory SOPS loading & fail-closed live JWKS check:** `just tofu-gcp` and `just tofu-openbao` decrypt their `tfvars.sops.json` into `TF_VAR_*` without writing plaintext to disk (explicit caller `TF_VAR_*` values still override individual fields). On `plan`, `apply`, and `refresh`, `just tofu-gcp` compares `kubernetes_issuer` and `kubernetes_jwks_json` against the live cluster's `/.well-known/openid-configuration` and `/openid/v1/jwks` endpoints and fails closed on mismatch or unreachable cluster so stale signing keys are never pushed to GCP Workload Identity Federation. After a cluster rebuild, run `just gcp-refresh-jwks` to update `kubernetes_issuer` and `kubernetes_jwks_json` in `tofu/gcp/tfvars.sops.json` (set `GCP_TOFU_SKIP_LIVE_JWKS_CHECK=1` only when intentionally operating offline without cluster access).
-* **Managed loopback port-forwards:** `just tofu-openbao` and `just tofu-authentik` automatically start an ephemeral `kubectl port-forward` on a free `127.0.0.1` port to `openbao/svc/openbao-active:8200` (unless `BAO_ADDR` is explicitly provided), mint and revoke their short-lived Kubernetes auth token, and tear down the port-forward on exit. `just tofu-openbao` defaults to read-only `openbao-tofu` for `plan`/`refresh` and `openbao-tofu-apply` for `apply`/`destroy`/`import` (override with `OPENBAO_TOFU_ROLE=...`). For `just tofu-authentik`, set `AUTHENTIK_TOFU_PORT_FORWARD=1` to also forward `authentik/svc/authentik-server:80` during bootstrap.
+- **Tier-0 / Tier-1 AWS boundary**: `tofu/aws-admin` stays strictly out-of-cluster via local AWS SSO (`sebalabs-admin`) + hardware `age`/YubiKey decryption so neither cluster compromise nor in-cluster Atlantis can mutate KMS root keys, OIDC federation, CloudTrail, GitOps Cosign publishers, DR backup buckets, or SOPS secrets.
+- **Fail-closed live JWKS check (`tofu/aws-admin`)**: `just tofu-aws-admin` decrypts `tofu/aws-admin/tfvars.sops.json` into memory and compares `kubernetes_jwks_json` against the live cluster's `/openid/v1/jwks` before `plan`/`apply`/`refresh`, failing closed on mismatch or unreachable cluster. Run `just aws-refresh-jwks` after any Kubernetes signing key rotation (`AWS_TOFU_SKIP_LIVE_JWKS_CHECK=1` only for intentional offline operations).
+- **Short-lived OpenBao tokens**: `tofu/openbao`, `tofu/authentik`, and `tofu/forgejo` wrappers ([tofu/lib/tofu-common.sh](lib/tofu-common.sh)) mint 10-minute Kubernetes ServiceAccount tokens (`--audience=openbao`), authenticate against `https://openbao.apps.jseba.dev`, and revoke the resulting OpenBao token in an `EXIT` trap.
 
-## Out-of-band bucket bootstrap
+## Out-of-Band State Bucket Bootstrap
 
-Like the `kosmos-a-tofu-state` KMS keyring, the state bucket is provisioned out-of-band so `tofu/gcp` never owns its own backend bucket. Run once (safe to re-run to verify hardening):
+Provisioned once out-of-band so no OpenTofu root owns its own state bucket or KMS state key:
 
 ```bash
-just tofu-bootstrap-state-bucket
+just tofu-bootstrap-aws-state
 ```
 
-Bucket settings:
-
-* Uniform bucket-level access and enforced public access prevention.
-* Object versioning enabled and 7-day soft delete.
-* Lifecycle rule expiring noncurrent versions after 30 days while keeping at least 10 newer versions.
-* **No bucket `retention_policy`**: OpenTofu creates and deletes `default.tflock` on every run; a minimum-age retention policy would block lock release.
-
-## Migrating an existing local state to GCS
-
-Run from the worktree containing the authoritative encrypted `terraform.tfstate` (after pulling the `backend "gcs"` change):
+Verify encrypted remote state objects (never plaintext):
 
 ```bash
-# tofu/gcp
-just tofu-gcp init -migrate-state -lockfile=readonly
-
-# tofu/openbao
-just tofu-openbao init -migrate-state -lockfile=readonly
-
-# tofu/authentik
-just tofu-authentik init -migrate-state -lockfile=readonly
-```
-
-Verify each migrated remote object is client-side encrypted (never plaintext):
-
-```bash
-for prefix in gcp openbao authentik; do
-  gcloud storage cat --project=project-1ddac4e9-eb29-4bf1-b5b \
-    "gs://kosmos-a-tofu-state-194267936710/$prefix/default.tfstate" | \
+for prefix in aws-admin aws openbao authentik forgejo; do
+  aws --profile sebalabs-admin --region us-west-2 s3 cp \
+    "s3://sebalabs-tofu-state-530259686333/$prefix/terraform.tfstate" - | \
     jq -e 'has("encrypted_data") and has("encryption_version") and (has("resources") | not)' >/dev/null
   echo "$prefix: encrypted OK"
 done
 ```
-
-Once verified, archive or securely remove the superseded local `terraform.tfstate` and `terraform.tfstate.backup` files so they cannot drift.

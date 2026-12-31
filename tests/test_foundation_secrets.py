@@ -10,6 +10,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
+TOFU_AWS_ADMIN = ROOT / "tofu/aws-admin"
 TOFU_AWS = ROOT / "tofu/aws"
 
 
@@ -30,8 +31,9 @@ class FoundationSecretsTests(unittest.TestCase):
         for script in (
             ROOT / "tofu/lib/tofu-common.sh",
             ROOT / "tofu/bootstrap-aws-state.sh",
+            TOFU_AWS_ADMIN / "tofu.sh",
+            TOFU_AWS_ADMIN / "encrypt-secret.sh",
             TOFU_AWS / "tofu.sh",
-            TOFU_AWS / "encrypt-secret.sh",
             ROOT / "tofu/openbao/tofu.sh",
             ROOT / "tofu/authentik/tofu.sh",
             ROOT / "k8s/bootstrap/secrets/openbao-backup.sh",
@@ -268,10 +270,10 @@ class FoundationSecretsTests(unittest.TestCase):
     def test_aws_encrypt_secret_helper_validates_inputs_and_encrypts_with_sops(self):
         with tempfile.TemporaryDirectory(dir="/tmp") as tmpdir:
             tmp = Path(tmpdir)
-            stage_aws = tmp / "tofu/aws"
+            stage_aws = tmp / "tofu/aws-admin"
             stage_aws.mkdir(parents=True)
             shutil.copy2(ROOT / ".sops.yaml", tmp / ".sops.yaml")
-            shutil.copy2(TOFU_AWS / "encrypt-secret.sh", stage_aws / "encrypt-secret.sh")
+            shutil.copy2(TOFU_AWS_ADMIN / "encrypt-secret.sh", stage_aws / "encrypt-secret.sh")
             helper = stage_aws / "encrypt-secret.sh"
 
             env = dict(os.environ, SKIP_DECRYPT_VERIFY="1", TMPDIR="/tmp")
@@ -358,7 +360,7 @@ class FoundationSecretsTests(unittest.TestCase):
         self.assertGreaterEqual(len(expected_recipients), 3)
 
         for filename, expected_keys in expected.items():
-            path = TOFU_AWS / filename
+            path = TOFU_AWS_ADMIN / filename
             self.assertTrue(path.is_file(), f"missing SOPS secret file: {path}")
             data = json.loads(path.read_text(encoding="utf-8"))
             keys = sorted(k for k in data if k != "sops")

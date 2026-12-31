@@ -15,6 +15,7 @@ class TofuWrapperTests(unittest.TestCase):
     def test_wrapper_scripts_parse_cleanly(self):
         for script in (
             ROOT / "tofu/lib/tofu-common.sh",
+            ROOT / "tofu/aws-admin/tofu.sh",
             ROOT / "tofu/aws/tofu.sh",
             ROOT / "tofu/openbao/tofu.sh",
             ROOT / "tofu/authentik/tofu.sh",
@@ -30,7 +31,7 @@ class TofuWrapperTests(unittest.TestCase):
             self.assertEqual(res.returncode, 0, f"{script.relative_to(ROOT)}: {res.stderr}")
 
     def test_openbao_and_authentik_use_shared_aws_kms_state_encryption(self):
-        for root_name in ("openbao", "authentik", "forgejo"):
+        for root_name in ("aws", "openbao", "authentik", "forgejo"):
             enc_text = (ROOT / f"tofu/{root_name}/encryption.tf").read_text(encoding="utf-8")
             self.assertIn('key_provider "aws_kms" "state"', enc_text)
             self.assertIn("enforced = true", enc_text)

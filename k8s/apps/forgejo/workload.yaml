@@ -175,7 +175,7 @@ spec:
   template:
     metadata:
       annotations:
-        forgejo.sebalabs.internal/config-revision: "4"
+        forgejo.sebalabs.internal/config-revision: "5"
       labels:
         app.kubernetes.io/name: forgejo
         app.kubernetes.io/component: server
@@ -249,7 +249,7 @@ spec:
 
               # Idempotently configure declarative Authentik OIDC provider with scoped
               # admin group (forgejo-admins), required access group (forgejo-users), and
-              # org-team synchronization (forgejo-sebalabs-owners -> sebalabs/Owners).
+              # org-team synchronization (Owners, maintainers, platform-admins).
               auth_id=$(/usr/local/bin/forgejo admin auth list --config /var/lib/gitea/custom/conf/app.ini | awk 'NR>1 && $2 == "authentik" {print $1; exit}')
               if [ -n "$auth_id" ]; then
                 /usr/local/bin/forgejo admin auth update-oauth \
@@ -265,7 +265,7 @@ spec:
                   --required-claim-name groups \
                   --required-claim-value forgejo-users \
                   --admin-group "forgejo-admins" \
-                  --group-team-map '{"forgejo-sebalabs-owners":{"sebalabs":["Owners"]}}' \
+                  --group-team-map '{"forgejo-sebalabs-owners":{"sebalabs":["Owners"]},"forgejo-sebalabs-maintainers":{"sebalabs":["maintainers"]},"platform-admins":{"sebalabs":["platform-admins"]}}' \
                   --group-team-map-removal
               else
                 /usr/local/bin/forgejo admin auth add-oauth \
@@ -280,7 +280,7 @@ spec:
                   --required-claim-name groups \
                   --required-claim-value forgejo-users \
                   --admin-group "forgejo-admins" \
-                  --group-team-map '{"forgejo-sebalabs-owners":{"sebalabs":["Owners"]}}' \
+                  --group-team-map '{"forgejo-sebalabs-owners":{"sebalabs":["Owners"]},"forgejo-sebalabs-maintainers":{"sebalabs":["maintainers"]},"platform-admins":{"sebalabs":["platform-admins"]}}' \
                   --group-team-map-removal
               fi
           env:

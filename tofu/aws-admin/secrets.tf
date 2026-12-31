@@ -1,3 +1,6 @@
+# Tier-0 static bootstrap Secrets Manager secrets (encrypted via SOPS in
+# tofu/aws-admin/*.sops.json) and core cluster ESO roles. Workload ESO roles
+# live in Tier-1 tofu/aws/eso.tf so no in-cluster Atlantis pod requires SOPS keys.
 locals {
   secrets_catalog = {
     linstor_controller_internal_tls = {
@@ -77,24 +80,6 @@ locals {
       subject   = local.k8s_subjects.argocd_eso
       secrets   = ["argocd_repo_github_app"]
     }
-    authentik = {
-      role_name = "sebalabs-k8s-eso-authentik"
-      subject   = local.k8s_subjects.authentik_eso
-      secrets   = ["authentik_signing_key"]
-    }
-    nautobot = {
-      role_name = "sebalabs-k8s-eso-nautobot"
-      subject   = local.k8s_subjects.nautobot_eso
-      secrets = [
-        "nautobot_secret_key",
-        "nautobot_oidc",
-      ]
-    }
-    cluster_autoscaler = {
-      role_name = "sebalabs-k8s-eso-cluster-autoscaler"
-      subject   = local.k8s_subjects.cluster_autoscaler_eso
-      secrets   = []
-    }
   }
 }
 
@@ -110,7 +95,7 @@ resource "aws_secretsmanager_secret" "this" {
   }
 }
 
-# Write-only secret versions: payloads are decrypted in memory by tofu/aws/tofu.sh
+# Write-only secret versions: payloads are decrypted in memory by tofu/aws-admin/tofu.sh
 # and never persisted in OpenTofu state or plan artifacts.
 resource "aws_secretsmanager_secret_version" "managed" {
   for_each = local.managed_secret_files

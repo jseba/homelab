@@ -75,6 +75,20 @@ data:
         attrs:
           is_superuser: false
 
+      - id: forgejo-sebalabs-maintainers-group
+        model: authentik_core.group
+        identifiers:
+          name: forgejo-sebalabs-maintainers
+        attrs:
+          is_superuser: false
+
+      - id: platform-admins-group
+        model: authentik_core.group
+        identifiers:
+          name: platform-admins
+        attrs:
+          is_superuser: false
+
       - id: grafana-viewers-group
         model: authentik_core.group
         identifiers:
@@ -110,12 +124,15 @@ data:
           groups:
             - !KeyOf forgejo-users-group
             - !KeyOf forgejo-admins-group
+            - !KeyOf forgejo-sebalabs-owners-group
+            - !KeyOf platform-admins-group
             - !KeyOf grafana-viewers-group
             - !KeyOf grafana-admins-group
             - !KeyOf k8s-admins-group
 
       # Reconcile low-privilege daily-driver memberships on josh once that user exists:
-      # zero Authentik admin roles, zero Forgejo/Woodpecker/Grafana/K8s admin groups.
+      # zero Authentik admin roles, zero Forgejo/Woodpecker/Grafana/K8s admin groups,
+      # and non-owner repo write access (sebalabs/maintainers) so CODEOWNERS is enforced.
       - model: authentik_core.user
         conditions:
           - !Condition [AND, !Find [authentik_core.user, [username, josh]]]
@@ -125,7 +142,7 @@ data:
           roles: []
           groups:
             - !KeyOf forgejo-users-group
-            - !KeyOf forgejo-sebalabs-owners-group
+            - !KeyOf forgejo-sebalabs-maintainers-group
             - !KeyOf grafana-viewers-group
 
       # Retire superseded pilot role and LAB-14 fixtures (idempotent no-ops on a fresh DB).

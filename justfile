@@ -28,17 +28,21 @@ ansible-galaxy *args:
 tofu-bootstrap-aws-state:
     @bash tofu/bootstrap-aws-state.sh
 
-# Manage AWS foundation and write-only secrets with OpenTofu.
+# Manage Tier-0 AWS foundation, OIDC, KMS, CloudTrail, and write-only secrets out-of-cluster.
+tofu-aws-admin *args:
+    @bash tofu/aws-admin/tofu.sh "$@"
+
+# Manage Tier-1 AWS workload resources (app backups, ECR, ESO roles) with OpenTofu.
 tofu-aws *args:
     @bash tofu/aws/tofu.sh "$@"
 
-# Encrypt or rotate a foundation secret payload into tofu/aws/*.sops.json.
+# Encrypt or rotate a Tier-0 foundation secret payload into tofu/aws-admin/*.sops.json.
 aws-encrypt-secret *args:
-    @bash tofu/aws/encrypt-secret.sh "$@"
+    @bash tofu/aws-admin/encrypt-secret.sh "$@"
 
-# Refresh kubernetes_jwks_json in tofu/aws/tfvars.sops.json from the live cluster.
+# Refresh kubernetes_jwks_json in tofu/aws-admin/tfvars.sops.json from the live cluster.
 aws-refresh-jwks context="k8s-admin":
-    @bash tofu/aws/encrypt-secret.sh refresh-jwks "$@"
+    @bash tofu/aws-admin/encrypt-secret.sh refresh-jwks "$@"
 
 # Manage Authentik configuration with OpenTofu.
 tofu-authentik *args:

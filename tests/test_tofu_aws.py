@@ -1,4 +1,4 @@
-"""Offline unit tests for the AWS foundation OpenTofu root (tofu/aws) and wrappers."""
+"""Offline unit tests for Tier-0 tofu/aws-admin and Tier-1 tofu/aws OpenTofu roots and wrappers."""
 from pathlib import Path
 import json
 import os
@@ -10,6 +10,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
+TOFU_AWS_ADMIN = ROOT / "tofu/aws-admin"
 TOFU_AWS = ROOT / "tofu/aws"
 
 
@@ -17,8 +18,9 @@ class TofuAwsTests(unittest.TestCase):
     def test_scripts_parse_cleanly(self):
         for script in (
             ROOT / "tofu/bootstrap-aws-state.sh",
+            TOFU_AWS_ADMIN / "tofu.sh",
+            TOFU_AWS_ADMIN / "encrypt-secret.sh",
             TOFU_AWS / "tofu.sh",
-            TOFU_AWS / "encrypt-secret.sh",
         ):
             res = subprocess.run(
                 ["bash", "-n", str(script)],
@@ -30,17 +32,23 @@ class TofuAwsTests(unittest.TestCase):
             self.assertEqual(res.returncode, 0, f"{script.relative_to(ROOT)}: {res.stderr}")
 
     def test_hcl_formatting_clean(self):
-        res = subprocess.run(
-            ["tofu", f"-chdir={TOFU_AWS}", "fmt", "-check", "-recursive"],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-        self.assertEqual(res.returncode, 0, f"unformatted HCL:\n{res.stdout}\n{res.stderr}")
+        for root_dir in (TOFU_AWS_ADMIN, TOFU_AWS):
+            res = subprocess.run(
+                ["tofu", f"-chdir={root_dir}", "fmt", "-check", "-recursive"],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(res.returncode, 0, f"unformatted HCL in {root_dir}:\n{res.stdout}\n{res.stderr}")
 
     def test_structured_sebalabs_naming_no_pet_names(self):
-        for path in sorted(TOFU_AWS.glob("*")) + [ROOT / "tofu/bootstrap-aws-state.sh"]:
+        paths = (
+            sorted(TOFU_AWS_ADMIN.glob("*"))
+            + sorted(TOFU_AWS.glob("*"))
+            + [ROOT / "tofu/bootstrap-aws-state.sh"]
+        )
+        for path in paths:
             if path.is_dir() or path.name.endswith(".sops.json") or path.name == ".terraform.lock.hcl":
                 continue
             text = path.read_text(encoding="utf-8")
@@ -51,23 +59,51 @@ class TofuAwsTests(unittest.TestCase):
             )
 
     def test_state_backend_and_client_side_kms_encryption(self):
-        versions = (TOFU_AWS / "versions.tf").read_text(encoding="utf-8")
-        self.assertIn('backend "s3"', versions)
-        self.assertIn('bucket       = "sebalabs-tofu-state-530259686333"', versions)
-        self.assertIn("use_lockfile = true", versions)
-        self.assertIn("encrypt      = true", versions)
-        self.assertIn('alias               = "us_east_1"', versions)
+        for root_dir, expected_key, expect_us_east_1 in (
+            (TOFU_AWS_ADMIN, "aws-admin/terraform.tfstate", True),
+            (TOFU_AWS, "aws/terraform.tfstate", False),
+        ):
+            versions = (root_dir / "versions.tf").read_text(encoding="utf-8")
+            self.assertIn('backend "s3"', versions)
+            self.assertIn('bucket       = "sebalabs-tofu-state-530259686333"', versions)
+            self.assertIn(f'key          = "{expected_key}"', versions)
+            self.assertIn("use_lockfile = true", versions)
+            self.assertIn("encrypt      = true", versions)
+            if expect_us_east_1:
+                self.assertIn('alias               = "us_east_1"', versions)
+            else:
+                self.assertNotIn('alias               = "us_east_1"', versions)
 
-        encryption = (TOFU_AWS / "encryption.tf").read_text(encoding="utf-8")
-        self.assertIn('key_provider "aws_kms" "state"', encryption)
-        self.assertIn('method "aes_gcm" "state"', encryption)
-        self.assertEqual(encryption.count("enforced = true"), 2)
+            encryption = (root_dir / "encryption.tf").read_text(encoding="utf-8")
+            self.assertIn('key_provider "aws_kms" "state"', encryption)
+            self.assertIn('method "aes_gcm" "state"', encryption)
+            self.assertEqual(encryption.count("enforced = true"), 2)
+
+    def test_tier1_aws_root_has_zero_sops_or_tier0_resources(self):
+        self.assertEqual(list(TOFU_AWS.glob("*.sops.*")), [])
+        self.assertFalse((TOFU_AWS / "encrypt-secret.sh").exists())
+        tier1_hcl = "\n".join(p.read_text(encoding="utf-8") for p in sorted(TOFU_AWS.glob("*.tf")))
+        for forbidden in (
+            'resource "aws_kms_key"',
+            'resource "aws_cloudtrail"',
+            'resource "aws_iam_openid_connect_provider"',
+            'resource "aws_route53_zone"',
+            'resource "aws_secretsmanager_secret"',
+            'resource "aws_secretsmanager_secret_version"',
+            "gitops_manifests",
+            "sebalabs-k8s-openbao-backups",
+            "sebalabs-k8s-etcd-backups",
+        ):
+            self.assertNotIn(forbidden, tier1_hcl, f"Tier-0 resource leaked into tofu/aws: {forbidden}")
+        tier1_sh = (TOFU_AWS / "tofu.sh").read_text(encoding="utf-8")
+        self.assertNotIn("sops", tier1_sh)
+        self.assertNotIn("kubectl", tier1_sh)
 
     def test_write_only_ephemeral_secrets_and_oidc_oac_hardening(self):
-        variables = (TOFU_AWS / "variables.tf").read_text(encoding="utf-8")
-        secrets = (TOFU_AWS / "secrets.tf").read_text(encoding="utf-8")
-        oidc = (TOFU_AWS / "oidc.tf").read_text(encoding="utf-8")
-        audit = (TOFU_AWS / "audit.tf").read_text(encoding="utf-8")
+        variables = (TOFU_AWS_ADMIN / "variables.tf").read_text(encoding="utf-8")
+        secrets = (TOFU_AWS_ADMIN / "secrets.tf").read_text(encoding="utf-8")
+        oidc = (TOFU_AWS_ADMIN / "oidc.tf").read_text(encoding="utf-8")
+        audit = (TOFU_AWS_ADMIN / "audit.tf").read_text(encoding="utf-8")
 
         self.assertGreaterEqual(variables.count("ephemeral   = true"), 7)
         self.assertIn("secret_string_wo", secrets)
@@ -87,14 +123,14 @@ class TofuAwsTests(unittest.TestCase):
     def test_tofu_aws_wrapper_fail_closed_jwks_and_secret_loading(self):
         with tempfile.TemporaryDirectory(dir="/tmp") as tmpdir:
             tmp = Path(tmpdir)
-            mod_dir = tmp / "tofu/aws"
+            mod_dir = tmp / "tofu/aws-admin"
             lib_dir = tmp / "tofu/lib"
             bin_dir = tmp / "bin"
             mod_dir.mkdir(parents=True)
             lib_dir.mkdir(parents=True)
             bin_dir.mkdir()
             shutil.copy2(ROOT / "tofu/lib/tofu-common.sh", lib_dir / "tofu-common.sh")
-            shutil.copy2(TOFU_AWS / "tofu.sh", mod_dir / "tofu.sh")
+            shutil.copy2(TOFU_AWS_ADMIN / "tofu.sh", mod_dir / "tofu.sh")
 
             old_jwks = json.dumps({"keys": [{"kty": "RSA", "kid": "old-kid", "n": "aaa", "e": "AQAB"}]})
             new_jwks = json.dumps({"keys": [{"e": "AQAB", "n": "bbb", "kid": "new-kid", "kty": "RSA"}]})
@@ -195,12 +231,12 @@ esac
     def test_aws_refresh_jwks_is_idempotent_and_encrypts_for_all_recipients(self):
         with tempfile.TemporaryDirectory(dir="/tmp") as tmpdir:
             tmp = Path(tmpdir)
-            stage_aws = tmp / "tofu/aws"
+            stage_aws = tmp / "tofu/aws-admin"
             bin_dir = tmp / "bin"
             stage_aws.mkdir(parents=True)
             bin_dir.mkdir()
             shutil.copy2(ROOT / ".sops.yaml", tmp / ".sops.yaml")
-            shutil.copy2(TOFU_AWS / "encrypt-secret.sh", stage_aws / "encrypt-secret.sh")
+            shutil.copy2(TOFU_AWS_ADMIN / "encrypt-secret.sh", stage_aws / "encrypt-secret.sh")
 
             old_jwks = json.dumps({"keys": [{"kty": "RSA", "kid": "old-kid", "n": "aaa", "e": "AQAB"}]})
             new_jwks = json.dumps({"keys": [{"kty": "RSA", "kid": "new-kid", "n": "bbb", "e": "AQAB"}]})

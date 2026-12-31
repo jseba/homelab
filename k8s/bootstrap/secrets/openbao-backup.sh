@@ -26,7 +26,7 @@ done
   echo 'A verified OpenBao 2.7.3 CLI is required' >&2; exit 1;
 }
 [[ -d "$icloud" ]] || { echo "iCloud backup folder missing: $icloud" >&2; exit 1; }
-for rootdir in tofu/aws tofu/openbao; do
+for rootdir in tofu/aws-admin tofu/aws tofu/openbao; do
   [[ -f "$rootdir/.terraform.lock.hcl" ]] || {
     echo "Missing lockfile in $rootdir" >&2; exit 1;
   }
@@ -68,7 +68,7 @@ trap 'exit 1' HUP INT TERM
 for kind in snap config; do
   [[ ! -e "$icloud/$base.$kind.sops.json" ]] || { echo 'Backup timestamp already exists locally' >&2; exit 1; }
 done
-for rootdir in tofu/aws tofu/openbao tofu/authentik; do
+for rootdir in tofu/aws-admin tofu/aws tofu/openbao tofu/authentik tofu/forgejo; do
   prefix="${rootdir#tofu/}"
   mkdir -p "$work/state/$rootdir"
   aws --profile "$aws_profile" --region "$aws_region" s3api get-object \
@@ -108,16 +108,18 @@ paths=(
   k8s/bootstrap/workload-endpoints/https/route53-policy.yaml
   k8s/bootstrap/workload-endpoints/https/acme-accounts.yaml
   k8s/bootstrap/workload-endpoints/https/issuers.yaml
+  tofu/aws-admin/*.tf tofu/aws-admin/.terraform.lock.hcl
   tofu/aws/*.tf tofu/aws/.terraform.lock.hcl
   tofu/openbao/*.tf tofu/openbao/.terraform.lock.hcl
   tofu/authentik/*.tf tofu/authentik/.terraform.lock.hcl
+  tofu/forgejo/*.tf tofu/forgejo/.terraform.lock.hcl
 )
 for path in "${paths[@]}"; do
   [[ -f "$path" && ! -L "$path" ]] || { echo "Missing or symlinked input: $path" >&2; exit 1; }
   mkdir -p "$work/config/$(dirname "$path")"
   cp "$path" "$work/config/$path"
 done
-for rootdir in tofu/aws tofu/openbao tofu/authentik; do
+for rootdir in tofu/aws-admin tofu/aws tofu/openbao tofu/authentik tofu/forgejo; do
   mkdir -p "$work/config/$rootdir"
   cp "$work/state/$rootdir/terraform.tfstate" "$work/config/$rootdir/terraform.tfstate"
 done

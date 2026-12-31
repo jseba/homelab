@@ -7,6 +7,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
+TOFU_AWS_ADMIN = ROOT / "tofu/aws-admin"
 TOFU_AWS = ROOT / "tofu/aws"
 TOFU_OPENBAO = ROOT / "tofu/openbao"
 TOFU_AUTHENTIK = ROOT / "tofu/authentik"
@@ -27,7 +28,11 @@ def yq_docs(path: Path) -> list[dict]:
 
 class GitForgeFoundationsTests(unittest.TestCase):
     def test_aws_oidc_registers_all_forgejo_woodpecker_and_publisher_subjects(self):
-        oidc_tf = (TOFU_AWS / "oidc.tf").read_text(encoding="utf-8")
+        subjects_tf = (
+            (TOFU_AWS_ADMIN / "oidc.tf").read_text(encoding="utf-8")
+            + "\n"
+            + (TOFU_AWS / "data.tf").read_text(encoding="utf-8")
+        )
         expected_subjects = {
             "forgejo_backup": "system:serviceaccount:forgejo:forgejo-db",
             "forgejo_restore": "system:serviceaccount:forgejo-restore:forgejo-db-restore",
@@ -38,7 +43,7 @@ class GitForgeFoundationsTests(unittest.TestCase):
         }
         for key, subject in expected_subjects.items():
             self.assertRegex(
-                oidc_tf,
+                subjects_tf,
                 rf'{re.escape(key)}\s*=\s*"{re.escape(subject)}"',
                 f"missing IRSA subject {key} -> {subject}",
             )
@@ -72,13 +77,13 @@ class GitForgeFoundationsTests(unittest.TestCase):
         self.assertNotIn('"s3:GetObject"', git_policy)
 
     def test_aws_ecr_and_kms_scope_gitops_publisher_exclusively_to_gitops_repo_and_cosign_key(self):
-        kms_tf = (TOFU_AWS / "kms.tf").read_text(encoding="utf-8")
+        kms_tf = (TOFU_AWS_ADMIN / "kms.tf").read_text(encoding="utf-8")
         self.assertIn('resource "aws_kms_key" "gitops_cosign"', kms_tf)
         self.assertIn('key_usage                = "SIGN_VERIFY"', kms_tf)
         self.assertIn('customer_master_key_spec = "ECC_NIST_P256"', kms_tf)
         self.assertIn('name          = "alias/sebalabs-k8s-gitops-cosign"', kms_tf)
 
-        ecr_tf = (TOFU_AWS / "ecr.tf").read_text(encoding="utf-8")
+        ecr_tf = (TOFU_AWS_ADMIN / "ecr.tf").read_text(encoding="utf-8")
         self.assertIn('name               = "sebalabs-k8s-gitops-publisher"', ecr_tf)
         self.assertIn("local.k8s_subjects.gitops_publisher", ecr_tf)
         self.assertIn('resource "aws_iam_role_policy" "k8s_gitops_cosign"', ecr_tf)
@@ -91,7 +96,11 @@ class GitForgeFoundationsTests(unittest.TestCase):
         for forbidden in ("secretsmanager", "s3:", "nautobot", "cluster_autoscaler"):
             self.assertNotIn(forbidden, k8s_pub_section)
 
-        outputs_tf = (TOFU_AWS / "outputs.tf").read_text(encoding="utf-8")
+        outputs_tf = (
+            (TOFU_AWS_ADMIN / "outputs.tf").read_text(encoding="utf-8")
+            + "\n"
+            + (TOFU_AWS / "outputs.tf").read_text(encoding="utf-8")
+        )
         for expected_output in (
             'output "gitops_cosign_kms_key_id"',
             'output "gitops_cosign_kms_key_arn"',

@@ -117,6 +117,8 @@ class AuthentikReprovisioningBoundaryTests(unittest.TestCase):
                 "forgejo-users",
                 "forgejo-admins",
                 "forgejo-sebalabs-owners",
+                "forgejo-sebalabs-maintainers",
+                "platform-admins",
                 "grafana-viewers",
                 "grafana-admins",
                 "k8s-admins",
@@ -138,6 +140,8 @@ class AuthentikReprovisioningBoundaryTests(unittest.TestCase):
             [
                 "forgejo-users-group",
                 "forgejo-admins-group",
+                "forgejo-sebalabs-owners-group",
+                "platform-admins-group",
                 "grafana-viewers-group",
                 "grafana-admins-group",
                 "k8s-admins-group",
@@ -164,7 +168,7 @@ class AuthentikReprovisioningBoundaryTests(unittest.TestCase):
             josh_entry["attrs"]["groups"],
             [
                 "forgejo-users-group",
-                "forgejo-sebalabs-owners-group",
+                "forgejo-sebalabs-maintainers-group",
                 "grafana-viewers-group",
             ],
         )

@@ -11,7 +11,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 FLUX_DIR = ROOT / "k8s/bootstrap/flux-system"
 ARGOCD_DIR = ROOT / "k8s/bootstrap/argocd"
-TOFU_AWS = ROOT / "tofu/aws"
+TOFU_AWS_ADMIN = ROOT / "tofu/aws-admin"
 
 EXPECTED_OCI_URL = (
     "oci://530259686333.dkr.ecr.us-west-2.amazonaws.com/"
@@ -50,13 +50,13 @@ def yq_docs(path: Path) -> list[dict]:
 
 class FluxBootstrapDagAndBoundaryTests(unittest.TestCase):
     def test_tofu_aws_federates_flux_source_controller_readonly_on_gitops_manifests(self):
-        oidc_text = (TOFU_AWS / "oidc.tf").read_text(encoding="utf-8")
+        oidc_text = (TOFU_AWS_ADMIN / "oidc.tf").read_text(encoding="utf-8")
         self.assertIn(
             'flux_source_controller = "system:serviceaccount:flux-system:source-controller"',
             oidc_text,
         )
 
-        ecr_text = (TOFU_AWS / "ecr.tf").read_text(encoding="utf-8")
+        ecr_text = (TOFU_AWS_ADMIN / "ecr.tf").read_text(encoding="utf-8")
         self.assertIn('name               = "sebalabs-k8s-flux-source-controller"', ecr_text)
         self.assertIn("local.k8s_subjects.flux_source_controller", ecr_text)
         self.assertIn('"ecr:BatchGetImage"', ecr_text)

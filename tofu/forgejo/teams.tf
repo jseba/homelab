@@ -5,9 +5,43 @@ data "forgejo_organization" "sebalabs" {
   name = "sebalabs"
 }
 
-# Least-privilege OCI package teams for Woodpecker CI.
-# Do NOT manage sebalabs/Owners here: Owners membership is reconciled declaratively
-# by Authentik OIDC (--group-team-map + --group-team-map-removal).
+# Least-privilege organization teams for sebalabs.
+# Do NOT manage sebalabs/Owners here, and do NOT manage memberships of Owners,
+# maintainers, or platform-admins via forgejo_team_member: those memberships are
+# reconciled exclusively by Authentik OIDC (--group-team-map + --group-team-map-removal).
+resource "forgejo_team" "maintainers" {
+  organization              = data.forgejo_organization.sebalabs.name
+  name                      = "maintainers"
+  description               = "Non-admin daily repository maintainers (membership synced from Authentik)"
+  permission                = "read"
+  includes_all_repositories = true
+  can_create_org_repo       = false
+
+  units_map = {
+    "repo.code"     = "write"
+    "repo.issues"   = "write"
+    "repo.pulls"    = "write"
+    "repo.releases" = "write"
+    "repo.packages" = "read"
+  }
+}
+
+resource "forgejo_team" "platform_admins" {
+  organization              = data.forgejo_organization.sebalabs.name
+  name                      = "platform-admins"
+  description               = "CODEOWNERS and Atlantis approval team (membership synced from Authentik)"
+  permission                = "read"
+  includes_all_repositories = true
+  can_create_org_repo       = false
+
+  units_map = {
+    "repo.code"     = "read"
+    "repo.issues"   = "write"
+    "repo.pulls"    = "write"
+    "repo.packages" = "read"
+  }
+}
+
 resource "forgejo_team" "oci_pull" {
   organization              = data.forgejo_organization.sebalabs.name
   name                      = "oci-pull"

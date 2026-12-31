@@ -25,16 +25,18 @@ def yq_doc(path: Path) -> dict:
 
 
 class WoodpeckerPipelineTests(unittest.TestCase):
-    def test_all_eight_modular_pipelines_exist_and_pin_digests(self):
+    def test_all_ten_modular_pipelines_exist_and_pin_digests(self):
         expected = {
             "k8s-validate.yaml",
             "infra-validate.yaml",
             "idrac-externalgrpc.yaml",
             "woodpecker-openbao-bridge.yaml",
             "toolchain-validate.yaml",
+            "atlantis-image-validate.yaml",
             "publish-gitops-oci.yaml",
             "publish-toolchain-oci.yaml",
             "publish-bridge-oci.yaml",
+            "publish-atlantis-oci.yaml",
         }
         actual = {p.name for p in WOODPECKER_DIR.glob("*.yaml")}
         self.assertEqual(actual, expected)
@@ -94,6 +96,57 @@ class WoodpeckerPipelineTests(unittest.TestCase):
         self.assertIn("apko", tc_val["steps"][1]["image"])
         self.assertIn("build", tc_val["steps"][1]["entrypoint"])
         self.assertNotIn("publish", tc_val["steps"][1]["entrypoint"])
+
+        atl_val = yq_doc(WOODPECKER_DIR / "atlantis-image-validate.yaml")
+        self.assertEqual(atl_val["labels"], {"platform": "linux/amd64", "role": "general"})
+        atl_pr = next(r for r in atl_val["when"] if r.get("event") == "pull_request")
+        self.assertIn("k8s/apps/atlantis/image/**", atl_pr["path"]["include"])
+        self.assertEqual(
+            [s["name"] for s in atl_val["steps"]],
+            ["build-extra-layer", "build-wolfi-base", "verify-build-artifacts"],
+        )
+        self.assertIn("apko", atl_val["steps"][1]["image"])
+        self.assertIn("build", atl_val["steps"][1]["entrypoint"])
+        self.assertNotIn("publish", atl_val["steps"][1]["entrypoint"])
+
+    def test_atlantis_publish_pipeline_is_main_only_and_image_is_rootless(self):
+        pub = yq_doc(WOODPECKER_DIR / "publish-atlantis-oci.yaml")
+        self.assertEqual(pub["labels"], {"platform": "linux/amd64", "role": "registry-publisher"})
+        for rule in pub["when"]:
+            self.assertEqual(rule.get("branch"), "main")
+            self.assertIn(rule.get("event"), ("push", "manual"))
+        self.assertEqual(
+            [s["name"] for s in pub["steps"]],
+            ["build-extra-layer", "build-wolfi-base", "publish-atlantis-oci"],
+        )
+        self.assertIn("apko", pub["steps"][1]["image"])
+        self.assertIn("build", pub["steps"][1]["entrypoint"])
+
+        push_step = pub["steps"][2]
+        self.assertIn("crane:debug@sha256:", push_step["image"])
+        self.assertEqual(push_step["environment"]["IMAGE_REPO"], "git.apps.jseba.dev/sebalabs/atlantis")
+        script = push_step["entrypoint"][-1]
+        self.assertIn('$DOCKER_CONFIG/config.json', script)
+        self.assertIn("/ko-app/crane push .out/base.tar", script)
+        self.assertIn("/ko-app/crane append", script)
+        self.assertIn("/ko-app/crane delete", script)
+        self.assertNotIn("${", script)
+
+        apko = yq_doc(ROOT / "k8s/apps/atlantis/image/apko.yaml")
+        self.assertEqual(apko["accounts"]["run-as"], 1000)
+        self.assertEqual(apko["entrypoint"]["command"], "/usr/local/bin/atlantis")
+        self.assertEqual(apko["environment"]["ATLANTIS_DEFAULT_TF_DISTRIBUTION"], "opentofu")
+        pkgs = set(apko["contents"]["packages"])
+        self.assertTrue({"opentofu-1.11", "opentofu-1.11-compat", "git", "curl", "jq", "bash"}.issubset(pkgs))
+        # Tier-0 tofu/aws-admin stays out-of-cluster; no SOPS/age or kubectl needed in Atlantis image.
+        self.assertFalse(pkgs & {"sops", "age", "kubectl-1.36"})
+
+        extra_script = ROOT / "k8s/apps/atlantis/image/build-extra-layer.sh"
+        res_bash = subprocess.run(["bash", "-n", str(extra_script)], capture_output=True, text=True, timeout=5)
+        self.assertEqual(res_bash.returncode, 0, res_bash.stderr)
+        extra_text = extra_script.read_text(encoding="utf-8")
+        self.assertIn('ATLANTIS_VERSION="v0.50.0"', extra_text)
+        self.assertIn("ATLANTIS_SHA256=", extra_text)
 
     def test_toolchain_publish_pipeline_is_main_only_and_uses_registry_publisher(self):
         pub = yq_doc(WOODPECKER_DIR / "publish-toolchain-oci.yaml")

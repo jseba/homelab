@@ -1,0 +1,73 @@
+# Declarative, rootless (UID/GID 1000) Atlantis runtime image built with
+# Chainguard apko on Wolfi OS (zero Docker daemon, PSA restricted compatible).
+#
+# Bundles OpenTofu 1.11, git (SHA-256 capable), bash, curl, and jq; SHA-256-verified
+# Atlantis v0.50.0 (/usr/local/bin/atlantis) is appended as a deterministic OCI layer
+# by build-extra-layer.sh. Intentionally omits SOPS/age and kubectl because Tier-0
+# tofu/aws-admin stays out-of-cluster (LAB-149).
+contents:
+  repositories:
+    - https://packages.wolfi.dev/os
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+  packages:
+    - wolfi-base
+    - ca-certificates-bundle
+    - bash
+    - coreutils
+    - gawk
+    - grep
+    - sed
+    - curl
+    - jq
+    - git
+    - opentofu-1.11
+    - opentofu-1.11-compat
+
+accounts:
+  groups:
+    - groupname: atlantis
+      gid: 1000
+  users:
+    - username: atlantis
+      uid: 1000
+      gid: 1000
+      homedir: /home/atlantis
+      shell: /bin/bash
+  run-as: 1000
+
+paths:
+  - path: /home/atlantis
+    type: directory
+    uid: 1000
+    gid: 1000
+    permissions: 0o755
+  - path: /atlantis-data
+    type: directory
+    uid: 1000
+    gid: 1000
+    permissions: 0o755
+  - path: /tmp
+    type: directory
+    uid: 0
+    gid: 0
+    permissions: 0o1777
+
+entrypoint:
+  command: /usr/local/bin/atlantis
+
+environment:
+  PATH: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+  HOME: /home/atlantis
+  LANG: C.UTF-8
+  ATLANTIS_DATA_DIR: /atlantis-data
+  ATLANTIS_DEFAULT_TF_DISTRIBUTION: opentofu
+  TF_IN_AUTOMATION: "true"
+
+archs:
+  - amd64
+
+annotations:
+  org.opencontainers.image.title: atlantis
+  org.opencontainers.image.description: Rootless Wolfi Atlantis v0.50.0 + OpenTofu 1.11 runtime for kosmos-a
+  org.opencontainers.image.source: https://git.apps.jseba.dev/sebalabs/homelab

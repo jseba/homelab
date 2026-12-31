@@ -1,0 +1,48 @@
+# Pull-request validation for the rootless Atlantis runtime image.
+# Runs in the general woodpecker-runs pool with ZERO registry push credentials:
+# builds both the SHA-256-verified Atlantis binary layer and the Wolfi OCI base
+# tarball via Chainguard apko without pushing to Forgejo.
+when:
+  - event: pull_request
+    path:
+      include:
+        - "k8s/apps/atlantis/image/**"
+        - ".woodpecker/atlantis-image-validate.yaml"
+        - ".woodpecker/publish-atlantis-oci.yaml"
+  - event: manual
+
+labels:
+  platform: linux/amd64
+  role: general
+
+steps:
+  - name: build-extra-layer
+    image: git.apps.jseba.dev/sebalabs/homelab-ci:v2@sha256:bd29384757031ad21316b0b750ebf13ec439c98aebd6f8fa692dac922c1b7147
+    commands:
+      - set -euo pipefail
+      - mkdir -p .out .apko-cache
+      - bash k8s/apps/atlantis/image/build-extra-layer.sh .out/extra-layer.tar
+
+  - name: build-wolfi-base
+    image: cgr.dev/chainguard/apko@sha256:04091d503307c4218fe57975bf97db540494e9370a554d3df4695423cf1174e9
+    environment:
+      HOME: /tmp
+      SOURCE_DATE_EPOCH: "1767139200"
+    entrypoint:
+      - /usr/bin/apko
+      - build
+      - --sbom=false
+      - --cache-dir=.apko-cache
+      - k8s/apps/atlantis/image/apko.yaml
+      - git.apps.jseba.dev/sebalabs/atlantis:pr-test
+      - .out/base.tar
+
+  - name: verify-build-artifacts
+    image: git.apps.jseba.dev/sebalabs/homelab-ci:v2@sha256:bd29384757031ad21316b0b750ebf13ec439c98aebd6f8fa692dac922c1b7147
+    commands:
+      - set -euo pipefail
+      - test -s .out/base.tar
+      - test -s .out/extra-layer.tar
+      - tar -tf .out/extra-layer.tar | grep -Fxq "usr/local/bin/atlantis"
+      - ls -lh .out/base.tar .out/extra-layer.tar
+      - sha256sum .out/base.tar .out/extra-layer.tar

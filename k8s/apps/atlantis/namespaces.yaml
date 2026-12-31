@@ -4,6 +4,7 @@ metadata:
   name: atlantis
   annotations:
     argocd.argoproj.io/sync-wave: "-2"
+    sebalabs.internal/last-breakglass-drill: "2026-12-31"
   labels:
     app.kubernetes.io/part-of: atlantis
     pod-security.kubernetes.io/enforce: restricted

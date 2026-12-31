@@ -100,3 +100,5 @@ resource "forgejo_team_member" "atlantis_bot" {
   team_id = forgejo_team.atlantis.id
   user    = forgejo_user.atlantis_bot.login
 }
+
+# Managed via Atlantis (atlantis-forgejo, LAB-150).

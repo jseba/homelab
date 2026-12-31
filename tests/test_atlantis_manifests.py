@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -197,20 +198,41 @@ class AtlantisManifestTests(unittest.TestCase):
                 res = subprocess.run(["bash", "-n", str(s)], capture_output=True, text=True, timeout=5)
                 self.assertEqual(res.returncode, 0, f"{s.name}: {res.stderr}")
 
+            # Drift guard: ATLANTIS_PLATFORM_ADMINS default must match Authentik rbac-blueprint.yaml.
+            bp_raw = yq_docs(ROOT / "k8s/apps/authentik/rbac-blueprint.yaml")[0]["data"]["rbac.yaml"]
+            bp_sanitized = re.sub(r"!(?:KeyOf|File|Condition|Find)\s+", "", bp_raw)
+            bp = json.loads(
+                subprocess.run(
+                    ["yq", "-o=json", "."],
+                    input=bp_sanitized,
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                    timeout=5,
+                ).stdout
+            )
+            bp_admins = {
+                e["identifiers"]["username"]
+                for e in bp["entries"]
+                if e.get("model") == "authentik_core.user"
+                and "platform-admins-group" in (e.get("attrs", {}).get("groups") or [])
+            }
+            m = re.search(r'ATLANTIS_PLATFORM_ADMINS:-([^}"]+)', scripts["require-platform-admin.sh"])
+            self.assertIsNotNone(m)
+            gate_admins = {u.strip() for u in m.group(1).split(",") if u.strip()}
+            self.assertEqual(gate_admins, bp_admins)
+
             # Fake curl serving Forgejo API responses based on URL and env toggles.
             (bin_dir / "curl").write_text(
                 """#!/bin/sh
 set -eu
 for last; do :; done
 case "$last" in
-  */orgs/sebalabs/teams*)
-    echo '[{"id": 4, "name": "platform-admins"}, {"id": 5, "name": "maintainers"}]'
-    ;;
-  */teams/4/members*)
-    echo '[{"login": "josh_admin", "active": true, "prohibit_login": false}]'
-    ;;
   */pulls/42/reviews*)
     printf '%s\n' "${FAKE_REVIEWS}"
+    ;;
+  */pulls/42)
+    printf '%s\n' "${FAKE_PR}"
     ;;
   */commits/abc123/status*)
     printf '%s\n' "${FAKE_STATUS}"
@@ -247,6 +269,7 @@ fi
                 "PULL_NUM": "42",
                 "HEAD_COMMIT": "abc123",
                 "PLANFILE": str(tmp / "test.tfplan"),
+                "FAKE_PR": json.dumps({"number": 42, "requested_reviewers_teams": []}),
                 "FAKE_REVIEWS": json.dumps([
                     {
                         "id": 10,
@@ -272,7 +295,7 @@ fi
                 timeout=10,
             )
             self.assertNotEqual(r_josh.returncode, 0)
-            self.assertIn("not an active member of @sebalabs/platform-admins", r_josh.stderr)
+            self.assertIn("not an authorized @sebalabs/platform-admins member", r_josh.stderr)
 
             # 2. josh_admin allowed on plan.
             r_plan = subprocess.run(
@@ -283,6 +306,21 @@ fi
                 timeout=10,
             )
             self.assertEqual(r_plan.returncode, 0, r_plan.stderr)
+
+            # 2b. apply denied while CODEOWNERS platform-admins review request is still pending.
+            r_pending_team = subprocess.run(
+                [str(gate), "apply"],
+                env=dict(
+                    base_env,
+                    USER_NAME="josh_admin",
+                    FAKE_PR=json.dumps({"number": 42, "requested_reviewers_teams": [{"name": "platform-admins"}]}),
+                ),
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertNotEqual(r_pending_team.returncode, 0)
+            self.assertIn("pending @sebalabs/platform-admins CODEOWNERS review request", r_pending_team.stderr)
 
             # 3. apply denied when only non-admin approved or review is stale.
             r_stale = subprocess.run(

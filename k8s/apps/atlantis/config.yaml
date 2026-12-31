@@ -12,10 +12,12 @@ data:
     # every Atlantis plan and apply workflow (cannot be overridden by PRs).
     #
     # Enforces:
-    #   1. Actor (USER_NAME) is an active member of Authentik-synced
-    #      @<org>/platform-admins (for both plan and apply).
-    #   2. For apply: PR has at least one active APPROVED review on HEAD_COMMIT
-    #      from a @<org>/platform-admins member and zero active REQUEST_CHANGES.
+    #   1. Actor (USER_NAME) is in ATLANTIS_PLATFORM_ADMINS (kept in CI-verified
+    #      lockstep with the Authentik `platform-admins` Blueprint group so
+    #      atlantis-bot needs zero Forgejo admin or org-Owner privileges).
+    #   2. For apply: Forgejo CODEOWNERS team review request for `platform-admins`
+    #      is no longer pending, PR has at least one active APPROVED review on
+    #      HEAD_COMMIT from ATLANTIS_PLATFORM_ADMINS, and zero active REQUEST_CHANGES.
     #   3. For apply: all ci/woodpecker/pr/* commit statuses on HEAD_COMMIT are
     #      passing (success) so automerge succeeds atomically after tofu apply.
     set +x
@@ -36,31 +38,22 @@ data:
     head_commit="${HEAD_COMMIT:-}"
     actor="${USER_NAME:-}"
     required_team="${ATLANTIS_REQUIRED_TEAM:-platform-admins}"
+    allowed_admins_csv="${ATLANTIS_PLATFORM_ADMINS:-josh_admin}"
 
     if [[ -z "$token" || -z "$owner" || -z "$repo" || -z "$pull_num" || -z "$head_commit" || -z "$actor" ]]; then
       echo "DENIED: missing required Atlantis VCS context variables." >&2
       exit 1
     fi
 
-    fj_get() {
-      curl -fsS -H "Authorization: token ${token}" "${forgejo_url}/api/v1$1"
-    }
-
-    # 1. Resolve Authentik-synced @<owner>/platform-admins team members.
-    team_id="$(fj_get "/orgs/${owner}/teams?limit=100" | jq -r --arg t "$required_team" '.[] | select(.name == $t) | .id' | head -n 1)"
-    if [[ -z "$team_id" ]]; then
-      echo "DENIED: required Forgejo team @${owner}/${required_team} not found." >&2
-      exit 1
-    fi
-
-    admins_json="$(fj_get "/teams/${team_id}/members?limit=100" | jq -c '[.[] | select(.active == true and (.prohibit_login // false) == false) | .login]')"
+    admins_json="$(printf '%s' "$allowed_admins_csv" | jq -Rc 'split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))')"
     if [[ "$(printf '%s' "$admins_json" | jq 'length')" -eq 0 ]]; then
-      echo "DENIED: @${owner}/${required_team} has no active members." >&2
+      echo "DENIED: ATLANTIS_PLATFORM_ADMINS allowlist is empty." >&2
       exit 1
     fi
 
+    # 1. Verify triggering actor is an authorized platform admin (plan and apply).
     if ! printf '%s' "$admins_json" | jq -e --arg u "$actor" 'index($u) != null' >/dev/null; then
-      echo "DENIED: user '${actor}' is not an active member of @${owner}/${required_team}. Switch to an approved platform admin account to run 'atlantis ${mode}'." >&2
+      echo "DENIED: user '${actor}' is not an authorized @${owner}/${required_team} member. Switch to an approved platform admin account to run 'atlantis ${mode}'." >&2
       exit 1
     fi
 
@@ -69,7 +62,18 @@ data:
       exit 0
     fi
 
-    # 2. Verify active platform-admin APPROVED review on HEAD_COMMIT (and zero active REQUEST_CHANGES).
+    fj_get() {
+      curl -fsS -H "Authorization: token ${token}" "${forgejo_url}/api/v1$1"
+    }
+
+    # 2a. Verify Forgejo CODEOWNERS team review request for @<owner>/platform-admins is cleared.
+    pr_json="$(fj_get "/repos/${owner}/${repo}/pulls/${pull_num}")"
+    if printf '%s' "$pr_json" | jq -e --arg t "$required_team" '(.requested_reviewers_teams // []) | map(.name) | index($t) != null' >/dev/null; then
+      echo "DENIED: PR #${pull_num} still has a pending @${owner}/${required_team} CODEOWNERS review request. Approve the PR as a platform admin before running 'atlantis apply'." >&2
+      exit 1
+    fi
+
+    # 2b. Verify active platform-admin APPROVED review on HEAD_COMMIT (and zero active REQUEST_CHANGES).
     reviews_json="$(fj_get "/repos/${owner}/${repo}/pulls/${pull_num}/reviews?limit=100")"
 
     blocking_reviewers="$(printf '%s' "$reviews_json" | jq -r '

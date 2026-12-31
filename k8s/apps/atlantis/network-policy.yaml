@@ -1,0 +1,135 @@
+# Default-deny ingress and egress for namespace atlantis, paired with strictly
+# scoped per-root CiliumNetworkPolicies:
+#   - Only Forgejo server may reach Atlantis webhook port 4141 (zero public ingress).
+#   - Only atlantis-{openbao,authentik,forgejo} may reach OpenBao :8200 (atlantis-aws excluded).
+#   - Only atlantis-authentik may reach Authentik :9000 via Cilium Gateway Envoy.
+#   - Public HTTPS egress (:443) excludes RFC1918 LAN, Tailscale CGNAT, and link-local CIDRs.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: atlantis-default-deny
+  namespace: atlantis
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress: []
+  egress: []
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: atlantis-common
+  namespace: atlantis
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/part-of: atlantis
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: forgejo
+            app.kubernetes.io/name: forgejo
+            app.kubernetes.io/component: server
+      toPorts:
+        - ports:
+            - port: "4141"
+              protocol: TCP
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+    # Cilium Gateway Envoy evaluates originating-pod egress against both the Envoy
+    # proxy (ingress entity) and the resolved backend pod (forgejo:3000) when
+    # dialing https://git.apps.jseba.dev.
+    - toEntities:
+        - ingress
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: forgejo
+            app.kubernetes.io/name: forgejo
+            app.kubernetes.io/component: server
+      toPorts:
+        - ports:
+            - port: "3000"
+              protocol: TCP
+    # Outbound public HTTPS (:443) for AWS STS/S3/KMS, OpenTofu provider registry,
+    # and Tier-1 AWS APIs (strictly excluding private LAN, Tailscale, and BMC ranges).
+    - toCIDRSet:
+        - cidr: 0.0.0.0/0
+          except:
+            - 10.0.0.0/8
+            - 172.16.0.0/12
+            - 192.168.0.0/16
+            - 100.64.0.0/10
+            - 169.254.0.0/16
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+---
+# OpenBao :8200 egress strictly scoped to openbao, authentik, and forgejo roots
+# (atlantis-aws intentionally has zero OpenBao network egress or SA token).
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: atlantis-openbao-egress
+  namespace: atlantis
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  endpointSelector:
+    matchExpressions:
+      - key: atlantis.sebalabs.internal/root
+        operator: In
+        values:
+          - openbao
+          - authentik
+          - forgejo
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: openbao
+            app.kubernetes.io/instance: openbao
+            component: server
+      toPorts:
+        - ports:
+            - port: "8200"
+              protocol: TCP
+---
+# Authentik backend egress strictly scoped to atlantis-authentik (for Cilium
+# Gateway Envoy backend evaluation when dialing https://sso.jseba-auth.dev).
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: atlantis-authentik-egress
+  namespace: atlantis
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  endpointSelector:
+    matchLabels:
+      atlantis.sebalabs.internal/root: authentik
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: authentik
+            app.kubernetes.io/name: authentik
+            app.kubernetes.io/instance: authentik
+            app.kubernetes.io/component: server
+      toPorts:
+        - ports:
+            - port: "9000"
+              protocol: TCP

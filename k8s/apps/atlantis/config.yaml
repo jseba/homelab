@@ -1,0 +1,322 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: atlantis-scripts
+  namespace: atlantis
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+data:
+  require-platform-admin.sh: |
+    #!/usr/bin/env bash
+    # Server-side locked authorization & CI guard executed as the first step of
+    # every Atlantis plan and apply workflow (cannot be overridden by PRs).
+    #
+    # Enforces:
+    #   1. Actor (USER_NAME) is an active member of Authentik-synced
+    #      @<org>/platform-admins (for both plan and apply).
+    #   2. For apply: PR has at least one active APPROVED review on HEAD_COMMIT
+    #      from a @<org>/platform-admins member and zero active REQUEST_CHANGES.
+    #   3. For apply: all ci/woodpecker/pr/* commit statuses on HEAD_COMMIT are
+    #      passing (success) so automerge succeeds atomically after tofu apply.
+    set +x
+    set -euo pipefail
+
+    mode="${1:?usage: require-platform-admin.sh <plan|apply>}"
+    case "$mode" in
+      plan | apply) ;;
+      *) echo "ERROR: invalid mode: $mode" >&2; exit 1 ;;
+    esac
+
+    forgejo_url="${ATLANTIS_GITEA_BASE_URL:-https://git.apps.jseba.dev}"
+    forgejo_url="${forgejo_url%/}"
+    token="${ATLANTIS_GITEA_TOKEN:-}"
+    owner="${BASE_REPO_OWNER:-}"
+    repo="${BASE_REPO_NAME:-}"
+    pull_num="${PULL_NUM:-}"
+    head_commit="${HEAD_COMMIT:-}"
+    actor="${USER_NAME:-}"
+    required_team="${ATLANTIS_REQUIRED_TEAM:-platform-admins}"
+
+    if [[ -z "$token" || -z "$owner" || -z "$repo" || -z "$pull_num" || -z "$head_commit" || -z "$actor" ]]; then
+      echo "DENIED: missing required Atlantis VCS context variables." >&2
+      exit 1
+    fi
+
+    fj_get() {
+      curl -fsS -H "Authorization: token ${token}" "${forgejo_url}/api/v1$1"
+    }
+
+    # 1. Resolve Authentik-synced @<owner>/platform-admins team members.
+    team_id="$(fj_get "/orgs/${owner}/teams?limit=100" | jq -r --arg t "$required_team" '.[] | select(.name == $t) | .id' | head -n 1)"
+    if [[ -z "$team_id" ]]; then
+      echo "DENIED: required Forgejo team @${owner}/${required_team} not found." >&2
+      exit 1
+    fi
+
+    admins_json="$(fj_get "/teams/${team_id}/members?limit=100" | jq -c '[.[] | select(.active == true and (.prohibit_login // false) == false) | .login]')"
+    if [[ "$(printf '%s' "$admins_json" | jq 'length')" -eq 0 ]]; then
+      echo "DENIED: @${owner}/${required_team} has no active members." >&2
+      exit 1
+    fi
+
+    if ! printf '%s' "$admins_json" | jq -e --arg u "$actor" 'index($u) != null' >/dev/null; then
+      echo "DENIED: user '${actor}' is not an active member of @${owner}/${required_team}. Switch to an approved platform admin account to run 'atlantis ${mode}'." >&2
+      exit 1
+    fi
+
+    if [[ "$mode" == "plan" ]]; then
+      echo "Authorized: '${actor}' verified in @${owner}/${required_team} for plan."
+      exit 0
+    fi
+
+    # 2. Verify active platform-admin APPROVED review on HEAD_COMMIT (and zero active REQUEST_CHANGES).
+    reviews_json="$(fj_get "/repos/${owner}/${repo}/pulls/${pull_num}/reviews?limit=100")"
+
+    blocking_reviewers="$(printf '%s' "$reviews_json" | jq -r '
+      [ .[] | select(.user != null and (.state == "APPROVED" or .state == "REQUEST_CHANGES")) ]
+      | sort_by(.submitted_at, .id)
+      | group_by(.user.login)
+      | map(last)
+      | [ .[] | select(.state == "REQUEST_CHANGES" and (.dismissed // false) == false) | .user.login ]
+      | join(", ")
+    ')"
+    if [[ -n "$blocking_reviewers" ]]; then
+      echo "DENIED: PR #${pull_num} has active REQUEST_CHANGES from: ${blocking_reviewers}." >&2
+      exit 1
+    fi
+
+    approver="$(printf '%s' "$reviews_json" | jq -r --argjson admins "$admins_json" --arg sha "$head_commit" '
+      [ .[] | select(.user != null and (.state == "APPROVED" or .state == "REQUEST_CHANGES")) ]
+      | sort_by(.submitted_at, .id)
+      | group_by(.user.login)
+      | map(last)
+      | [ .[]
+          | select(
+              .state == "APPROVED"
+              and (.dismissed // false) == false
+              and (.stale // false) == false
+              and .commit_id == $sha
+              and (.user.login as $u | $admins | index($u) != null)
+            )
+          | .user.login
+        ]
+      | first // ""
+    ')"
+    if [[ -z "$approver" ]]; then
+      echo "DENIED: PR #${pull_num} requires a current, non-stale APPROVED review on commit ${head_commit} from a member of @${owner}/${required_team}." >&2
+      exit 1
+    fi
+
+    # 3. Pre-apply Woodpecker CI status guard (keeps apply + automerge atomic).
+    status_json="$(fj_get "/repos/${owner}/${repo}/commits/${head_commit}/status")"
+    ci_total="$(printf '%s' "$status_json" | jq '[ (.statuses // [])[] | select(.context | startswith("ci/woodpecker/pr/")) ] | length')"
+    if [[ "$ci_total" -eq 0 ]]; then
+      echo "DENIED: no ci/woodpecker/pr/* commit statuses reported on ${head_commit} yet. Wait for Woodpecker CI to pass before running 'atlantis apply'." >&2
+      exit 1
+    fi
+
+    failing_ci="$(printf '%s' "$status_json" | jq -r '
+      [ (.statuses // [])[]
+        | select((.context | startswith("ci/woodpecker/pr/")) and .status != "success")
+        | "\(.context)=\(.status)"
+      ] | join(", ")
+    ')"
+    if [[ -n "$failing_ci" ]]; then
+      echo "DENIED: Woodpecker CI checks are not all passing on ${head_commit}: ${failing_ci}. Wait for CI to turn green before running 'atlantis apply'." >&2
+      exit 1
+    fi
+
+    echo "Authorized: actor='${actor}', approver='${approver}' (@${owner}/${required_team}), Woodpecker CI checks passed (${ci_total})."
+
+  run-tofu.sh: |
+    #!/usr/bin/env bash
+    # Server-side locked OpenTofu execution wrapper for isolated Atlantis pods.
+    # Scrubs Atlantis VCS credentials before invoking OpenBao or OpenTofu,
+    # mints short-lived per-root OpenBao tokens where required, and revokes them
+    # unconditionally in an EXIT trap.
+    set +x
+    set -euo pipefail
+    umask 077
+
+    root="${1:?usage: run-tofu.sh <aws|openbao|authentik|forgejo> <plan|apply>}"
+    mode="${2:?usage: run-tofu.sh <aws|openbao|authentik|forgejo> <plan|apply>}"
+
+    # Never expose Atlantis's Forgejo PAT or webhook secret to OpenTofu or providers.
+    unset ATLANTIS_GITEA_TOKEN ATLANTIS_GITEA_WEBHOOK_SECRET
+
+    workdir="$(mktemp -d "${TMPDIR:-/tmp}/atlantis-tofu.XXXXXXXXXX")"
+    bao_addr="${OPENBAO_ADDR:-https://openbao.apps.jseba.dev:8200}"
+    bao_token=""
+
+    cleanup() {
+      local rc=$?
+      trap - EXIT
+      if [[ -n "$bao_token" ]]; then
+        curl -fsS -X POST -H "X-Vault-Token: ${bao_token}" \
+          "${bao_addr}/v1/auth/token/revoke-self" >/dev/null 2>&1 || true
+      fi
+      unset bao_token VAULT_TOKEN TF_VAR_authentik_token TF_VAR_forgejo_api_token
+      rm -rf -- "$workdir"
+      exit "$rc"
+    }
+    trap cleanup EXIT
+
+    bao_login() {
+      local role="$1"
+      local jwt_file="/var/run/secrets/openbao/token"
+      if [[ ! -r "$jwt_file" ]]; then
+        echo "ERROR: projected OpenBao ServiceAccount token missing at ${jwt_file}" >&2
+        exit 1
+      fi
+      jq -n --arg role "$role" --rawfile jwt "$jwt_file" '{role: $role, jwt: $jwt}' > "${workdir}/login.json"
+      bao_token="$(curl -fsS -X POST --data-binary @"${workdir}/login.json" \
+        "${bao_addr}/v1/auth/kubernetes/login" | jq -er '.auth.client_token | select(type == "string" and length > 0)')"
+      export VAULT_ADDR="$bao_addr"
+      export VAULT_TOKEN="$bao_token"
+    }
+
+    bao_read_token() {
+      local kv_path="$1"
+      curl -fsS -H "X-Vault-Token: ${bao_token}" \
+        "${bao_addr}/v1/kv/data/${kv_path}" | jq -er '.data.data.token | select(type == "string" and length > 0)'
+    }
+
+    case "$root" in
+      aws)
+        # Zero OpenBao access; authenticates strictly via projected AWS IRSA.
+        ;;
+      openbao)
+        if [[ "$mode" == "plan" ]]; then
+          bao_login "atlantis-openbao-plan"
+        else
+          bao_login "atlantis-openbao-apply"
+        fi
+        ;;
+      authentik)
+        bao_login "atlantis-authentik"
+        TF_VAR_authentik_token="$(bao_read_token "services/authentik/tofu")"
+        export TF_VAR_authentik_token
+        ;;
+      forgejo)
+        bao_login "atlantis-forgejo"
+        TF_VAR_forgejo_api_token="$(bao_read_token "services/forgejo/tofu")"
+        export TF_VAR_forgejo_api_token
+        ;;
+      *)
+        echo "ERROR: unknown Atlantis root: ${root}" >&2
+        exit 1
+        ;;
+    esac
+
+    case "$mode" in
+      plan)
+        if ! tofu init -input=false -no-color >"${workdir}/init.log" 2>&1; then
+          cat "${workdir}/init.log" >&2
+          exit 1
+        fi
+        tofu plan -input=false -refresh -no-color -out="${PLANFILE}"
+        ;;
+      apply)
+        if [[ ! -f "${PLANFILE}" ]]; then
+          echo "ERROR: saved planfile not found at ${PLANFILE}; run 'atlantis plan' first." >&2
+          exit 1
+        fi
+        tofu apply -input=false -no-color "${PLANFILE}"
+        ;;
+      *)
+        echo "ERROR: invalid mode: ${mode}" >&2
+        exit 1
+        ;;
+    esac
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: atlantis-repos
+  namespace: atlantis
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+data:
+  repos-aws.yaml: |
+    repos:
+      - id: git.apps.jseba.dev/sebalabs/homelab
+        branch: /^main$/
+        repo_config_file: tofu/aws/atlantis.yaml
+        allow_custom_workflows: false
+        allowed_overrides: []
+        apply_requirements: [approved, mergeable, undiverged]
+        delete_source_branch_on_merge: true
+        workflow: aws
+    workflows:
+      aws:
+        plan:
+          steps:
+            - run: /etc/atlantis/scripts/require-platform-admin.sh plan
+            - run: /etc/atlantis/scripts/run-tofu.sh aws plan
+        apply:
+          steps:
+            - run: /etc/atlantis/scripts/require-platform-admin.sh apply
+            - run: /etc/atlantis/scripts/run-tofu.sh aws apply
+
+  repos-openbao.yaml: |
+    repos:
+      - id: git.apps.jseba.dev/sebalabs/homelab
+        branch: /^main$/
+        repo_config_file: tofu/openbao/atlantis.yaml
+        allow_custom_workflows: false
+        allowed_overrides: []
+        apply_requirements: [approved, mergeable, undiverged]
+        delete_source_branch_on_merge: true
+        workflow: openbao
+    workflows:
+      openbao:
+        plan:
+          steps:
+            - run: /etc/atlantis/scripts/require-platform-admin.sh plan
+            - run: /etc/atlantis/scripts/run-tofu.sh openbao plan
+        apply:
+          steps:
+            - run: /etc/atlantis/scripts/require-platform-admin.sh apply
+            - run: /etc/atlantis/scripts/run-tofu.sh openbao apply
+
+  repos-authentik.yaml: |
+    repos:
+      - id: git.apps.jseba.dev/sebalabs/homelab
+        branch: /^main$/
+        repo_config_file: tofu/authentik/atlantis.yaml
+        allow_custom_workflows: false
+        allowed_overrides: []
+        apply_requirements: [approved, mergeable, undiverged]
+        delete_source_branch_on_merge: true
+        workflow: authentik
+    workflows:
+      authentik:
+        plan:
+          steps:
+            - run: /etc/atlantis/scripts/require-platform-admin.sh plan
+            - run: /etc/atlantis/scripts/run-tofu.sh authentik plan
+        apply:
+          steps:
+            - run: /etc/atlantis/scripts/require-platform-admin.sh apply
+            - run: /etc/atlantis/scripts/run-tofu.sh authentik apply
+
+  repos-forgejo.yaml: |
+    repos:
+      - id: git.apps.jseba.dev/sebalabs/homelab
+        branch: /^main$/
+        repo_config_file: tofu/forgejo/atlantis.yaml
+        allow_custom_workflows: false
+        allowed_overrides: []
+        apply_requirements: [approved, mergeable, undiverged]
+        delete_source_branch_on_merge: true
+        workflow: forgejo
+    workflows:
+      forgejo:
+        plan:
+          steps:
+            - run: /etc/atlantis/scripts/require-platform-admin.sh plan
+            - run: /etc/atlantis/scripts/run-tofu.sh forgejo plan
+        apply:
+          steps:
+            - run: /etc/atlantis/scripts/require-platform-admin.sh apply
+            - run: /etc/atlantis/scripts/run-tofu.sh forgejo apply

@@ -1,0 +1,775 @@
+# Four isolated per-root Atlantis Deployments (aws, openbao, authentik, forgejo)
+# running under PSA restricted with ClusterIP-only Services (zero external UI),
+# dedicated ServiceAccounts, dedicated AWS IRSA roles, dedicated webhook Secrets,
+# and per-root OpenBao projected tokens (zero OpenBao token on atlantis-aws).
+
+# ---------------------------------------------------------------------------
+# 1. atlantis-aws (Tier-1 tofu/aws; zero OpenBao access, zero SOPS keys)
+# ---------------------------------------------------------------------------
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: atlantis-aws
+  namespace: atlantis
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: atlantis-aws
+  namespace: atlantis
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  labels:
+    app.kubernetes.io/name: atlantis-aws
+    app.kubernetes.io/part-of: atlantis
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: atlantis-aws
+  ports:
+    - name: http
+      port: 4141
+      targetPort: http
+      protocol: TCP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: atlantis-aws
+  namespace: atlantis
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  labels:
+    app.kubernetes.io/name: atlantis-aws
+    app.kubernetes.io/part-of: atlantis
+    atlantis.sebalabs.internal/root: aws
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: atlantis-aws
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: atlantis-aws
+        app.kubernetes.io/part-of: atlantis
+        atlantis.sebalabs.internal/root: aws
+    spec:
+      serviceAccountName: atlantis-aws
+      automountServiceAccountToken: false
+      imagePullSecrets:
+        - name: forgejo-oci-pull
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: atlantis
+          image: git.apps.jseba.dev/sebalabs/atlantis:main@sha256:0988258a6234fca91fa88205b57ef39371a685b372ef90743d3689377d5c9b79
+          imagePullPolicy: IfNotPresent
+          args:
+            - server
+            - --port=4141
+            - --atlantis-url=http://atlantis-aws.atlantis.svc.cluster.local:4141
+            - --data-dir=/atlantis-data
+            - --repo-config=/etc/atlantis/repos/repos-aws.yaml
+            - --repo-allowlist=git.apps.jseba.dev/sebalabs/homelab
+            - --gitea-base-url=https://git.apps.jseba.dev
+            - --allow-fork-prs=false
+            - --automerge=true
+            - --disable-auto-merge-label=no-automerge
+            - --silence-no-projects=true
+            - --silence-vcs-status-no-projects=true
+            - --hide-prev-plan-comments=true
+            - --enable-diff-markdown-format=true
+          ports:
+            - name: http
+              containerPort: 4141
+              protocol: TCP
+          env:
+            - name: ATLANTIS_GITEA_BASE_URL
+              value: https://git.apps.jseba.dev
+            - name: ATLANTIS_GITEA_USER
+              valueFrom:
+                secretKeyRef:
+                  name: atlantis-forgejo
+                  key: username
+            - name: ATLANTIS_GITEA_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: atlantis-forgejo
+                  key: token
+            - name: ATLANTIS_GITEA_WEBHOOK_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: atlantis-webhook-aws
+                  key: secret
+            - name: AWS_REGION
+              value: us-west-2
+            - name: AWS_ROLE_ARN
+              value: arn:aws:iam::530259686333:role/sebalabs-atlantis-aws
+            - name: AWS_WEB_IDENTITY_TOKEN_FILE
+              value: /var/run/secrets/aws/token
+            - name: TMPDIR
+              value: /tmp
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 30
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+            limits:
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: data
+              mountPath: /atlantis-data
+            - name: tmp
+              mountPath: /tmp
+            - name: scripts
+              mountPath: /etc/atlantis/scripts
+              readOnly: true
+            - name: repos
+              mountPath: /etc/atlantis/repos
+              readOnly: true
+            - name: aws-token
+              mountPath: /var/run/secrets/aws
+              readOnly: true
+      volumes:
+        - name: data
+          emptyDir:
+            sizeLimit: 1Gi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+        - name: scripts
+          configMap:
+            name: atlantis-scripts
+            defaultMode: 0555
+        - name: repos
+          configMap:
+            name: atlantis-repos
+            defaultMode: 0444
+            items:
+              - key: repos-aws.yaml
+                path: repos-aws.yaml
+        - name: aws-token
+          projected:
+            defaultMode: 0400
+            sources:
+              - serviceAccountToken:
+                  audience: sts.amazonaws.com
+                  expirationSeconds: 3600
+                  path: token
+---
+# ---------------------------------------------------------------------------
+# 2. atlantis-openbao (tofu/openbao; state-only AWS IRSA, split plan/apply OpenBao roles)
+# ---------------------------------------------------------------------------
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: atlantis-openbao
+  namespace: atlantis
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: atlantis-openbao
+  namespace: atlantis
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  labels:
+    app.kubernetes.io/name: atlantis-openbao
+    app.kubernetes.io/part-of: atlantis
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: atlantis-openbao
+  ports:
+    - name: http
+      port: 4141
+      targetPort: http
+      protocol: TCP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: atlantis-openbao
+  namespace: atlantis
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  labels:
+    app.kubernetes.io/name: atlantis-openbao
+    app.kubernetes.io/part-of: atlantis
+    atlantis.sebalabs.internal/root: openbao
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: atlantis-openbao
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: atlantis-openbao
+        app.kubernetes.io/part-of: atlantis
+        atlantis.sebalabs.internal/root: openbao
+    spec:
+      serviceAccountName: atlantis-openbao
+      automountServiceAccountToken: false
+      imagePullSecrets:
+        - name: forgejo-oci-pull
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: atlantis
+          image: git.apps.jseba.dev/sebalabs/atlantis:main@sha256:0988258a6234fca91fa88205b57ef39371a685b372ef90743d3689377d5c9b79
+          imagePullPolicy: IfNotPresent
+          args:
+            - server
+            - --port=4141
+            - --atlantis-url=http://atlantis-openbao.atlantis.svc.cluster.local:4141
+            - --data-dir=/atlantis-data
+            - --repo-config=/etc/atlantis/repos/repos-openbao.yaml
+            - --repo-allowlist=git.apps.jseba.dev/sebalabs/homelab
+            - --gitea-base-url=https://git.apps.jseba.dev
+            - --allow-fork-prs=false
+            - --automerge=true
+            - --disable-auto-merge-label=no-automerge
+            - --silence-no-projects=true
+            - --silence-vcs-status-no-projects=true
+            - --hide-prev-plan-comments=true
+            - --enable-diff-markdown-format=true
+          ports:
+            - name: http
+              containerPort: 4141
+              protocol: TCP
+          env:
+            - name: ATLANTIS_GITEA_BASE_URL
+              value: https://git.apps.jseba.dev
+            - name: ATLANTIS_GITEA_USER
+              valueFrom:
+                secretKeyRef:
+                  name: atlantis-forgejo
+                  key: username
+            - name: ATLANTIS_GITEA_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: atlantis-forgejo
+                  key: token
+            - name: ATLANTIS_GITEA_WEBHOOK_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: atlantis-webhook-openbao
+                  key: secret
+            - name: OPENBAO_ADDR
+              value: https://openbao.apps.jseba.dev:8200
+            - name: AWS_REGION
+              value: us-west-2
+            - name: AWS_ROLE_ARN
+              value: arn:aws:iam::530259686333:role/sebalabs-atlantis-openbao
+            - name: AWS_WEB_IDENTITY_TOKEN_FILE
+              value: /var/run/secrets/aws/token
+            - name: TMPDIR
+              value: /tmp
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 30
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+            limits:
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: data
+              mountPath: /atlantis-data
+            - name: tmp
+              mountPath: /tmp
+            - name: scripts
+              mountPath: /etc/atlantis/scripts
+              readOnly: true
+            - name: repos
+              mountPath: /etc/atlantis/repos
+              readOnly: true
+            - name: aws-token
+              mountPath: /var/run/secrets/aws
+              readOnly: true
+            - name: openbao-token
+              mountPath: /var/run/secrets/openbao
+              readOnly: true
+      volumes:
+        - name: data
+          emptyDir:
+            sizeLimit: 1Gi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+        - name: scripts
+          configMap:
+            name: atlantis-scripts
+            defaultMode: 0555
+        - name: repos
+          configMap:
+            name: atlantis-repos
+            defaultMode: 0444
+            items:
+              - key: repos-openbao.yaml
+                path: repos-openbao.yaml
+        - name: aws-token
+          projected:
+            defaultMode: 0400
+            sources:
+              - serviceAccountToken:
+                  audience: sts.amazonaws.com
+                  expirationSeconds: 3600
+                  path: token
+        - name: openbao-token
+          projected:
+            defaultMode: 0400
+            sources:
+              - serviceAccountToken:
+                  audience: openbao
+                  expirationSeconds: 600
+                  path: token
+---
+# ---------------------------------------------------------------------------
+# 3. atlantis-authentik (tofu/authentik; state-only AWS IRSA, scoped OpenBao role)
+# ---------------------------------------------------------------------------
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: atlantis-authentik
+  namespace: atlantis
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: atlantis-authentik
+  namespace: atlantis
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  labels:
+    app.kubernetes.io/name: atlantis-authentik
+    app.kubernetes.io/part-of: atlantis
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: atlantis-authentik
+  ports:
+    - name: http
+      port: 4141
+      targetPort: http
+      protocol: TCP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: atlantis-authentik
+  namespace: atlantis
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  labels:
+    app.kubernetes.io/name: atlantis-authentik
+    app.kubernetes.io/part-of: atlantis
+    atlantis.sebalabs.internal/root: authentik
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: atlantis-authentik
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: atlantis-authentik
+        app.kubernetes.io/part-of: atlantis
+        atlantis.sebalabs.internal/root: authentik
+    spec:
+      serviceAccountName: atlantis-authentik
+      automountServiceAccountToken: false
+      imagePullSecrets:
+        - name: forgejo-oci-pull
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: atlantis
+          image: git.apps.jseba.dev/sebalabs/atlantis:main@sha256:0988258a6234fca91fa88205b57ef39371a685b372ef90743d3689377d5c9b79
+          imagePullPolicy: IfNotPresent
+          args:
+            - server
+            - --port=4141
+            - --atlantis-url=http://atlantis-authentik.atlantis.svc.cluster.local:4141
+            - --data-dir=/atlantis-data
+            - --repo-config=/etc/atlantis/repos/repos-authentik.yaml
+            - --repo-allowlist=git.apps.jseba.dev/sebalabs/homelab
+            - --gitea-base-url=https://git.apps.jseba.dev
+            - --allow-fork-prs=false
+            - --automerge=true
+            - --disable-auto-merge-label=no-automerge
+            - --silence-no-projects=true
+            - --silence-vcs-status-no-projects=true
+            - --hide-prev-plan-comments=true
+            - --enable-diff-markdown-format=true
+          ports:
+            - name: http
+              containerPort: 4141
+              protocol: TCP
+          env:
+            - name: ATLANTIS_GITEA_BASE_URL
+              value: https://git.apps.jseba.dev
+            - name: ATLANTIS_GITEA_USER
+              valueFrom:
+                secretKeyRef:
+                  name: atlantis-forgejo
+                  key: username
+            - name: ATLANTIS_GITEA_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: atlantis-forgejo
+                  key: token
+            - name: ATLANTIS_GITEA_WEBHOOK_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: atlantis-webhook-authentik
+                  key: secret
+            - name: OPENBAO_ADDR
+              value: https://openbao.apps.jseba.dev:8200
+            - name: AWS_REGION
+              value: us-west-2
+            - name: AWS_ROLE_ARN
+              value: arn:aws:iam::530259686333:role/sebalabs-atlantis-authentik
+            - name: AWS_WEB_IDENTITY_TOKEN_FILE
+              value: /var/run/secrets/aws/token
+            - name: TMPDIR
+              value: /tmp
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 30
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+            limits:
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: data
+              mountPath: /atlantis-data
+            - name: tmp
+              mountPath: /tmp
+            - name: scripts
+              mountPath: /etc/atlantis/scripts
+              readOnly: true
+            - name: repos
+              mountPath: /etc/atlantis/repos
+              readOnly: true
+            - name: aws-token
+              mountPath: /var/run/secrets/aws
+              readOnly: true
+            - name: openbao-token
+              mountPath: /var/run/secrets/openbao
+              readOnly: true
+      volumes:
+        - name: data
+          emptyDir:
+            sizeLimit: 1Gi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+        - name: scripts
+          configMap:
+            name: atlantis-scripts
+            defaultMode: 0555
+        - name: repos
+          configMap:
+            name: atlantis-repos
+            defaultMode: 0444
+            items:
+              - key: repos-authentik.yaml
+                path: repos-authentik.yaml
+        - name: aws-token
+          projected:
+            defaultMode: 0400
+            sources:
+              - serviceAccountToken:
+                  audience: sts.amazonaws.com
+                  expirationSeconds: 3600
+                  path: token
+        - name: openbao-token
+          projected:
+            defaultMode: 0400
+            sources:
+              - serviceAccountToken:
+                  audience: openbao
+                  expirationSeconds: 600
+                  path: token
+---
+# ---------------------------------------------------------------------------
+# 4. atlantis-forgejo (tofu/forgejo; state-only AWS IRSA, scoped OpenBao role)
+# ---------------------------------------------------------------------------
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: atlantis-forgejo
+  namespace: atlantis
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: atlantis-forgejo
+  namespace: atlantis
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  labels:
+    app.kubernetes.io/name: atlantis-forgejo
+    app.kubernetes.io/part-of: atlantis
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: atlantis-forgejo
+  ports:
+    - name: http
+      port: 4141
+      targetPort: http
+      protocol: TCP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: atlantis-forgejo
+  namespace: atlantis
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  labels:
+    app.kubernetes.io/name: atlantis-forgejo
+    app.kubernetes.io/part-of: atlantis
+    atlantis.sebalabs.internal/root: forgejo
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: atlantis-forgejo
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: atlantis-forgejo
+        app.kubernetes.io/part-of: atlantis
+        atlantis.sebalabs.internal/root: forgejo
+    spec:
+      serviceAccountName: atlantis-forgejo
+      automountServiceAccountToken: false
+      imagePullSecrets:
+        - name: forgejo-oci-pull
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: atlantis
+          image: git.apps.jseba.dev/sebalabs/atlantis:main@sha256:0988258a6234fca91fa88205b57ef39371a685b372ef90743d3689377d5c9b79
+          imagePullPolicy: IfNotPresent
+          args:
+            - server
+            - --port=4141
+            - --atlantis-url=http://atlantis-forgejo.atlantis.svc.cluster.local:4141
+            - --data-dir=/atlantis-data
+            - --repo-config=/etc/atlantis/repos/repos-forgejo.yaml
+            - --repo-allowlist=git.apps.jseba.dev/sebalabs/homelab
+            - --gitea-base-url=https://git.apps.jseba.dev
+            - --allow-fork-prs=false
+            - --automerge=true
+            - --disable-auto-merge-label=no-automerge
+            - --silence-no-projects=true
+            - --silence-vcs-status-no-projects=true
+            - --hide-prev-plan-comments=true
+            - --enable-diff-markdown-format=true
+          ports:
+            - name: http
+              containerPort: 4141
+              protocol: TCP
+          env:
+            - name: ATLANTIS_GITEA_BASE_URL
+              value: https://git.apps.jseba.dev
+            - name: ATLANTIS_GITEA_USER
+              valueFrom:
+                secretKeyRef:
+                  name: atlantis-forgejo
+                  key: username
+            - name: ATLANTIS_GITEA_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: atlantis-forgejo
+                  key: token
+            - name: ATLANTIS_GITEA_WEBHOOK_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: atlantis-webhook-forgejo
+                  key: secret
+            - name: OPENBAO_ADDR
+              value: https://openbao.apps.jseba.dev:8200
+            - name: AWS_REGION
+              value: us-west-2
+            - name: AWS_ROLE_ARN
+              value: arn:aws:iam::530259686333:role/sebalabs-atlantis-forgejo
+            - name: AWS_WEB_IDENTITY_TOKEN_FILE
+              value: /var/run/secrets/aws/token
+            - name: TMPDIR
+              value: /tmp
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 30
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+            limits:
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: data
+              mountPath: /atlantis-data
+            - name: tmp
+              mountPath: /tmp
+            - name: scripts
+              mountPath: /etc/atlantis/scripts
+              readOnly: true
+            - name: repos
+              mountPath: /etc/atlantis/repos
+              readOnly: true
+            - name: aws-token
+              mountPath: /var/run/secrets/aws
+              readOnly: true
+            - name: openbao-token
+              mountPath: /var/run/secrets/openbao
+              readOnly: true
+      volumes:
+        - name: data
+          emptyDir:
+            sizeLimit: 1Gi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+        - name: scripts
+          configMap:
+            name: atlantis-scripts
+            defaultMode: 0555
+        - name: repos
+          configMap:
+            name: atlantis-repos
+            defaultMode: 0444
+            items:
+              - key: repos-forgejo.yaml
+                path: repos-forgejo.yaml
+        - name: aws-token
+          projected:
+            defaultMode: 0400
+            sources:
+              - serviceAccountToken:
+                  audience: sts.amazonaws.com
+                  expirationSeconds: 3600
+                  path: token
+        - name: openbao-token
+          projected:
+            defaultMode: 0400
+            sources:
+              - serviceAccountToken:
+                  audience: openbao
+                  expirationSeconds: 600
+                  path: token

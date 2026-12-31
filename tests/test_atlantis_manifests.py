@@ -90,7 +90,7 @@ class AtlantisManifestTests(unittest.TestCase):
                 "--repo-allowlist=git.apps.jseba.dev/sebalabs/homelab",
                 "--allow-fork-prs=false",
                 "--automerge=true",
-                "--disable-auto-merge-label=no-automerge",
+                "--disable-automerge-label=no-automerge",
                 "--silence-no-projects=true",
                 "--silence-vcs-status-no-projects=true",
             ):

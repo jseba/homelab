@@ -85,7 +85,7 @@ spec:
             - --gitea-base-url=https://git.apps.jseba.dev
             - --allow-fork-prs=false
             - --automerge=true
-            - --disable-auto-merge-label=no-automerge
+            - --disable-automerge-label=no-automerge
             - --silence-no-projects=true
             - --silence-vcs-status-no-projects=true
             - --hide-prev-plan-comments=true
@@ -268,7 +268,7 @@ spec:
             - --gitea-base-url=https://git.apps.jseba.dev
             - --allow-fork-prs=false
             - --automerge=true
-            - --disable-auto-merge-label=no-automerge
+            - --disable-automerge-label=no-automerge
             - --silence-no-projects=true
             - --silence-vcs-status-no-projects=true
             - --hide-prev-plan-comments=true
@@ -464,7 +464,7 @@ spec:
             - --gitea-base-url=https://git.apps.jseba.dev
             - --allow-fork-prs=false
             - --automerge=true
-            - --disable-auto-merge-label=no-automerge
+            - --disable-automerge-label=no-automerge
             - --silence-no-projects=true
             - --silence-vcs-status-no-projects=true
             - --hide-prev-plan-comments=true
@@ -660,7 +660,7 @@ spec:
             - --gitea-base-url=https://git.apps.jseba.dev
             - --allow-fork-prs=false
             - --automerge=true
-            - --disable-auto-merge-label=no-automerge
+            - --disable-automerge-label=no-automerge
             - --silence-no-projects=true
             - --silence-vcs-status-no-projects=true
             - --hide-prev-plan-comments=true

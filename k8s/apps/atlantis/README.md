@@ -27,7 +27,7 @@ Four isolated, rootless (`PSA restricted`) **Atlantis `v0.50.0` + OpenTofu `1.11
 2. Switch to `josh_admin` (`@sebalabs/platform-admins`), review the diff, and comment `atlantis plan` (or `atlantis plan -p <root>`).
 3. Once Woodpecker CI (`ci/woodpecker/pr/*`) is green and the plan looks right, submit a formal **Approve** review as `josh_admin` and comment `atlantis apply`.
 4. Atlantis applies the KMS-encrypted saved planfile, posts the result, automatically merges the PR (`--automerge=true`), and deletes the source branch.
-5. **Rare multi-root PRs**: Apply label `no-automerge` (`--disable-auto-merge-label=no-automerge`) so the first root does not merge before the second root applies; remove the label (or merge manually) after the final root applies.
+5. **Rare multi-root PRs**: Apply label `no-automerge` (`--disable-automerge-label=no-automerge`) so the first root does not merge before the second root applies; remove the label (or merge manually) after the final root applies.
 
 ## Break-Glass Local Fallback
 

@@ -54,3 +54,56 @@ Self-hosted SHA-256 Git forge and OCI/package registry (`ADR 0003`, `LAB-128`), 
 
 - **Barman `serverName` generation**: Because `sebalabs-k8s-forgejo-backups-530259686333` has `prevent_destroy = true` and S3 versioning enabled, increment `spec.plugins[0].parameters.serverName` (`forgejo-db-g1` → `forgejo-db-g2`) in [postgres.yaml](postgres.yaml) before any clean-slate `initdb` rebuild (and update `serverName` in [postgres-restore.yaml](postgres-restore.yaml) once the new generation is active) so fresh timeline-1 WAL segments never collide with retained objects.
 - **SeaweedFS CA refresh**: If `seaweedfs/seaweedfs-ca-tls` is regenerated during a clean-slate SeaweedFS rebuild, refresh the public `ca.crt` PEM in [seaweedfs-ca.yaml](seaweedfs-ca.yaml).
+- **Cold-cluster bootstrap sequence**: Bring up Layer-0 Flux (pulling from AWS ECR `sebalabs/gitops-manifests:main` via keyless IRSA + AWS KMS Cosign) → OpenBao unseal & ESO (`kv/`, `oidc/`, `ci/`) → Argo CD → SeaweedFS → Authentik → Forgejo (restore PostgreSQL + bare repos if recovering state, or bootstrap clean) → re-seed Forgejo bot PATs/webhooks via `scripts/provision-forgejo-{tofu,oci-push}.sh` and `scripts/provision-atlantis-forgejo.sh` → Woodpecker → Atlantis.
+
+## GitHub → AWS ECR Break-Glass Failover & Failback Runbook
+
+Layer-0 Flux (`OCIRepository/homelab-manifests`) and Layer-1 Argo CD reconcile exclusively from AWS ECR (`530259686333.dkr.ecr.us-west-2.amazonaws.com/sebalabs/gitops-manifests:main`) verified by the shared AWS KMS Cosign key (`alias/sebalabs-k8s-gitops-cosign`). Neither depends on Forgejo or Woodpecker being online.
+
+### Failover (During a Forgejo or Woodpecker Outage)
+
+1. **Confirm local OpenTofu break-glass remains available**: `just tofu-{aws-admin,aws,openbao,authentik,forgejo}` talks directly to AWS S3/KMS, OpenBao, and Authentik without Forgejo or Atlantis.
+2. **Push emergency GitOps changes to private `github.com/jseba/homelab` (`main`)**:
+   Both Forgejo (`sebalabs/homelab`) and GitHub (`jseba/homelab`) use native SHA-256 object format (`GIT_DEFAULT_HASH=sha256`), so commit hashes match 1:1.
+   ```sh
+   git push github HEAD:main
+   ```
+3. **Dispatch the manual break-glass AWS ECR publish workflow**:
+   `.github/workflows/publish-gitops-oci.yml` omits `on: push` so normal push-mirroring never races Woodpecker. Dispatch it explicitly via GitHub CLI (uses GitHub OIDC → `sebalabs-github-gitops-publisher` and signs with `alias/sebalabs-k8s-gitops-cosign`):
+   ```sh
+   gh workflow run publish-gitops-oci.yml --ref main --repo jseba/homelab
+   gh run watch --repo jseba/homelab --exit-status
+   ```
+4. **Verify Flux + Argo CD convergence while Forgejo/Woodpecker are down**:
+   ```sh
+   kubectl --context k8s-admin -n flux-system annotate ocirepository/homelab-manifests \
+     reconcile.fluxcd.io/requestedAt="$(date -u +%Y-%m-%dT%H:%M:%SZ)" --overwrite
+   kubectl --context k8s-admin -n flux-system get ocirepository/homelab-manifests \
+     -o 'custom-columns=NAME:.metadata.name,READY:.status.conditions[?(@.type=="Ready")].status,VERIFIED:.status.conditions[?(@.type=="SourceVerified")].status,MSG:.status.conditions[?(@.type=="Ready")].message'
+   kubectl --context k8s-admin -n argocd get applications
+   ```
+   Confirm `READY=True`, `VERIFIED=True`, and the target Argo CD `Application` converges to the newly published ECR digest.
+
+### Failback (Reconciling Parity After Forgejo & Woodpecker Recover)
+
+1. Confirm `forgejo` and `woodpecker` pods are `1/1 Running` and `Synced / Healthy` in Argo CD.
+2. Push a PR branch containing the exact break-glass commit(s) (plus any follow-up cleanup) to canonical `origin` (`git@ssh.git.apps.jseba.dev:sebalabs/homelab.git`), obtain `@sebalabs/platform-admins` approval where `CODEOWNERS` applies, and merge to `main` via fast-forward.
+3. Verify:
+   - Woodpecker `.woodpecker/publish-gitops-oci.yaml` publishes and KMS-signs the canonical `main` commit to AWS ECR.
+   - Forgejo's push-mirror fast-forwards `github/main` cleanly to match `origin/main` with zero force-push (`git fetch origin github && git rev-parse origin/main github/main`).
+
+## Credential Rotation Runbook
+
+All Forgejo runtime and automation credentials live in OpenBao (`kv/` or `oidc/`) and sync via ESO (`refreshInterval: 15m`; force immediate sync with `kubectl --context k8s-admin -n <ns> annotate externalsecret/<name> force-sync="$(date +%s)" --overwrite`).
+
+| Secret / Identity | OpenBao Path | Rotation Procedure |
+| --- | --- | --- |
+| App crypto keys & break-glass `forgejo-admin` | `kv/services/forgejo/app` (`secret_key`, `internal_token`, `jwt_secret`, `lfs_jwt_secret`, `admin_password`) | Update in OpenBao → force-sync `ExternalSecret/forgejo-app-secrets` → `kubectl -n forgejo rollout restart deploy/forgejo`. *(Warning: rotating `secret_key` invalidates DB-encrypted mirror tokens/webhooks; re-apply `tofu/forgejo` afterward.)* |
+| SeaweedFS S3 backend (`forgejo-storage`) | `kv/services/forgejo/s3` (`access_key`, `secret_key`) | Rotate keypair in SeaweedFS IAM → update OpenBao → force-sync `ExternalSecret/forgejo-s3-secrets` → restart `deploy/forgejo`. |
+| Authentik OIDC client | `oidc/forgejo` (`client_secret`) | Managed by `tofu/authentik` (`atlantis` or `just tofu-authentik`) → force-sync `ExternalSecret/forgejo-oidc-secret` → restart `deploy/forgejo` so `init-bootstrap` updates the auth source. |
+| Bare-repo backup `age` recipients | `kv/services/forgejo/backup` (`age_recipients`) | Public recipients only; update OpenBao → force-sync `ExternalSecret/forgejo-backup-recipients` → trigger a test `kubectl -n forgejo create job --from=cronjob/forgejo-git-backup ...` and verify decrypt. |
+| `forgejo-tofu` site-admin PAT | `kv/services/forgejo/tofu` | Re-run [scripts/provision-forgejo-tofu.sh](../../../scripts/provision-forgejo-tofu.sh), revoke the superseded token in Forgejo, and confirm `atlantis plan -p forgejo` (or `just tofu-forgejo plan`). |
+| `forgejo-ci-pull` (`read:package`) | `kv/services/woodpecker/registry` (`username`, `token`) | Mint replacement `read:package` token for `forgejo-ci-pull` → update OpenBao → force-sync `ExternalSecret/forgejo-oci-pull` in `woodpecker`, `woodpecker-runs`, `woodpecker-gitops-publish`, `woodpecker-registry-publish`, and `atlantis` → revoke old token. |
+| `forgejo-ci-push` (`write:package`) | `kv/services/woodpecker/registry-push` (`username`, `token`) | Re-run [scripts/provision-forgejo-oci-push.sh](../../../scripts/provision-forgejo-oci-push.sh) → force-sync `ExternalSecret/forgejo-oci-push` in `woodpecker` and `woodpecker-registry-publish` → revoke old token. |
+| `atlantis-bot` PAT & 4 webhook HMACs | `kv/services/atlantis/{forgejo,webhook-*}` | Re-run [scripts/provision-atlantis-forgejo.sh](../../../scripts/provision-atlantis-forgejo.sh) → force-sync `ExternalSecret`s in `atlantis` → restart `atlantis-{aws,openbao,authentik,forgejo}` → apply `tofu/forgejo` if webhook secrets changed. |
+| GitHub push-mirror PAT | `tofu/forgejo` (`github_mirror_token` / OpenBao) | Rotate fine-grained GitHub PAT (`Contents: Read and write` on `jseba/homelab`) and apply via `tofu/forgejo`. |

@@ -135,6 +135,64 @@ steps:
       - aws --endpoint-url https://seaweedfs-s3.seaweedfs.svc.cluster.local:8333 s3 cp cache.tar.gz "s3://woodpecker-cache/${CI_REPO_NAME}/cache.tar.gz"
 ```
 
+## PostgreSQL PITR Restore Runbook (`woodpecker-restore`)
+
+`backup.yaml` pre-provisions `ObjectStore/woodpecker-backups` in `woodpecker-restore` using read-only AWS IRSA role `sebalabs-k8s-woodpecker-restore` against `s3://sebalabs-k8s-woodpecker-backups-530259686333/postgres` (`serverName: woodpecker-db-g1`).
+
+1. **Create a disposable recovery CNPG `Cluster` in `woodpecker-restore`** (optionally set `spec.bootstrap.recovery.recoveryTarget.targetTime` or `backupID`):
+   ```sh
+   kubectl --context k8s-admin apply -f - <<'EOF'
+   apiVersion: postgresql.cnpg.io/v1
+   kind: Cluster
+   metadata:
+     name: woodpecker-db-restore
+     namespace: woodpecker-restore
+   spec:
+     instances: 1
+     imageName: ghcr.io/cloudnative-pg/postgresql:17.12-system-trixie
+     storage:
+       storageClass: piraeus-local-flash
+       size: 5Gi
+     enableSuperuserAccess: false
+     bootstrap:
+       recovery:
+         source: origin
+     externalClusters:
+       - name: origin
+         plugin:
+           name: barman-cloud.cloudnative-pg.io
+           parameters:
+             barmanObjectName: woodpecker-backups
+             serverName: woodpecker-db-g1
+   EOF
+   kubectl --context k8s-admin -n woodpecker-restore wait --for=condition=Ready cluster/woodpecker-db-restore --timeout=360s
+   ```
+2. **Verify recovered repositories, pipelines, and `server_config` rows**, then delete the disposable cluster:
+   ```sh
+   kubectl --context k8s-admin -n woodpecker-restore delete cluster/woodpecker-db-restore
+   ```
+3. **Production cutover**: To restore `woodpecker-db` in-place after catastrophic database loss, scale `woodpecker-server` to `0`, bootstrap `woodpecker-db` from `woodpecker-backups` (incrementing `serverName` to `woodpecker-db-g2` for subsequent WAL archiving), then restore `woodpecker-server` to `1`.
+
+## Credential & CI Secret Rotation Runbook
+
+Runtime secrets sync from OpenBao `kv/` via ESO (`refreshInterval: 15m`; force sync with `kubectl --context k8s-admin -n <ns> annotate externalsecret/<name> force-sync="$(date +%s)" --overwrite`), while pipeline secrets are served live from OpenBao's dedicated `ci/` KV v2 mount via `woodpecker-openbao-bridge`.
+
+| Secret / Key | Source | Rotation Procedure |
+| --- | --- | --- |
+| Agent shared secret | OpenBao `kv/services/woodpecker/agent` (`agent_secret`) | Write new high-entropy secret in OpenBao → force-sync `ExternalSecret/woodpecker-agent-secret` → `kubectl -n woodpecker rollout restart deploy/woodpecker-server deploy/woodpecker-agent-general deploy/woodpecker-agent-gitops-publish deploy/woodpecker-agent-registry-publish`. |
+| Forgejo OAuth2 client | OpenBao `kv/services/woodpecker/forgejo` (`client_id`, `client_secret`) | Regenerate OAuth2 secret in Forgejo (`OAuth2 Applications` → Woodpecker) → update OpenBao → force-sync `ExternalSecret/woodpecker-forgejo-oauth` → restart `deploy/woodpecker-server`. |
+| SeaweedFS cache S3 keypair | OpenBao `kv/services/woodpecker/s3` (`access_key`, `secret_key`) | Rotate `woodpecker-cache` keypair in SeaweedFS IAM → update OpenBao → force-sync `ExternalSecret/woodpecker-s3-secrets` (and update any `ci/` pipeline cache bundle referencing it). |
+| `forgejo-oci-pull` (`read:package`) | OpenBao `kv/services/woodpecker/registry` | Mint new `read:package` token for `forgejo-ci-pull` → update OpenBao → force-sync `ExternalSecret/forgejo-oci-pull` in `woodpecker`, `woodpecker-runs`, `woodpecker-gitops-publish`, `woodpecker-registry-publish`, and `atlantis` → revoke old token. |
+| `forgejo-oci-push` (`write:package`) | OpenBao `kv/services/woodpecker/registry-push` | Re-run [scripts/provision-forgejo-oci-push.sh](../../../scripts/provision-forgejo-oci-push.sh) → force-sync `ExternalSecret/forgejo-oci-push` in `woodpecker` and `woodpecker-registry-publish` → revoke old token. |
+| `woodpecker-openbao-bridge` Ed25519 HTTP-signature key | `woodpecker-db` (`server_config` key `extension_signature_private_key`) | Woodpecker generates/persists the Ed25519 signing key in `woodpecker-db` and exposes the PKIX PEM public key at `http://woodpecker-server.woodpecker.svc.cluster.local:8000/api/signature/public-key`. To rotate, delete the `extension_signature_private_key` row from `server_config` and restart `deploy/woodpecker-server`; `woodpecker-openbao-bridge` auto-refreshes the public key on signature mismatch (30s min interval) or immediately via `kubectl -n woodpecker rollout restart deploy/woodpecker-openbao-bridge`. |
+| Pipeline secrets (`ci/` KV v2) | OpenBao `ci/{shared,orgs/sebalabs,repos/sebalabs/<repo>}/{branches,protected,tags}/*` | Update via `bao kv put ci/...` (preserving optional `images`/`events` in `bao kv metadata put`). Zero pod restarts needed; `woodpecker-openbao-bridge` reads OpenBao live on each pipeline request. |
+| GitOps ECR / KMS publisher | AWS IRSA (`sebalabs-k8s-gitops-publisher`) | Keyless short-lived projected OIDC tokens (`sts.amazonaws.com`); zero static AWS credentials to rotate. |
+
+## Break-Glass GitOps Publishing During a Woodpecker Outage
+
+If Woodpecker or Forgejo is unavailable, see the **GitHub → AWS ECR Break-Glass Failover & Failback Runbook** in [k8s/apps/forgejo/README.md](../forgejo/README.md) to push emergency GitOps changes to `github.com/jseba/homelab` and dispatch `.github/workflows/publish-gitops-oci.yml` via `gh workflow run`.
+
 ## Clean-Slate Rebuild Notes
 
 - **Barman `serverName` generation**: Before any clean-slate `initdb` rebuild of `woodpecker-db`, increment `serverName` (`woodpecker-db-g1` → `woodpecker-db-g2`) in [postgres.yaml](postgres.yaml) so fresh timeline-1 WAL segments never collide with versioned objects retained in `s3://sebalabs-k8s-woodpecker-backups-530259686333/postgres`.
+- **SeaweedFS CA refresh**: If `seaweedfs/seaweedfs-ca-tls` is regenerated during a clean-slate rebuild, refresh `ca.crt` in [seaweedfs-ca.yaml](seaweedfs-ca.yaml).

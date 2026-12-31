@@ -275,8 +275,9 @@ data "aws_iam_policy_document" "cnpg_backup_trust" {
 resource "aws_iam_role" "cnpg_backup" {
   for_each = local.cnpg_backup_roles
 
-  name               = each.value.role_name
-  assume_role_policy = data.aws_iam_policy_document.cnpg_backup_trust[each.key].json
+  name                 = each.value.role_name
+  assume_role_policy   = data.aws_iam_policy_document.cnpg_backup_trust[each.key].json
+  permissions_boundary = data.aws_iam_policy.workload_role_boundary.arn
 }
 
 data "aws_iam_policy_document" "cnpg_backup" {
@@ -336,8 +337,9 @@ data "aws_iam_policy_document" "forgejo_git_backup_trust" {
 }
 
 resource "aws_iam_role" "forgejo_git_backup" {
-  name               = "sebalabs-k8s-forgejo-git-backup"
-  assume_role_policy = data.aws_iam_policy_document.forgejo_git_backup_trust.json
+  name                 = "sebalabs-k8s-forgejo-git-backup"
+  assume_role_policy   = data.aws_iam_policy_document.forgejo_git_backup_trust.json
+  permissions_boundary = data.aws_iam_policy.workload_role_boundary.arn
 }
 
 data "aws_iam_policy_document" "forgejo_git_backup" {

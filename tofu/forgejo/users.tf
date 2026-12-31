@@ -54,3 +54,27 @@ resource "forgejo_user" "ci_push" {
     ignore_changes = [password, must_change_password]
   }
 }
+
+resource "random_password" "atlantis_bot" {
+  length  = 32
+  special = false
+}
+
+resource "forgejo_user" "atlantis_bot" {
+  login                 = "atlantis-bot"
+  login_name            = "atlantis-bot"
+  email                 = "atlantis-bot@sebalabs.internal"
+  full_name             = "Atlantis OpenTofu Automation"
+  password              = random_password.atlantis_bot.result
+  active                = true
+  admin                 = false
+  must_change_password  = false
+  prohibit_login        = false
+  restricted            = false
+  visibility            = "private"
+  deactivate_on_destroy = true
+
+  lifecycle {
+    ignore_changes = [password, must_change_password]
+  }
+}

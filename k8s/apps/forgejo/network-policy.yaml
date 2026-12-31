@@ -37,6 +37,9 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: woodpecker-gitops-publish
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: atlantis
       ports:
         - protocol: TCP
           port: 3000
@@ -91,6 +94,13 @@ spec:
       ports:
         - protocol: TCP
           port: 8000
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: atlantis
+      ports:
+        - protocol: TCP
+          port: 4141
 ---
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy

@@ -49,8 +49,9 @@ data "aws_iam_policy_document" "eso_trust" {
 resource "aws_iam_role" "eso" {
   for_each = local.eso_roles
 
-  name               = each.value.role_name
-  assume_role_policy = data.aws_iam_policy_document.eso_trust[each.key].json
+  name                 = each.value.role_name
+  assume_role_policy   = data.aws_iam_policy_document.eso_trust[each.key].json
+  permissions_boundary = data.aws_iam_policy.workload_role_boundary.arn
 }
 
 data "aws_iam_policy_document" "eso_secrets" {

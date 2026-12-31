@@ -23,17 +23,19 @@ resource "forgejo_repository" "homelab" {
   has_releases      = true
   has_wiki          = false
 
+  # Keep merge commits enabled so Atlantis v0.50.0 automerge (Gitea MergeStyleMerge)
+  # succeeds while human PRs default to fast-forward-only in the Forgejo UI.
   allow_merge_commits               = true
   allow_squash_merge                = true
   allow_rebase                      = true
-  allow_rebase_explicit             = true
+  allow_rebase_explicit             = false
   allow_fast_forward_only_merge     = true
   allow_rebase_update               = true
   allow_manual_merge                = false
   autodetect_manual_merge           = false
   default_allow_maintainer_edit     = false
   default_delete_branch_after_merge = true
-  default_merge_style               = "merge"
+  default_merge_style               = "fast-forward-only"
   default_update_style              = "merge"
   ignore_whitespace_conflicts       = false
 }

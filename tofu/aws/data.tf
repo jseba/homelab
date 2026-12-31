@@ -39,3 +39,7 @@ data "aws_secretsmanager_secret" "workload" {
 
   name = each.value
 }
+
+data "aws_iam_policy" "workload_role_boundary" {
+  name = "sebalabs-atlantis-workload-role-boundary"
+}

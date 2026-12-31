@@ -77,3 +77,26 @@ resource "forgejo_team_member" "oci_push_bot" {
   team_id = forgejo_team.oci_push.id
   user    = forgejo_user.ci_push.login
 }
+
+# Non-admin automation team for Atlantis PR comments, commit statuses, and
+# branch-protected automerge (zero package push, zero admin privileges).
+resource "forgejo_team" "atlantis" {
+  organization              = data.forgejo_organization.sebalabs.name
+  name                      = "atlantis"
+  description               = "Atlantis OpenTofu PR automation and branch-protected automerge"
+  permission                = "read"
+  includes_all_repositories = true
+  can_create_org_repo       = false
+
+  units_map = {
+    "repo.code"     = "write"
+    "repo.issues"   = "write"
+    "repo.pulls"    = "write"
+    "repo.packages" = "read"
+  }
+}
+
+resource "forgejo_team_member" "atlantis_bot" {
+  team_id = forgejo_team.atlantis.id
+  user    = forgejo_user.atlantis_bot.login
+}

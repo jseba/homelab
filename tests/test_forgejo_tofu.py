@@ -47,13 +47,15 @@ class ForgejoTofuTests(unittest.TestCase):
         self.assertRegex(repos, r"has_packages\s*=\s*true")
 
         users = (TOFU_FORGEJO / "users.tf").read_text(encoding="utf-8")
-        self.assertEqual(users.count("deactivate_on_destroy = true"), 2)
-        self.assertEqual(users.count("ignore_changes = [password, must_change_password]"), 2)
+        self.assertEqual(users.count("deactivate_on_destroy = true"), 3)
+        self.assertEqual(users.count("ignore_changes = [password, must_change_password]"), 3)
+        self.assertIn('login                 = "atlantis-bot"', users)
 
         teams = (TOFU_FORGEJO / "teams.tf").read_text(encoding="utf-8")
         self.assertIn('data "forgejo_organization" "sebalabs"', teams)
         self.assertIn('resource "forgejo_team" "maintainers"', teams)
         self.assertIn('resource "forgejo_team" "platform_admins"', teams)
+        self.assertIn('resource "forgejo_team" "atlantis"', teams)
         self.assertIn('"repo.packages" = "read"', teams)
         self.assertIn('"repo.packages" = "write"', teams)
         # Human/OIDC team memberships must never be managed by forgejo_team_member.
@@ -129,6 +131,38 @@ class ForgejoTofuTests(unittest.TestCase):
         self.assertTrue(prov_script.exists())
         res_bash = subprocess.run(["bash", "-n", str(prov_script)], capture_output=True, text=True, timeout=5)
         self.assertEqual(res_bash.returncode, 0, res_bash.stderr)
+
+        atl_prov_script = ROOT / "scripts/provision-atlantis-forgejo.sh"
+        self.assertTrue(atl_prov_script.exists())
+        res_atl = subprocess.run(["bash", "-n", str(atl_prov_script)], capture_output=True, text=True, timeout=5)
+        self.assertEqual(res_atl.returncode, 0, res_atl.stderr)
+
+        # OpenBao must isolate per-root Atlantis identities and grant zero access to atlantis-aws.
+        for role_name in (
+            "eso-openbao-atlantis",
+            "atlantis-openbao-plan",
+            "atlantis-openbao-apply",
+            "atlantis-authentik",
+            "atlantis-forgejo",
+        ):
+            self.assertIn(role_name, ob_pol)
+        self.assertNotIn("atlantis-aws", ob_pol)
+
+        # Tier-0 tofu/aws-admin must own Atlantis IRSA roles and IAM Permission Boundaries.
+        atl_aws = (ROOT / "tofu/aws-admin/atlantis.tf").read_text(encoding="utf-8")
+        for expected in (
+            'name        = "sebalabs-atlantis-aws-boundary"',
+            'name        = "sebalabs-atlantis-workload-role-boundary"',
+            "DenyTier0S3AndCrossRootState",
+            "DenyGitopsEcr",
+            "DenyTier0IamRolesAndPolicies",
+            "RequireWorkloadBoundaryOnRoleCreateOrUpdate",
+            'system:serviceaccount:atlantis:atlantis-aws',
+            'system:serviceaccount:atlantis:atlantis-openbao',
+            'system:serviceaccount:atlantis:atlantis-authentik',
+            'system:serviceaccount:atlantis:atlantis-forgejo',
+        ):
+            self.assertIn(expected, atl_aws)
 
 
 if __name__ == "__main__":

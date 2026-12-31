@@ -79,7 +79,15 @@ output "iam_role_arns" {
       k8s_gitops_publisher    = aws_iam_role.k8s_gitops_publisher.arn
     },
     { for k, r in aws_iam_role.eso : "eso_${k}" => r.arn },
+    { for k, r in aws_iam_role.atlantis : "atlantis_${k}" => r.arn },
   )
+}
+
+output "atlantis_permission_boundary_arns" {
+  value = {
+    atlantis_aws  = aws_iam_policy.atlantis_aws_boundary.arn
+    workload_role = aws_iam_policy.atlantis_workload_role_boundary.arn
+  }
 }
 
 output "cloudtrail_bucket" {

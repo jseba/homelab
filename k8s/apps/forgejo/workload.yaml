@@ -131,7 +131,7 @@ data:
     ENABLED = false
 
     [webhook]
-    ALLOWED_HOST_LIST = ci.apps.jseba.dev
+    ALLOWED_HOST_LIST = ci.apps.jseba.dev,*.atlantis.svc.cluster.local
 ---
 apiVersion: v1
 kind: Service
@@ -175,7 +175,7 @@ spec:
   template:
     metadata:
       annotations:
-        forgejo.sebalabs.internal/config-revision: "5"
+        forgejo.sebalabs.internal/config-revision: "6"
       labels:
         app.kubernetes.io/name: forgejo
         app.kubernetes.io/component: server

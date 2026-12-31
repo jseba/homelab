@@ -58,6 +58,24 @@ locals {
       mount           = "kv"
       kv_path         = "services/woodpecker/*"
     }
+    eso-openbao-atlantis = {
+      namespace       = "atlantis"
+      service_account = "eso-openbao"
+      mount           = "kv"
+      kv_path         = "services/atlantis/*"
+    }
+    atlantis-authentik = {
+      namespace       = "atlantis"
+      service_account = "atlantis-authentik"
+      mount           = "kv"
+      kv_path         = "services/authentik/tofu"
+    }
+    atlantis-forgejo = {
+      namespace       = "atlantis"
+      service_account = "atlantis-forgejo"
+      mount           = "kv"
+      kv_path         = "services/forgejo/tofu"
+    }
   }
 
   kubernetes_identities = merge(
@@ -77,6 +95,14 @@ locals {
       openbao-tofu-apply = {
         namespace       = "openbao-admin"
         service_account = "openbao-tofu-apply"
+      }
+      atlantis-openbao-plan = {
+        namespace       = "atlantis"
+        service_account = "atlantis-openbao"
+      }
+      atlantis-openbao-apply = {
+        namespace       = "atlantis"
+        service_account = "atlantis-openbao"
       }
       woodpecker-openbao-bridge = {
         namespace       = "woodpecker"
@@ -151,6 +177,79 @@ locals {
     "path \"sys/policies/acl/${policy_name}\" { capabilities = [\"read\"] }"
   ])
 
+  openbao_tofu_plan_base_policy = <<-EOT
+    path "sys/mounts/kv" { capabilities = ["read"] }
+    path "sys/mounts/oidc" { capabilities = ["read"] }
+    path "sys/mounts/oidc/tune" { capabilities = ["read"] }
+    path "sys/mounts/ci" { capabilities = ["read"] }
+    path "sys/mounts/ci/tune" { capabilities = ["read"] }
+    path "sys/mounts/auth/kubernetes" { capabilities = ["read"] }
+    path "sys/mounts/auth/recovery-userpass" { capabilities = ["read"] }
+    path "sys/mounts/auth/kubernetes/tune" { capabilities = ["read"] }
+    path "sys/mounts/auth/recovery-userpass/tune" { capabilities = ["read"] }
+    path "sys/auth/kubernetes" { capabilities = ["read"] }
+    path "sys/auth/recovery-userpass" { capabilities = ["read"] }
+    path "auth/kubernetes/config" { capabilities = ["read"] }
+    ${local.openbao_tofu_role_paths}
+    ${local.openbao_tofu_policy_paths}
+    path "kv/config" {
+      capabilities = ["create", "read", "update"]
+      allowed_parameters = {
+        cas_required         = []
+        delete_version_after = []
+        max_versions         = []
+      }
+    }
+    path "oidc/config" {
+      capabilities = ["read"]
+    }
+    path "ci/config" {
+      capabilities = ["read"]
+    }
+  EOT
+
+  openbao_tofu_apply_policy = <<-EOT
+    path "sys/mounts/kv" { capabilities = ["read"] }
+    path "sys/mounts/oidc" { capabilities = ["create", "read", "update"] }
+    path "sys/mounts/oidc/tune" { capabilities = ["read", "update"] }
+    path "sys/mounts/ci" { capabilities = ["create", "read", "update"] }
+    path "sys/mounts/ci/tune" { capabilities = ["read", "update"] }
+    path "sys/mounts/auth/kubernetes" { capabilities = ["read"] }
+    path "sys/mounts/auth/recovery-userpass" { capabilities = ["read"] }
+    path "sys/mounts/auth/kubernetes/tune" { capabilities = ["read"] }
+    path "sys/mounts/auth/recovery-userpass/tune" { capabilities = ["read"] }
+    path "sys/auth/kubernetes" { capabilities = ["read"] }
+    path "sys/auth/recovery-userpass" { capabilities = ["read"] }
+    path "auth/kubernetes/config" { capabilities = ["create", "read", "update"] }
+    path "auth/kubernetes/role/*" { capabilities = ["create", "read", "update", "delete"] }
+    path "sys/policies/acl/*" { capabilities = ["create", "read", "update", "delete"] }
+    path "sys/policies/acl/openbao-root-recovery" { capabilities = ["read"] }
+    path "kv/config" {
+      capabilities = ["create", "read", "update"]
+      allowed_parameters = {
+        cas_required         = []
+        delete_version_after = []
+        max_versions         = []
+      }
+    }
+    path "oidc/config" {
+      capabilities = ["create", "read", "update"]
+      allowed_parameters = {
+        cas_required         = []
+        delete_version_after = []
+        max_versions         = []
+      }
+    }
+    path "ci/config" {
+      capabilities = ["create", "read", "update"]
+      allowed_parameters = {
+        cas_required         = []
+        delete_version_after = []
+        max_versions         = []
+      }
+    }
+  EOT
+
   identity_policies = merge(
     {
       eso-openbao               = <<-EOT
@@ -210,83 +309,20 @@ locals {
         }
       EOT
       openbao-tofu              = <<-EOT
-        path "sys/mounts/kv" { capabilities = ["read"] }
-        path "sys/mounts/oidc" { capabilities = ["read"] }
-        path "sys/mounts/oidc/tune" { capabilities = ["read"] }
-        path "sys/mounts/ci" { capabilities = ["read"] }
-        path "sys/mounts/ci/tune" { capabilities = ["read"] }
-        path "sys/mounts/auth/kubernetes" { capabilities = ["read"] }
-        path "sys/mounts/auth/recovery-userpass" { capabilities = ["read"] }
-        path "sys/mounts/auth/kubernetes/tune" { capabilities = ["read"] }
-        path "sys/mounts/auth/recovery-userpass/tune" { capabilities = ["read"] }
-        path "sys/auth/kubernetes" { capabilities = ["read"] }
-        path "sys/auth/recovery-userpass" { capabilities = ["read"] }
-        path "auth/kubernetes/config" { capabilities = ["read"] }
-        ${local.openbao_tofu_role_paths}
-        ${local.openbao_tofu_policy_paths}
+        ${local.openbao_tofu_plan_base_policy}
         path "sys/storage/raft/configuration" { capabilities = ["read"] }
         path "sys/storage/raft/snapshot" { capabilities = ["read"] }
-        path "kv/config" {
-          capabilities = ["create", "read", "update"]
-          allowed_parameters = {
-            cas_required         = []
-            delete_version_after = []
-            max_versions         = []
-          }
-        }
-        path "oidc/config" {
-          capabilities = ["read"]
-        }
-        path "ci/config" {
-          capabilities = ["read"]
-        }
       EOT
-      openbao-tofu-apply        = <<-EOT
-        path "sys/mounts/kv" { capabilities = ["read"] }
-        path "sys/mounts/oidc" { capabilities = ["create", "read", "update"] }
-        path "sys/mounts/oidc/tune" { capabilities = ["read", "update"] }
-        path "sys/mounts/ci" { capabilities = ["create", "read", "update"] }
-        path "sys/mounts/ci/tune" { capabilities = ["read", "update"] }
-        path "sys/mounts/auth/kubernetes" { capabilities = ["read"] }
-        path "sys/mounts/auth/recovery-userpass" { capabilities = ["read"] }
-        path "sys/mounts/auth/kubernetes/tune" { capabilities = ["read"] }
-        path "sys/mounts/auth/recovery-userpass/tune" { capabilities = ["read"] }
-        path "sys/auth/kubernetes" { capabilities = ["read"] }
-        path "sys/auth/recovery-userpass" { capabilities = ["read"] }
-        path "auth/kubernetes/config" { capabilities = ["create", "read", "update"] }
-        path "auth/kubernetes/role/*" { capabilities = ["create", "read", "update", "delete"] }
-        path "sys/policies/acl/*" { capabilities = ["create", "read", "update", "delete"] }
-        path "sys/policies/acl/openbao-root-recovery" { capabilities = ["read"] }
-        path "kv/config" {
-          capabilities = ["create", "read", "update"]
-          allowed_parameters = {
-            cas_required         = []
-            delete_version_after = []
-            max_versions         = []
-          }
-        }
-        path "oidc/config" {
-          capabilities = ["create", "read", "update"]
-          allowed_parameters = {
-            cas_required         = []
-            delete_version_after = []
-            max_versions         = []
-          }
-        }
-        path "ci/config" {
-          capabilities = ["create", "read", "update"]
-          allowed_parameters = {
-            cas_required         = []
-            delete_version_after = []
-            max_versions         = []
-          }
-        }
-      EOT
+      openbao-tofu-apply        = local.openbao_tofu_apply_policy
+      atlantis-openbao-plan     = local.openbao_tofu_plan_base_policy
+      atlantis-openbao-apply    = local.openbao_tofu_apply_policy
     },
     local.service_reader_policies,
     {
       authentik-tofu      = "${local.service_reader_policies["authentik-tofu"]}\n${local.authentik_oidc_publisher_policy}"
+      atlantis-authentik  = "${local.service_reader_policies["atlantis-authentik"]}\n${local.authentik_oidc_publisher_policy}"
       forgejo-tofu        = "${local.service_reader_policies["forgejo-tofu"]}\n${local.forgejo_tofu_ci_scaffolding_policy}"
+      atlantis-forgejo    = "${local.service_reader_policies["atlantis-forgejo"]}\n${local.forgejo_tofu_ci_scaffolding_policy}"
       eso-openbao-forgejo = <<-EOT
         ${local.service_reader_policies["eso-openbao-forgejo"]}
         path "oidc/data/forgejo" {

@@ -59,9 +59,9 @@ class GitForgeFoundationsTests(unittest.TestCase):
             'role_name = "sebalabs-k8s-forgejo-restore"',
             'role_name = "sebalabs-k8s-woodpecker-backup"',
             'role_name = "sebalabs-k8s-woodpecker-restore"',
-            'name               = "sebalabs-k8s-forgejo-git-backup"',
         ):
             self.assertIn(expected, backups_tf)
+        self.assertRegex(backups_tf, r'name\s*=\s*"sebalabs-k8s-forgejo-git-backup"')
 
         # forgejo-git-backup must be write-only under git-repos/* with zero read or delete rights.
         git_policy_match = re.search(

@@ -36,3 +36,14 @@ The isolated `woodpecker-gitops-publish` namespace and dedicated `role=gitops-pu
 
 **Break-glass push mirror**:
 The private GitHub repository (`github.com/jseba/homelab`) kept continuously synchronized by automated Forgejo push-mirroring whose `.github/workflows/publish-gitops-oci.yml` workflow is restricted to manual `workflow_dispatch` triggers, allowing cold-cluster or in-cluster forge outage recovery to push and KMS Cosign-sign AWS ECR `sebalabs/gitops-manifests` without racing steady-state Woodpecker publishing or creating a circular Layer-0/Layer-1 bootstrap dependency.
+
+### Dedicated OCI registry
+
+**Trust-tier OCI namespace**:
+The top-level repository prefix structure in Project Zot (`https://registry.apps.jseba.dev`, `ADR 0004`) partitioning signed release artifacts (`production/<org>/<repo>/<image>:<tag>`), reserved ephemeral branch/PR scratch images (`branches/<org>/<repo>/<image>:<branch-or-pr-tag>`, hard-denied outside `woodpecker-runs` by `ValidatingAdmissionPolicy/zot-production-tier-guardrail`), and on-demand upstream pull-through mirrors (`cache/<upstream>/...`) over a single deduplicated SeaweedFS S3 bucket (`zot-storage`).
+
+**OCI registry publisher boundary**:
+The isolated `woodpecker-registry-publish` namespace (`role=registry-publisher`, `PSA restricted`) where `ServiceAccount/oci-publisher` receives admission-injected short-lived projected OIDC tokens strictly on non-clone `publish-*` containers—authenticating keylessly to Project Zot (`audience: zot`, zero `"delete"` permission, push-once CEL immutability on every non-`main` tag) and to AWS KMS (`alias/sebalabs-k8s-oci-cosign`, isolated from `alias/sebalabs-k8s-gitops-cosign`) via `sebalabs-k8s-oci-publisher`.
+
+**Offline OCI layer assembly**:
+Deterministic on-disk composition (`scripts/append-oci-layer.py`) of Chainguard `apko` base tarballs and SHA-256-verified extra layers into a validated `.out/image.tar` inside unprivileged build steps before `crane push`, eliminating remote temporary staging tags and CI registry `delete` permissions.

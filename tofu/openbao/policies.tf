@@ -64,6 +64,12 @@ locals {
       mount           = "kv"
       kv_path         = "services/atlantis/*"
     }
+    eso-openbao-zot = {
+      namespace       = "zot"
+      service_account = "eso-openbao"
+      mount           = "kv"
+      kv_path         = "services/zot/*"
+    }
     atlantis-authentik = {
       namespace       = "atlantis"
       service_account = "atlantis-authentik"
@@ -326,6 +332,12 @@ locals {
       eso-openbao-forgejo = <<-EOT
         ${local.service_reader_policies["eso-openbao-forgejo"]}
         path "oidc/data/forgejo" {
+          capabilities = ["read"]
+        }
+      EOT
+      eso-openbao-zot     = <<-EOT
+        ${local.service_reader_policies["eso-openbao-zot"]}
+        path "oidc/data/zot" {
           capabilities = ["read"]
         }
       EOT

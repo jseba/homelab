@@ -110,6 +110,13 @@ data:
         attrs:
           is_superuser: false
 
+      - id: zot-admins-group
+        model: authentik_core.group
+        identifiers:
+          name: zot-admins
+        attrs:
+          is_superuser: false
+
       # Reconcile role and group memberships on josh_admin once that user exists
       # (password, email, and MFA devices remain managed out-of-band by the operator).
       # Guarded with !Find so an empty DB never fails clean-slate bootstrap.
@@ -129,6 +136,7 @@ data:
             - !KeyOf grafana-viewers-group
             - !KeyOf grafana-admins-group
             - !KeyOf k8s-admins-group
+            - !KeyOf zot-admins-group
 
       # Reconcile low-privilege daily-driver memberships on josh once that user exists:
       # zero Authentik admin roles, zero Forgejo/Woodpecker/Grafana/K8s admin groups,

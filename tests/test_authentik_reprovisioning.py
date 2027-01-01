@@ -122,6 +122,7 @@ class AuthentikReprovisioningBoundaryTests(unittest.TestCase):
                 "grafana-viewers",
                 "grafana-admins",
                 "k8s-admins",
+                "zot-admins",
             },
         )
         for g in group_entries:
@@ -145,6 +146,7 @@ class AuthentikReprovisioningBoundaryTests(unittest.TestCase):
                 "grafana-viewers-group",
                 "grafana-admins-group",
                 "k8s-admins-group",
+                "zot-admins-group",
             ],
         )
         self.assertEqual(
@@ -229,9 +231,11 @@ class AuthentikReprovisioningBoundaryTests(unittest.TestCase):
         self.assertIn('eso-openbao-nautobot = {', ob_pol)
         self.assertIn('eso-openbao-forgejo = {', ob_pol)
         self.assertIn('eso-openbao-woodpecker = {', ob_pol)
+        self.assertIn('eso-openbao-zot = {', ob_pol)
         self.assertIn('path "oidc/data/*"', ob_pol)
         self.assertIn('path "oidc/metadata/*"', ob_pol)
         self.assertIn('path "oidc/data/forgejo"', ob_pol)
+        self.assertIn('path "oidc/data/zot"', ob_pol)
 
         # 3. tofu/authentik publishes Grafana, Nautobot, and Forgejo OIDC client secrets to OpenBao oidc/ mount.
         grafana_tf = (TOFU_AUTHENTIK / "grafana-pilot.tf").read_text(encoding="utf-8")
@@ -249,6 +253,12 @@ class AuthentikReprovisioningBoundaryTests(unittest.TestCase):
         self.assertIn('mount               = "oidc"', forgejo_tf)
         self.assertIn('name                = "forgejo"', forgejo_tf)
         self.assertIn("https://git.apps.jseba.dev/user/oauth2/authentik/callback", forgejo_tf)
+
+        zot_tf = (TOFU_AUTHENTIK / "zot.tf").read_text(encoding="utf-8")
+        self.assertIn('resource "vault_kv_secret_v2" "zot_oidc"', zot_tf)
+        self.assertIn('mount               = "oidc"', zot_tf)
+        self.assertIn('name                = "zot"', zot_tf)
+        self.assertIn("https://registry.apps.jseba.dev/zot/auth/callback/openid", zot_tf)
 
         tofu_sh = (TOFU_AUTHENTIK / "tofu.sh").read_text(encoding="utf-8")
         common_sh = (ROOT / "tofu/lib/tofu-common.sh").read_text(encoding="utf-8")

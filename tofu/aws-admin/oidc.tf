@@ -12,6 +12,7 @@ locals {
     argocd_eso             = "system:serviceaccount:argocd:eso-aws"
     flux_source_controller = "system:serviceaccount:flux-system:source-controller"
     gitops_publisher       = "system:serviceaccount:woodpecker-gitops-publish:ecr-publisher"
+    oci_publisher          = "system:serviceaccount:woodpecker-registry-publish:oci-publisher"
   }
 
   oidc_discovery_document = jsonencode({

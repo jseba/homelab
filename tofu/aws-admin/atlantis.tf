@@ -51,6 +51,7 @@ locals {
     aws_iam_role.external_dns.arn,
     aws_iam_role.flux_source_controller.arn,
     aws_iam_role.k8s_gitops_publisher.arn,
+    aws_iam_role.k8s_oci_publisher.arn,
     aws_iam_role.eso["openbao"].arn,
     aws_iam_role.eso["piraeus"].arn,
     aws_iam_role.eso["workload_gateway"].arn,

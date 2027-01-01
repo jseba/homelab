@@ -110,6 +110,7 @@ class SeaweedfsFoundationManifestTests(unittest.TestCase):
             '"name": "observability"',
             '"name": "forgejo"',
             '"name": "woodpecker"',
+            '"name": "zot"',
         ):
             self.assertIn(identity, tpl)
         for scoped_action in (
@@ -121,6 +122,10 @@ class SeaweedfsFoundationManifestTests(unittest.TestCase):
             '"Write:woodpecker-cache"',
             '"List:woodpecker-cache"',
             '"Tagging:woodpecker-cache"',
+            '"Read:zot-storage"',
+            '"Write:zot-storage"',
+            '"List:zot-storage"',
+            '"Tagging:zot-storage"',
         ):
             self.assertIn(scoped_action, tpl)
 

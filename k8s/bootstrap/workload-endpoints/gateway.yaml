@@ -156,3 +156,20 @@ spec:
           selector:
             matchLabels:
               kubernetes.io/metadata.name: woodpecker
+    - name: zot-https
+      protocol: HTTPS
+      port: 443
+      hostname: registry.apps.jseba.dev
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: zot-tls
+      allowedRoutes:
+        kinds:
+          - kind: HTTPRoute
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: zot

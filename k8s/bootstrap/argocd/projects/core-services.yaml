@@ -49,6 +49,8 @@ spec:
       namespace: woodpecker-gitops-publish
     - server: https://kubernetes.default.svc
       namespace: atlantis
+    - server: https://kubernetes.default.svc
+      namespace: zot
     # Explicit denies for every Layer-0 Flux-managed foundation namespace:
     - server: "*"
       namespace: "!flux-system"

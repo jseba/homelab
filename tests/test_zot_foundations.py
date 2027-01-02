@@ -1,4 +1,5 @@
-"""Validate Project Zot OCI registry (ADR 0004 / LAB-156) cloud, OIDC, OpenBao, and SeaweedFS foundations."""
+"""Validate Project Zot OCI registry (ADR 0004 / LAB-156 / LAB-157) cloud, OIDC, OpenBao, SeaweedFS, and Layer-0 edge foundations."""
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -9,6 +10,19 @@ ROOT = Path(__file__).resolve().parents[1]
 TOFU_AWS_ADMIN = ROOT / "tofu/aws-admin"
 TOFU_OPENBAO = ROOT / "tofu/openbao"
 TOFU_AUTHENTIK = ROOT / "tofu/authentik"
+WORKLOAD_ENDPOINTS = ROOT / "k8s/bootstrap/workload-endpoints"
+
+
+def yq_docs(path: Path) -> list[dict]:
+    res = subprocess.run(
+        ["yq", "eval-all", "-o=json", "[.]", str(path)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=5,
+    )
+    return [d for d in json.loads(res.stdout) if isinstance(d, dict)]
 
 
 class ZotFoundationsTests(unittest.TestCase):
@@ -149,6 +163,110 @@ class ZotFoundationsTests(unittest.TestCase):
             "fetch_key         = false",
         ):
             self.assertIn(expected, zot_tf)
+
+    def test_layer0_route53_acme_policies_tls_and_private_gateway_admit_zot(self):
+        policy_docs = [
+            d
+            for d in yq_docs(WORKLOAD_ENDPOINTS / "https/route53-policy.yaml")
+            if d.get("kind") == "ValidatingAdmissionPolicy"
+        ]
+        self.assertEqual(len(policy_docs), 2)
+        for pol in policy_docs:
+            vars_by_name = {v["name"]: v["expression"] for v in pol["spec"]["variables"]}
+            approved = vars_by_name["approvedHostname"]
+            for entry in (
+                "'workload-gateway/zot-lets-encrypt-staging': 'registry.apps.jseba.dev'",
+                "'workload-gateway/zot-lets-encrypt': 'registry.apps.jseba.dev'",
+            ):
+                self.assertIn(entry, approved)
+
+        tls_docs = yq_docs(WORKLOAD_ENDPOINTS / "tls-certs.yaml")
+        issuers = {d["metadata"]["name"]: d for d in tls_docs if d.get("kind") == "Issuer"}
+        certs = {d["metadata"]["name"]: d for d in tls_docs if d.get("kind") == "Certificate"}
+        for issuer_name, expected_server, expected_account in (
+            (
+                "zot-lets-encrypt-staging",
+                "https://acme-staging-v02.api.letsencrypt.org/directory",
+                "pilot-lets-encrypt-staging-account",
+            ),
+            (
+                "zot-lets-encrypt",
+                "https://acme-v02.api.letsencrypt.org/directory",
+                "pilot-lets-encrypt-account",
+            ),
+        ):
+            self.assertIn(issuer_name, issuers)
+            acme = issuers[issuer_name]["spec"]["acme"]
+            self.assertEqual(acme["server"], expected_server)
+            self.assertIs(acme["disableAccountKeyGeneration"], True)
+            self.assertEqual(acme["privateKeySecretRef"]["name"], expected_account)
+            solver = acme["solvers"][0]
+            self.assertEqual(solver["selector"]["dnsNames"], ["registry.apps.jseba.dev"])
+            self.assertEqual(solver["dns01"]["route53"]["region"], "us-west-2")
+            self.assertEqual(solver["dns01"]["route53"]["hostedZoneID"], "Z007954423FUHXI9D1JD9")
+
+        cert = certs["zot"]
+        self.assertEqual(cert["spec"]["secretName"], "zot-tls")
+        self.assertEqual(cert["spec"]["dnsNames"], ["registry.apps.jseba.dev"])
+        self.assertEqual(cert["spec"]["issuerRef"], {"name": "zot-lets-encrypt", "kind": "Issuer"})
+        self.assertEqual(cert["spec"]["privateKey"]["algorithm"], "RSA")
+        self.assertEqual(cert["spec"]["privateKey"]["size"], 3072)
+        self.assertEqual(cert["spec"]["privateKey"]["rotationPolicy"], "Always")
+
+        gw = next(d for d in yq_docs(WORKLOAD_ENDPOINTS / "gateway.yaml") if d.get("kind") == "Gateway")
+        zot_listener = next(item for item in gw["spec"]["listeners"] if item["name"] == "zot-https")
+        self.assertEqual(zot_listener["protocol"], "HTTPS")
+        self.assertEqual(zot_listener["port"], 443)
+        self.assertEqual(zot_listener["hostname"], "registry.apps.jseba.dev")
+        self.assertEqual(zot_listener["tls"]["mode"], "Terminate")
+        self.assertEqual(zot_listener["tls"]["certificateRefs"], [{"kind": "Secret", "name": "zot-tls"}])
+        self.assertEqual(
+            zot_listener["allowedRoutes"]["namespaces"]["selector"]["matchLabels"],
+            {"kubernetes.io/metadata.name": "zot"},
+        )
+
+    def test_argocd_core_services_appproject_admits_zot_and_preserves_layer0_denies(self):
+        proj = yq_docs(ROOT / "k8s/bootstrap/argocd/projects/core-services.yaml")[0]
+        dests = proj["spec"]["destinations"]
+        allowed = {d["namespace"] for d in dests if not d["namespace"].startswith("!")}
+        denied = {d["namespace"][1:] for d in dests if d["namespace"].startswith("!")}
+        self.assertIn("zot", allowed)
+        for layer0 in (
+            "flux-system",
+            "argocd",
+            "kube-system",
+            "openbao",
+            "openbao-admin",
+            "external-secrets",
+            "cert-manager",
+            "trust-manager",
+            "piraeus-datastore",
+            "cluster-secrets",
+            "workload-gateway",
+            "cnpg-system",
+            "kured",
+        ):
+            self.assertIn(layer0, denied)
+
+    def test_router_lan_dns_publishes_zot_registry_and_acme_forward(self):
+        router_doc = yq_docs(ROOT / "ansible/host_vars/router.yml")[0]
+        hosts = {
+            f"{h['hostname']}.{h['domain']}": h
+            for h in router_doc["router_services_dns_static_hosts"]
+        }
+        self.assertIn("registry.apps.jseba.dev", hosts)
+        self.assertEqual(hosts["registry.apps.jseba.dev"]["rr"], "A")
+        self.assertEqual(hosts["registry.apps.jseba.dev"]["server"], "172.16.80.17")
+        self.assertIs(hosts["registry.apps.jseba.dev"]["production_only"], True)
+
+        self.assertIn(
+            "_acme-challenge.registry.apps.jseba.dev",
+            set(router_doc["router_services_dns_public_forward_names"]),
+        )
+        self.assertIn(
+            "registry.apps.jseba.dev",
+            set(router_doc["router_services_local_zones"]),
+        )
 
 
 if __name__ == "__main__":

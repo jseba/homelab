@@ -1,6 +1,6 @@
 # Layer-0 Gateway TLS Issuers and Certificates for workload-gateway listeners
-# (grafana-https, authentik-https, nautobot-https, forgejo-https, woodpecker-https),
-# managed by Flux Wave 3.
+# (grafana-https, authentik-https, nautobot-https, forgejo-https, woodpecker-https,
+# zot-https), managed by Flux Wave 3.
 apiVersion: cert-manager.io/v1
 kind: Issuer
 metadata:
@@ -221,6 +221,63 @@ spec:
     - ci.apps.jseba.dev
   issuerRef:
     name: woodpecker-lets-encrypt
+    kind: Issuer
+  privateKey:
+    algorithm: RSA
+    size: 3072
+    rotationPolicy: Always
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: zot-lets-encrypt-staging
+  namespace: workload-gateway
+spec:
+  acme:
+    server: https://acme-staging-v02.api.letsencrypt.org/directory
+    disableAccountKeyGeneration: true
+    privateKeySecretRef:
+      name: pilot-lets-encrypt-staging-account
+    solvers:
+      - selector:
+          dnsNames:
+            - registry.apps.jseba.dev
+        dns01:
+          route53:
+            region: us-west-2
+            hostedZoneID: Z007954423FUHXI9D1JD9
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: zot-lets-encrypt
+  namespace: workload-gateway
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    disableAccountKeyGeneration: true
+    privateKeySecretRef:
+      name: pilot-lets-encrypt-account
+    solvers:
+      - selector:
+          dnsNames:
+            - registry.apps.jseba.dev
+        dns01:
+          route53:
+            region: us-west-2
+            hostedZoneID: Z007954423FUHXI9D1JD9
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: zot
+  namespace: workload-gateway
+spec:
+  secretName: zot-tls
+  dnsNames:
+    - registry.apps.jseba.dev
+  issuerRef:
+    name: zot-lets-encrypt
     kind: Issuer
   privateKey:
     algorithm: RSA

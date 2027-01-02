@@ -89,25 +89,37 @@ class WoodpeckerPipelineTests(unittest.TestCase):
         self.assertEqual(tc_val["labels"], {"platform": "linux/amd64", "role": "general"})
         tc_pr = next(r for r in tc_val["when"] if r.get("event") == "pull_request")
         self.assertIn("k8s/apps/woodpecker/toolchain/**", tc_pr["path"]["include"])
+        self.assertIn("scripts/append-oci-layer.py", tc_pr["path"]["include"])
         self.assertEqual(
             [s["name"] for s in tc_val["steps"]],
-            ["build-extra-layer", "build-wolfi-base", "verify-build-artifacts"],
+            ["build-extra-layer", "build-wolfi-base", "assemble-image", "validate-oci-tarball"],
         )
         self.assertIn("apko", tc_val["steps"][1]["image"])
         self.assertIn("build", tc_val["steps"][1]["entrypoint"])
         self.assertNotIn("publish", tc_val["steps"][1]["entrypoint"])
+        self.assertIn("scripts/append-oci-layer.py", "\n".join(tc_val["steps"][2]["commands"]))
+        self.assertEqual(
+            tc_val["steps"][3]["entrypoint"],
+            ["/ko-app/crane", "validate", "--tarball", ".out/image.tar"],
+        )
 
         atl_val = yq_doc(WOODPECKER_DIR / "atlantis-image-validate.yaml")
         self.assertEqual(atl_val["labels"], {"platform": "linux/amd64", "role": "general"})
         atl_pr = next(r for r in atl_val["when"] if r.get("event") == "pull_request")
         self.assertIn("k8s/apps/atlantis/image/**", atl_pr["path"]["include"])
+        self.assertIn("scripts/append-oci-layer.py", atl_pr["path"]["include"])
         self.assertEqual(
             [s["name"] for s in atl_val["steps"]],
-            ["build-extra-layer", "build-wolfi-base", "verify-build-artifacts"],
+            ["build-extra-layer", "build-wolfi-base", "assemble-image", "validate-oci-tarball"],
         )
         self.assertIn("apko", atl_val["steps"][1]["image"])
         self.assertIn("build", atl_val["steps"][1]["entrypoint"])
         self.assertNotIn("publish", atl_val["steps"][1]["entrypoint"])
+        self.assertIn("scripts/append-oci-layer.py", "\n".join(atl_val["steps"][2]["commands"]))
+        self.assertEqual(
+            atl_val["steps"][3]["entrypoint"],
+            ["/ko-app/crane", "validate", "--tarball", ".out/image.tar"],
+        )
 
     def test_atlantis_publish_pipeline_is_main_only_and_image_is_rootless(self):
         pub = yq_doc(WOODPECKER_DIR / "publish-atlantis-oci.yaml")

@@ -1,12 +1,14 @@
 # Pull-request validation for the rootless Atlantis runtime image.
 # Runs in the general woodpecker-runs pool with ZERO registry push credentials:
 # builds both the SHA-256-verified Atlantis binary layer and the Wolfi OCI base
-# tarball via Chainguard apko without pushing to Forgejo.
+# tarball via Chainguard apko, assembles the multi-layer image offline via
+# scripts/append-oci-layer.py, and validates the tarball with crane.
 when:
   - event: pull_request
     path:
       include:
         - "k8s/apps/atlantis/image/**"
+        - "scripts/append-oci-layer.py"
         - ".woodpecker/atlantis-image-validate.yaml"
         - ".woodpecker/publish-atlantis-oci.yaml"
   - event: manual
@@ -37,12 +39,22 @@ steps:
       - git.apps.jseba.dev/sebalabs/atlantis:pr-test
       - .out/base.tar
 
-  - name: verify-build-artifacts
+  - name: assemble-image
     image: git.apps.jseba.dev/sebalabs/homelab-ci:v2@sha256:bd29384757031ad21316b0b750ebf13ec439c98aebd6f8fa692dac922c1b7147
     commands:
       - set -euo pipefail
       - test -s .out/base.tar
       - test -s .out/extra-layer.tar
       - tar -tf .out/extra-layer.tar | grep -Fxq "usr/local/bin/atlantis"
-      - ls -lh .out/base.tar .out/extra-layer.tar
-      - sha256sum .out/base.tar .out/extra-layer.tar
+      - python3 scripts/append-oci-layer.py .out/base.tar .out/extra-layer.tar .out/image.tar git.apps.jseba.dev/sebalabs/atlantis:pr-test
+      - test -s .out/image.tar
+      - ls -lh .out/base.tar .out/extra-layer.tar .out/image.tar
+      - sha256sum .out/base.tar .out/extra-layer.tar .out/image.tar
+
+  - name: validate-oci-tarball
+    image: gcr.io/go-containerregistry/crane:debug@sha256:dfb14543fc9d2b6231e50af38bb6631f60b21e5f93489c18b1f92f1f23e712b1
+    entrypoint:
+      - /ko-app/crane
+      - validate
+      - --tarball
+      - .out/image.tar

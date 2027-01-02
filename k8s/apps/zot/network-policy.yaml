@@ -1,0 +1,108 @@
+# Default-deny ingress and egress for Project Zot, paired with scoped
+# CiliumNetworkPolicy rules for Gateway HTTPS ingress, Authentik OIDC,
+# CloudFront Kubernetes OIDC JWKS (oidc.apps.jseba.dev), Trivy DB updates,
+# and upstream pull-through cache registries.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: zot
+  namespace: zot
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: zot
+      app.kubernetes.io/component: registry
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              prometheus: prometheus-stack-prometheus
+      ports:
+        - protocol: TCP
+          port: 5000
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: woodpecker
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: woodpecker-runs
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: woodpecker-gitops-publish
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: woodpecker-registry-publish
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: atlantis
+      ports:
+        - protocol: TCP
+          port: 5000
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Cilium Gateway Envoy evaluates originating-pod egress policy against the resolved backend pod/port
+    # after terminating TLS for https://sso.jseba-auth.dev (authentik-server:9000).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: authentik
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: authentik
+              app.kubernetes.io/component: server
+      ports:
+        - protocol: TCP
+          port: 9000
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: zot-gateway-and-egress
+  namespace: zot
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: zot
+      app.kubernetes.io/component: registry
+  ingress:
+    # Private LAN/Tailscale and node containerd pulls via Cilium Gateway/private-workloads (172.16.80.17:443 -> 5000).
+    - fromEntities:
+        - ingress
+      toPorts:
+        - ports:
+            - port: "5000"
+              protocol: TCP
+  egress:
+    # Permit Cilium node-local Envoy proxy interception when Zot dials Authentik OIDC (https://sso.jseba-auth.dev).
+    - toEntities:
+        - ingress
+    # Outbound HTTPS (443) for Kubernetes OIDC JWKS (oidc.apps.jseba.dev), Trivy vulnerability DBs,
+    # and upstream pull-through cache registries (docker.io, ghcr.io, gcr.io, quay.io, cgr.dev, registry.k8s.io).
+    - toEntities:
+        - world
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP

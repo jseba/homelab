@@ -1,0 +1,17 @@
+# Public ECC_NIST_P256 Cosign verification key exported from AWS KMS
+# alias/sebalabs-k8s-oci-cosign (contains public key material only; zero private keys).
+# Copied into /var/lib/zot/_cosign/ on every pod start by init-bootstrap so Zot's
+# extensions.trust (cosign: true) cryptographically verifies internal OCI signatures.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: zot-cosign-pub
+  namespace: zot
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+data:
+  sebalabs-oci-cosign.pub: |
+    -----BEGIN PUBLIC KEY-----
+    MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEntilqg1/ik2f9c8n/omDSKQAnoGo
+    lOSats6q1cy+B/mi9cyCHCDlGJWXhIXnud9A8LRFSX7ZZiQNyrT0VOQcJg==
+    -----END PUBLIC KEY-----

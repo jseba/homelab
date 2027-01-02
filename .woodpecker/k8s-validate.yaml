@@ -70,4 +70,5 @@ steps:
           tests/test_node_pinning.py \
           tests/test_seaweedfs_foundation.py \
           tests/test_storage_init.py \
-          tests/test_woodpecker_manifests.py
+          tests/test_woodpecker_manifests.py \
+          tests/test_zot_manifests.py

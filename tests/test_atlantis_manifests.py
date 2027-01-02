@@ -73,7 +73,7 @@ class AtlantisManifestTests(unittest.TestCase):
             pod = deps[name]["spec"]["template"]["spec"]
             self.assertEqual(pod["serviceAccountName"], name)
             self.assertIs(pod["automountServiceAccountToken"], False)
-            self.assertEqual(pod["imagePullSecrets"], [{"name": "forgejo-oci-pull"}])
+            self.assertEqual(pod["imagePullSecrets"], [{"name": "forgejo-oci-pull"}, {"name": "zot-oci-pull"}])
             self.assertIs(pod["securityContext"]["runAsNonRoot"], True)
             self.assertEqual(pod["securityContext"]["runAsUser"], 1000)
             self.assertEqual(pod["securityContext"]["seccompProfile"]["type"], "RuntimeDefault")

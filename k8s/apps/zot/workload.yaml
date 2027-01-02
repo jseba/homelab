@@ -1,0 +1,525 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: zot
+  namespace: zot
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: zot-data
+  namespace: zot
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: piraeus-replicated
+  resources:
+    requests:
+      storage: 100Gi
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: zot-config
+  namespace: zot
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+data:
+  config.base.json: |
+    {
+      "distSpecVersion": "1.1.1",
+      "storage": {
+        "rootDirectory": "/var/lib/zot",
+        "dedupe": true,
+        "remoteCache": false,
+        "gc": true,
+        "gcDelay": "2h",
+        "gcInterval": "24h",
+        "retention": {
+          "delay": "2h",
+          "policies": [
+            {
+              "repositories": ["production/**"],
+              "deleteReferrers": false,
+              "deleteUntagged": true,
+              "keepTags": [
+                {
+                  "patterns": ["^main$", "^v.*"]
+                },
+                {
+                  "patterns": ["^sha-.*"],
+                  "mostRecentlyPushedCount": 20
+                }
+              ]
+            },
+            {
+              "repositories": ["branches/**"],
+              "deleteReferrers": false,
+              "deleteUntagged": true,
+              "keepTags": [
+                {
+                  "patterns": [".*"],
+                  "pushedWithin": "168h"
+                }
+              ]
+            },
+            {
+              "repositories": ["cache/**"],
+              "deleteReferrers": false,
+              "deleteUntagged": false,
+              "keepTags": [
+                {
+                  "patterns": [".*"],
+                  "pulledWithin": "720h"
+                }
+              ],
+              "keepUntagged": {
+                "pulledWithin": "720h"
+              }
+            }
+          ]
+        }
+      },
+      "http": {
+        "address": "0.0.0.0",
+        "port": "5000",
+        "externalUrl": "https://registry.apps.jseba.dev",
+        "realm": "registry.apps.jseba.dev",
+        "compat": ["docker2s2"],
+        "auth": {
+          "failDelay": 2,
+          "apikey": true,
+          "secureSession": true,
+          "htpasswd": {
+            "path": "/run/secrets/htpasswd/htpasswd"
+          },
+          "openid": {
+            "providers": {
+              "oidc": {
+                "name": "Authentik",
+                "clientid": "kosmos-zot",
+                "clientsecret": "__ZOT_OIDC_CLIENT_SECRET__",
+                "issuer": "https://sso.jseba-auth.dev/application/o/zot/",
+                "scopes": ["openid", "profile", "email"],
+                "claimMapping": {
+                  "username": "preferred_username",
+                  "groups": "groups"
+                }
+              }
+            }
+          },
+          "bearer": {
+            "oidc": [
+              {
+                "issuer": "https://oidc.apps.jseba.dev",
+                "audiences": ["zot"],
+                "claimMapping": {
+                  "validations": [
+                    {
+                      "expression": "claims.iss == 'https://oidc.apps.jseba.dev'",
+                      "message": "OIDC issuer mismatch"
+                    }
+                  ],
+                  "username": "claims.sub"
+                }
+              }
+            ]
+          }
+        },
+        "accessControl": {
+          "disableAnonymousCatalog": true,
+          "metrics": {
+            "anonymousPolicy": ["read"]
+          },
+          "adminPolicy": {
+            "groups": ["zot-admins", "platform-admins"],
+            "actions": ["read", "create", "update", "delete"]
+          },
+          "repositories": {
+            "production/sebalabs/**": {
+              "policies": [
+                {
+                  "users": ["system:serviceaccount:woodpecker-registry-publish:oci-publisher"],
+                  "actions": ["read", "create", "update"],
+                  "conditions": [
+                    {
+                      "expression": "req.action != 'update' || req.tag == 'main'",
+                      "message": "Only the floating main tag may be updated under production/sebalabs/**"
+                    }
+                  ]
+                },
+                {
+                  "users": ["zot-pull"],
+                  "actions": ["read"]
+                },
+                {
+                  "groups": ["forgejo-users"],
+                  "actions": ["read"]
+                }
+              ]
+            },
+            "branches/sebalabs/**": {
+              "policies": [
+                {
+                  "users": ["zot-pull"],
+                  "actions": ["read"]
+                },
+                {
+                  "groups": ["forgejo-users"],
+                  "actions": ["read"]
+                }
+              ]
+            },
+            "cache/**": {
+              "policies": [
+                {
+                  "users": ["zot-pull"],
+                  "actions": ["read"]
+                },
+                {
+                  "groups": ["forgejo-users"],
+                  "actions": ["read"]
+                }
+              ]
+            },
+            "**": {
+              "policies": [
+                {
+                  "users": ["zot-pull"],
+                  "actions": ["read"]
+                },
+                {
+                  "groups": ["forgejo-users"],
+                  "actions": ["read"]
+                }
+              ]
+            }
+          }
+        }
+      },
+      "log": {
+        "level": "info"
+      },
+      "extensions": {
+        "search": {
+          "enable": true,
+          "cve": {
+            "updateInterval": "24h",
+            "trivy": {
+              "dbRepository": "ghcr.io/aquasecurity/trivy-db",
+              "javaDbRepository": "ghcr.io/aquasecurity/trivy-java-db"
+            }
+          }
+        },
+        "ui": {
+          "enable": true
+        },
+        "trust": {
+          "enable": true,
+          "cosign": true
+        },
+        "metrics": {
+          "enable": true,
+          "prometheus": {
+            "path": "/metrics"
+          }
+        },
+        "sync": {
+          "enable": true,
+          "registries": [
+            {
+              "urls": ["https://registry-1.docker.io"],
+              "onDemand": true,
+              "tlsVerify": true,
+              "maxRetries": 3,
+              "retryDelay": "5s",
+              "content": [
+                {
+                  "prefix": "**",
+                  "destination": "/cache/docker.io",
+                  "stripPrefix": false
+                }
+              ]
+            },
+            {
+              "urls": ["https://ghcr.io"],
+              "onDemand": true,
+              "tlsVerify": true,
+              "maxRetries": 3,
+              "retryDelay": "5s",
+              "content": [
+                {
+                  "prefix": "**",
+                  "destination": "/cache/ghcr.io",
+                  "stripPrefix": false
+                }
+              ]
+            },
+            {
+              "urls": ["https://gcr.io"],
+              "onDemand": true,
+              "tlsVerify": true,
+              "maxRetries": 3,
+              "retryDelay": "5s",
+              "content": [
+                {
+                  "prefix": "**",
+                  "destination": "/cache/gcr.io",
+                  "stripPrefix": false
+                }
+              ]
+            },
+            {
+              "urls": ["https://quay.io"],
+              "onDemand": true,
+              "tlsVerify": true,
+              "maxRetries": 3,
+              "retryDelay": "5s",
+              "content": [
+                {
+                  "prefix": "**",
+                  "destination": "/cache/quay.io",
+                  "stripPrefix": false
+                }
+              ]
+            },
+            {
+              "urls": ["https://cgr.dev"],
+              "onDemand": true,
+              "tlsVerify": true,
+              "maxRetries": 3,
+              "retryDelay": "5s",
+              "content": [
+                {
+                  "prefix": "**",
+                  "destination": "/cache/cgr.dev",
+                  "stripPrefix": false
+                }
+              ]
+            },
+            {
+              "urls": ["https://registry.k8s.io"],
+              "onDemand": true,
+              "tlsVerify": true,
+              "maxRetries": 3,
+              "retryDelay": "5s",
+              "content": [
+                {
+                  "prefix": "**",
+                  "destination": "/cache/registry.k8s.io",
+                  "stripPrefix": false
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: zot
+  namespace: zot
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  labels:
+    app.kubernetes.io/name: zot
+    app.kubernetes.io/component: registry
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: zot
+    app.kubernetes.io/component: registry
+  ports:
+    - name: http
+      port: 5000
+      targetPort: http
+      protocol: TCP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: zot
+  namespace: zot
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  labels:
+    app.kubernetes.io/name: zot
+    app.kubernetes.io/component: registry
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: zot
+      app.kubernetes.io/component: registry
+  template:
+    metadata:
+      annotations:
+        zot.sebalabs.internal/config-revision: "1"
+      labels:
+        app.kubernetes.io/name: zot
+        app.kubernetes.io/component: registry
+    spec:
+      serviceAccountName: zot
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: init-bootstrap
+          image: docker.io/library/python:3.13-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
+          imagePullPolicy: IfNotPresent
+          command:
+            - python3
+            - -c
+            - |
+              import json
+              import os
+              from pathlib import Path
+
+              os.umask(0o077)
+              for d in ("/var/lib/zot/_cosign", "/var/lib/zot/.cache", "/tmp/zot"):
+                  Path(d).mkdir(parents=True, exist_ok=True)
+
+              pub_src = Path("/etc/zot-cosign/sebalabs-oci-cosign.pub")
+              pub_dst = Path("/var/lib/zot/_cosign/sebalabs-oci-cosign.pub")
+              pub_text = pub_src.read_text(encoding="utf-8")
+              if "BEGIN PUBLIC KEY" not in pub_text or "PRIVATE KEY" in pub_text:
+                  raise SystemExit("invalid cosign public key PEM")
+              tmp_pub = pub_dst.with_suffix(".pub.tmp")
+              tmp_pub.write_text(pub_text, encoding="utf-8")
+              os.chmod(tmp_pub, 0o644)
+              os.replace(tmp_pub, pub_dst)
+
+              oidc_secret = Path("/run/secrets/oidc/client_secret").read_text(encoding="utf-8").strip()
+              if not oidc_secret:
+                  raise SystemExit("empty OIDC client_secret")
+
+              cfg = json.loads(Path("/etc/zot-config/config.base.json").read_text(encoding="utf-8"))
+              cfg["http"]["auth"]["openid"]["providers"]["oidc"]["clientsecret"] = oidc_secret
+
+              out_path = Path("/run/zot/config.json")
+              tmp_cfg = Path("/run/zot/config.json.tmp")
+              tmp_cfg.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+              os.chmod(tmp_cfg, 0o600)
+              os.replace(tmp_cfg, out_path)
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/zot
+            - name: tmp
+              mountPath: /tmp
+            - name: rendered-config
+              mountPath: /run/zot
+            - name: base-config
+              mountPath: /etc/zot-config
+              readOnly: true
+            - name: cosign-pub
+              mountPath: /etc/zot-cosign
+              readOnly: true
+            - name: oidc-secret
+              mountPath: /run/secrets/oidc
+              readOnly: true
+      containers:
+        - name: zot
+          image: ghcr.io/project-zot/zot-linux-amd64:v2.1.24-nonroot@sha256:5c28eb570d00ed949e740bc4cfde4ee596e65f88322c8027d115fdc8179a0635
+          imagePullPolicy: IfNotPresent
+          args:
+            - serve
+            - /run/zot/config.json
+          env:
+            - name: HOME
+              value: /var/lib/zot
+            - name: XDG_CACHE_HOME
+              value: /var/lib/zot/.cache
+            - name: TMPDIR
+              value: /tmp/zot
+          ports:
+            - name: http
+              containerPort: 5000
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /metrics
+              port: http
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            httpGet:
+              path: /metrics
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /metrics
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 384Mi
+            limits:
+              memory: 2Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/zot
+            - name: tmp
+              mountPath: /tmp
+            - name: rendered-config
+              mountPath: /run/zot
+              readOnly: true
+            - name: htpasswd
+              mountPath: /run/secrets/htpasswd
+              readOnly: true
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: zot-data
+        - name: tmp
+          emptyDir: {}
+        - name: rendered-config
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+        - name: base-config
+          configMap:
+            name: zot-config
+        - name: cosign-pub
+          configMap:
+            name: zot-cosign-pub
+        - name: oidc-secret
+          secret:
+            secretName: zot-oidc-secret
+        - name: htpasswd
+          secret:
+            secretName: zot-htpasswd

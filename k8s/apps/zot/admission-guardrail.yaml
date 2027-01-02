@@ -1,0 +1,49 @@
+# Fail-closed cluster trust-tier guardrail (ADR 0004 / LAB-160):
+# Any pod outside woodpecker-runs referencing registry.apps.jseba.dev/ must pull
+# strictly from /production/ or /cache/ (blocking ephemeral /branches/* images
+# from ever executing in Layer-0 or Layer-1 workload namespaces).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: zot-production-tier-guardrail
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+  variables:
+    - name: allImages
+      expression: >-
+        object.spec.containers.map(c, c.image)
+        + (has(object.spec.initContainers) ? object.spec.initContainers.map(c, c.image) : [])
+        + (has(object.spec.ephemeralContainers) ? object.spec.ephemeralContainers.map(c, c.image) : [])
+    - name: zotImages
+      expression: "variables.allImages.filter(img, img.startsWith('registry.apps.jseba.dev/'))"
+  validations:
+    - expression: >-
+        variables.zotImages.all(img,
+          img.startsWith('registry.apps.jseba.dev/production/') ||
+          img.startsWith('registry.apps.jseba.dev/cache/'))
+      message: "Pods outside woodpecker-runs referencing registry.apps.jseba.dev/ must use /production/ or /cache/ (branches/** is denied)"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: zot-production-tier-guardrail
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  policyName: zot-production-tier-guardrail
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values:
+            - woodpecker-runs

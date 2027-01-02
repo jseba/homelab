@@ -359,7 +359,7 @@ spec:
             - name: WOODPECKER_BACKEND_K8S_VOLUME_SIZE
               value: 10Gi
             - name: WOODPECKER_BACKEND_K8S_PULL_SECRET_NAMES
-              value: forgejo-oci-pull
+              value: forgejo-oci-pull,zot-oci-pull
             - name: WOODPECKER_BACKEND_K8S_SECCTX_NONROOT
               value: "true"
             - name: WOODPECKER_BACKEND_K8S_SERVICE_ACCOUNT_NAME_ALLOW_FROM_STEP

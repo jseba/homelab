@@ -189,7 +189,7 @@ class WoodpeckerManifestTests(unittest.TestCase):
         self.assertEqual(env["WOODPECKER_BACKEND_K8S_NAMESPACE"], "woodpecker-runs")
         self.assertEqual(env["WOODPECKER_BACKEND_K8S_STORAGE_CLASS"], "piraeus-replicated-ephemeral")
         self.assertEqual(env["WOODPECKER_BACKEND_K8S_STORAGE_RWX"], "false")
-        self.assertEqual(env["WOODPECKER_BACKEND_K8S_PULL_SECRET_NAMES"], "forgejo-oci-pull")
+        self.assertEqual(env["WOODPECKER_BACKEND_K8S_PULL_SECRET_NAMES"], "forgejo-oci-pull,zot-oci-pull")
         self.assertEqual(env["WOODPECKER_BACKEND_K8S_SECCTX_NONROOT"], "true")
         self.assertEqual(env["WOODPECKER_BACKEND_K8S_SERVICE_ACCOUNT_NAME_ALLOW_FROM_STEP"], "false")
         self.assertEqual(env["WOODPECKER_BACKEND_K8S_ALLOW_NATIVE_SECRETS"], "false")
@@ -231,7 +231,7 @@ class WoodpeckerManifestTests(unittest.TestCase):
         self.assertEqual(env["WOODPECKER_BACKEND_K8S_NAMESPACE"], "woodpecker-gitops-publish")
         self.assertEqual(env["WOODPECKER_BACKEND_K8S_STORAGE_CLASS"], "piraeus-replicated-ephemeral")
         self.assertEqual(env["WOODPECKER_BACKEND_K8S_STORAGE_RWX"], "false")
-        self.assertEqual(env["WOODPECKER_BACKEND_K8S_PULL_SECRET_NAMES"], "forgejo-oci-pull")
+        self.assertEqual(env["WOODPECKER_BACKEND_K8S_PULL_SECRET_NAMES"], "forgejo-oci-pull,zot-oci-pull")
         self.assertEqual(env["WOODPECKER_BACKEND_K8S_SERVICE_ACCOUNT_NAME_ALLOW_FROM_STEP"], "false")
 
         pol_docs = yq_docs(WOODPECKER_DIR / "gitops-publisher-policy.yaml")
@@ -275,6 +275,18 @@ class WoodpeckerManifestTests(unittest.TestCase):
             {"woodpecker", "woodpecker-runs", "woodpecker-gitops-publish", "woodpecker-registry-publish"},
         )
         for ns, es in pull_es.items():
+            self.assertEqual(es["spec"]["target"]["template"]["type"], "kubernetes.io/dockerconfigjson", ns)
+
+        zot_pull_es = {
+            d["metadata"]["namespace"]: d
+            for d in sec_docs
+            if d.get("kind") == "ExternalSecret" and d["metadata"]["name"] == "zot-oci-pull"
+        }
+        self.assertEqual(
+            set(zot_pull_es.keys()),
+            {"woodpecker", "woodpecker-runs", "woodpecker-gitops-publish", "woodpecker-registry-publish"},
+        )
+        for ns, es in zot_pull_es.items():
             self.assertEqual(es["spec"]["target"]["template"]["type"], "kubernetes.io/dockerconfigjson", ns)
 
         reader_role = next(
@@ -341,7 +353,7 @@ class WoodpeckerManifestTests(unittest.TestCase):
         self.assertEqual(env["WOODPECKER_BACKEND_K8S_NAMESPACE"], "woodpecker-registry-publish")
         self.assertEqual(env["WOODPECKER_BACKEND_K8S_STORAGE_CLASS"], "piraeus-replicated-ephemeral")
         self.assertEqual(env["WOODPECKER_BACKEND_K8S_STORAGE_RWX"], "false")
-        self.assertEqual(env["WOODPECKER_BACKEND_K8S_PULL_SECRET_NAMES"], "forgejo-oci-pull")
+        self.assertEqual(env["WOODPECKER_BACKEND_K8S_PULL_SECRET_NAMES"], "forgejo-oci-pull,zot-oci-pull")
         self.assertEqual(env["WOODPECKER_BACKEND_K8S_SERVICE_ACCOUNT_NAME_ALLOW_FROM_STEP"], "false")
         self.assertEqual(env["WOODPECKER_BACKEND_K8S_ALLOW_NATIVE_SECRETS"], "false")
 

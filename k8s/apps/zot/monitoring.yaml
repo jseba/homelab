@@ -1,0 +1,53 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: zot
+  namespace: zot
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+  labels:
+    release: prometheus-stack
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: zot
+      app.kubernetes.io/component: registry
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 30s
+      scrapeTimeout: 10s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: zot
+  namespace: monitoring
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+  labels:
+    release: prometheus-stack
+spec:
+  groups:
+    - name: zot
+      rules:
+        - alert: ZotDown
+          expr: absent(up{namespace="zot",service="zot"} == 1)
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: Project Zot OCI registry is down
+            description: Project Zot Prometheus target in namespace zot has been unreachable for more than 5 minutes.
+        - alert: ZotStorageNearlyFull
+          expr: |
+            (
+              kubelet_volume_stats_used_bytes{namespace="zot",persistentvolumeclaim="zot-data"}
+              / kubelet_volume_stats_capacity_bytes{namespace="zot",persistentvolumeclaim="zot-data"}
+            ) > 0.85
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: Project Zot PVC zot-data is >85% full
+            description: Project Zot PVC zot-data in namespace zot has exceeded 85% capacity; review retention policies or expand the PVC.

@@ -64,6 +64,7 @@ spec:
       automountServiceAccountToken: false
       imagePullSecrets:
         - name: forgejo-oci-pull
+        - name: zot-oci-pull
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -247,6 +248,7 @@ spec:
       automountServiceAccountToken: false
       imagePullSecrets:
         - name: forgejo-oci-pull
+        - name: zot-oci-pull
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -443,6 +445,7 @@ spec:
       automountServiceAccountToken: false
       imagePullSecrets:
         - name: forgejo-oci-pull
+        - name: zot-oci-pull
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -639,6 +642,7 @@ spec:
       automountServiceAccountToken: false
       imagePullSecrets:
         - name: forgejo-oci-pull
+        - name: zot-oci-pull
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000

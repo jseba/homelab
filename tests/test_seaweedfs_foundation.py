@@ -129,6 +129,17 @@ class SeaweedfsFoundationManifestTests(unittest.TestCase):
         ):
             self.assertIn(scoped_action, tpl)
 
+        zot_ak_ref = yq(
+            'select(.kind == "ExternalSecret") | .spec.data[] | select(.secretKey == "zot_access_key") | .remoteRef.key + ":" + .remoteRef.property',
+            sec,
+        )
+        zot_sk_ref = yq(
+            'select(.kind == "ExternalSecret") | .spec.data[] | select(.secretKey == "zot_secret_key") | .remoteRef.key + ":" + .remoteRef.property',
+            sec,
+        )
+        self.assertEqual(zot_ak_ref, "services/zot/s3:access_key")
+        self.assertEqual(zot_sk_ref, "services/zot/s3:secret_key")
+
         ns_text = (SEAWEEDFS_DIR / "namespace.yaml").read_text(encoding="utf-8")
         self.assertIn("/srv/k8s-hdd-01/seaweedfs", ns_text)
         self.assertIn("khdd01", ns_text)

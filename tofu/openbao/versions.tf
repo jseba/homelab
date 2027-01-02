@@ -1,7 +1,11 @@
 terraform {
-  required_version = ">= 1.10.0"
+  required_version = ">= 1.11.0"
 
   required_providers {
+    random = {
+      source  = "hashicorp/random"
+      version = "= 3.9.1"
+    }
     vault = {
       source  = "opentofu/vault"
       version = "= 5.14.0"

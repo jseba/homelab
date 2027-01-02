@@ -206,6 +206,7 @@ locals {
         max_versions         = []
       }
     }
+    path "kv/metadata/services/zot/*" { capabilities = ["read"] }
     path "oidc/config" {
       capabilities = ["read"]
     }
@@ -238,6 +239,8 @@ locals {
         max_versions         = []
       }
     }
+    path "kv/data/services/zot/*" { capabilities = ["create", "update"] }
+    path "kv/metadata/services/zot/*" { capabilities = ["create", "read", "update"] }
     path "oidc/config" {
       capabilities = ["create", "read", "update"]
       allowed_parameters = {
@@ -325,17 +328,23 @@ locals {
     },
     local.service_reader_policies,
     {
-      authentik-tofu      = "${local.service_reader_policies["authentik-tofu"]}\n${local.authentik_oidc_publisher_policy}"
-      atlantis-authentik  = "${local.service_reader_policies["atlantis-authentik"]}\n${local.authentik_oidc_publisher_policy}"
-      forgejo-tofu        = "${local.service_reader_policies["forgejo-tofu"]}\n${local.forgejo_tofu_ci_scaffolding_policy}"
-      atlantis-forgejo    = "${local.service_reader_policies["atlantis-forgejo"]}\n${local.forgejo_tofu_ci_scaffolding_policy}"
-      eso-openbao-forgejo = <<-EOT
+      authentik-tofu        = "${local.service_reader_policies["authentik-tofu"]}\n${local.authentik_oidc_publisher_policy}"
+      atlantis-authentik    = "${local.service_reader_policies["atlantis-authentik"]}\n${local.authentik_oidc_publisher_policy}"
+      forgejo-tofu          = "${local.service_reader_policies["forgejo-tofu"]}\n${local.forgejo_tofu_ci_scaffolding_policy}"
+      atlantis-forgejo      = "${local.service_reader_policies["atlantis-forgejo"]}\n${local.forgejo_tofu_ci_scaffolding_policy}"
+      eso-openbao-seaweedfs = <<-EOT
+        ${local.service_reader_policies["eso-openbao-seaweedfs"]}
+        path "kv/data/services/zot/s3" {
+          capabilities = ["read"]
+        }
+      EOT
+      eso-openbao-forgejo   = <<-EOT
         ${local.service_reader_policies["eso-openbao-forgejo"]}
         path "oidc/data/forgejo" {
           capabilities = ["read"]
         }
       EOT
-      eso-openbao-zot     = <<-EOT
+      eso-openbao-zot       = <<-EOT
         ${local.service_reader_policies["eso-openbao-zot"]}
         path "oidc/data/zot" {
           capabilities = ["read"]

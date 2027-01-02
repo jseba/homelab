@@ -82,6 +82,54 @@ class ZotFoundationsTests(unittest.TestCase):
         for forbidden in ("forgejo", "woodpecker", "seaweedfs", "atlantis", "ci/"):
             self.assertNotIn(forbidden, body)
 
+        # SeaweedFS ESO reads the single OpenTofu-managed Zot S3 secret without touching Zot pull/OIDC.
+        seaweedfs_override = re.search(r"eso-openbao-seaweedfs\s*=\s*<<-EOT(.*?)EOT", policies_tf, re.S)
+        self.assertIsNotNone(seaweedfs_override)
+        sf_body = seaweedfs_override.group(1)
+        self.assertIn('local.service_reader_policies["eso-openbao-seaweedfs"]', sf_body)
+        self.assertIn('path "kv/data/services/zot/s3"', sf_body)
+        for forbidden in ("services/zot/pull", "services/zot/*", "oidc/"):
+            self.assertNotIn(forbidden, sf_body)
+
+        # OpenTofu plan roles must never gain read access to kv/data/*; apply roles stay write-only on services/zot/*.
+        plan_policy = re.search(r"openbao_tofu_plan_base_policy\s*=\s*<<-EOT(.*?)EOT", policies_tf, re.S)
+        self.assertIsNotNone(plan_policy)
+        self.assertNotIn("kv/data/", plan_policy.group(1))
+        self.assertIn('path "kv/metadata/services/zot/*" { capabilities = ["read"] }', plan_policy.group(1))
+
+        apply_policy = re.search(r"openbao_tofu_apply_policy\s*=\s*<<-EOT(.*?)EOT", policies_tf, re.S)
+        self.assertIsNotNone(apply_policy)
+        self.assertIn('path "kv/data/services/zot/*" { capabilities = ["create", "update"] }', apply_policy.group(1))
+        self.assertIn(
+            'path "kv/metadata/services/zot/*" { capabilities = ["create", "read", "update"] }',
+            apply_policy.group(1),
+        )
+        self.assertNotRegex(apply_policy.group(1), r'kv/data/services/zot/\*[^}]*"(read|delete)"')
+
+    def test_openbao_zot_secrets_are_ephemeral_and_write_only(self):
+        zot_secrets_tf = (TOFU_OPENBAO / "zot_secrets.tf").read_text(encoding="utf-8")
+        for expected in (
+            'ephemeral "random_bytes" "zot_s3_access_key"',
+            'ephemeral "random_bytes" "zot_s3_secret_key"',
+            'ephemeral "random_password" "zot_pull_token"',
+            'resource "vault_kv_secret_v2" "zot_s3"',
+            'resource "vault_kv_secret_v2" "zot_pull"',
+            'name                 = "services/zot/s3"',
+            'name                 = "services/zot/pull"',
+            "disable_read         = true",
+            "delete_all_versions  = false",
+            "data_json_wo_version =",
+            "data_json_wo = jsonencode(",
+            "prevent_destroy = true",
+            'username = "zot-pull"',
+            "bcrypt(ephemeral.random_password.zot_pull_token.result, 12)",
+        ):
+            self.assertIn(expected, zot_secrets_tf)
+
+        # Must never persist plaintext secret payloads in state via data_json or non-ephemeral random resources.
+        self.assertNotRegex(zot_secrets_tf, r"\bdata_json\s*=")
+        self.assertNotRegex(zot_secrets_tf, r'resource\s+"random_')
+
     def test_authentik_zot_provider_publishes_secret_to_openbao_without_rbac_mutation(self):
         zot_tf = (TOFU_AUTHENTIK / "zot.tf").read_text(encoding="utf-8")
         for expected in (

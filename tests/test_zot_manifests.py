@@ -103,6 +103,7 @@ class ZotManifestTests(unittest.TestCase):
         self.assertEqual(auth["htpasswd"]["path"], "/run/secrets/htpasswd/htpasswd")
         self.assertIs(auth["apikey"], True)
         self.assertIs(auth["secureSession"], True)
+        self.assertEqual(auth["openid"]["callbackAllowOrigins"], ["https://registry.apps.jseba.dev"])
         oidc_web = auth["openid"]["providers"]["oidc"]
         self.assertEqual(oidc_web["clientid"], "kosmos-zot")
         self.assertEqual(oidc_web["clientsecret"], "__ZOT_OIDC_CLIENT_SECRET__")

@@ -153,7 +153,7 @@ class ZotFoundationsTests(unittest.TestCase):
         for expected in (
             'client_id                  = "kosmos-zot"',
             'client_type                = "confidential"',
-            'url               = "https://registry.apps.jseba.dev/zot/auth/callback/openid"',
+            'url               = "https://registry.apps.jseba.dev/zot/auth/callback/oidc"',
             'toset(["openid", "profile", "email"])',
             'slug               = "zot"',
             'meta_launch_url    = "https://registry.apps.jseba.dev/"',

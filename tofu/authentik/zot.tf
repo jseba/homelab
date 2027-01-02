@@ -33,7 +33,7 @@ resource "authentik_provider_oauth2" "zot" {
   allowed_redirect_uris = [{
     matching_mode     = "strict"
     redirect_uri_type = "authorization"
-    url               = "https://registry.apps.jseba.dev/zot/auth/callback/openid"
+    url               = "https://registry.apps.jseba.dev/zot/auth/callback/oidc"
   }]
 
   property_mappings = [

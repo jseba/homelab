@@ -99,6 +99,7 @@ data:
             "path": "/run/secrets/htpasswd/htpasswd"
           },
           "openid": {
+            "callbackAllowOrigins": ["https://registry.apps.jseba.dev"],
             "providers": {
               "oidc": {
                 "name": "Authentik",
@@ -363,7 +364,7 @@ spec:
   template:
     metadata:
       annotations:
-        zot.sebalabs.internal/config-revision: "1"
+        zot.sebalabs.internal/config-revision: "2"
       labels:
         app.kubernetes.io/name: zot
         app.kubernetes.io/component: registry

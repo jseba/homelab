@@ -258,7 +258,7 @@ class AuthentikReprovisioningBoundaryTests(unittest.TestCase):
         self.assertIn('resource "vault_kv_secret_v2" "zot_oidc"', zot_tf)
         self.assertIn('mount               = "oidc"', zot_tf)
         self.assertIn('name                = "zot"', zot_tf)
-        self.assertIn("https://registry.apps.jseba.dev/zot/auth/callback/openid", zot_tf)
+        self.assertIn("https://registry.apps.jseba.dev/zot/auth/callback/oidc", zot_tf)
 
         tofu_sh = (TOFU_AUTHENTIK / "tofu.sh").read_text(encoding="utf-8")
         common_sh = (ROOT / "tofu/lib/tofu-common.sh").read_text(encoding="utf-8")

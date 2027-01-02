@@ -97,7 +97,9 @@ class WoodpeckerPipelineTests(unittest.TestCase):
         self.assertIn("apko", tc_val["steps"][1]["image"])
         self.assertIn("build", tc_val["steps"][1]["entrypoint"])
         self.assertNotIn("publish", tc_val["steps"][1]["entrypoint"])
-        self.assertIn("scripts/append-oci-layer.py", "\n".join(tc_val["steps"][2]["commands"]))
+        tc_assemble_cmds = "\n".join(tc_val["steps"][2]["commands"])
+        self.assertIn("scripts/append-oci-layer.py", tc_assemble_cmds)
+        self.assertNotIn("| grep", tc_assemble_cmds)
         self.assertEqual(
             tc_val["steps"][3]["entrypoint"],
             ["/ko-app/crane", "validate", "--tarball", ".out/image.tar"],
@@ -115,7 +117,9 @@ class WoodpeckerPipelineTests(unittest.TestCase):
         self.assertIn("apko", atl_val["steps"][1]["image"])
         self.assertIn("build", atl_val["steps"][1]["entrypoint"])
         self.assertNotIn("publish", atl_val["steps"][1]["entrypoint"])
-        self.assertIn("scripts/append-oci-layer.py", "\n".join(atl_val["steps"][2]["commands"]))
+        atl_assemble_cmds = "\n".join(atl_val["steps"][2]["commands"])
+        self.assertIn("scripts/append-oci-layer.py", atl_assemble_cmds)
+        self.assertNotIn("| grep", atl_assemble_cmds)
         self.assertEqual(
             atl_val["steps"][3]["entrypoint"],
             ["/ko-app/crane", "validate", "--tarball", ".out/image.tar"],

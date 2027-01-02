@@ -45,7 +45,8 @@ steps:
       - set -euo pipefail
       - test -s .out/base.tar
       - test -s .out/extra-layer.tar
-      - tar -tf .out/extra-layer.tar | grep -Fxq "usr/local/bin/atlantis"
+      - tar -tf .out/extra-layer.tar > .out/extra-layer.list
+      - grep -Fxq "usr/local/bin/atlantis" .out/extra-layer.list
       - python3 scripts/append-oci-layer.py .out/base.tar .out/extra-layer.tar .out/image.tar git.apps.jseba.dev/sebalabs/atlantis:pr-test
       - test -s .out/image.tar
       - ls -lh .out/base.tar .out/extra-layer.tar .out/image.tar

@@ -45,8 +45,9 @@ steps:
       - set -euo pipefail
       - test -s .out/base.tar
       - test -s .out/extra-layer.tar
-      - tar -tf .out/extra-layer.tar | grep -Fxq "usr/local/bin/shellcheck"
-      - tar -tf .out/extra-layer.tar | grep -Fq "usr/share/ansible/collections/ansible_collections/community/general/"
+      - tar -tf .out/extra-layer.tar > .out/extra-layer.list
+      - grep -Fxq "usr/local/bin/shellcheck" .out/extra-layer.list
+      - grep -Fq "usr/share/ansible/collections/ansible_collections/community/general/" .out/extra-layer.list
       - python3 scripts/append-oci-layer.py .out/base.tar .out/extra-layer.tar .out/image.tar git.apps.jseba.dev/sebalabs/homelab-ci:pr-test
       - test -s .out/image.tar
       - ls -lh .out/base.tar .out/extra-layer.tar .out/image.tar

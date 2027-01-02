@@ -114,10 +114,12 @@ class ZotFoundationsTests(unittest.TestCase):
             'ephemeral "random_password" "zot_pull_token"',
             'resource "vault_kv_secret_v2" "zot_s3"',
             'resource "vault_kv_secret_v2" "zot_pull"',
-            'name                 = "services/zot/s3"',
-            'name                 = "services/zot/pull"',
-            "disable_read         = true",
-            "delete_all_versions  = false",
+            'name                = "services/zot/s3"',
+            'name                = "services/zot/pull"',
+            "disable_read        = true",
+            "delete_all_versions = false",
+            "cas = tostring(local.zot_s3_secret_version - 1)",
+            "cas = tostring(local.zot_pull_secret_version - 1)",
             "data_json_wo_version =",
             "data_json_wo = jsonencode(",
             "prevent_destroy = true",
@@ -126,9 +128,11 @@ class ZotFoundationsTests(unittest.TestCase):
         ):
             self.assertIn(expected, zot_secrets_tf)
 
-        # Must never persist plaintext secret payloads in state via data_json or non-ephemeral random resources.
+        # Must never persist plaintext secret payloads in state via data_json or non-ephemeral random resources,
+        # and must pass CAS via `options` (top-level `cas` is ignored by KV v2 per terraform-provider-vault#1727).
         self.assertNotRegex(zot_secrets_tf, r"\bdata_json\s*=")
         self.assertNotRegex(zot_secrets_tf, r'resource\s+"random_')
+        self.assertNotRegex(zot_secrets_tf, r"(?m)^  cas\s*=")
 
     def test_authentik_zot_provider_publishes_secret_to_openbao_without_rbac_mutation(self):
         zot_tf = (TOFU_AUTHENTIK / "zot.tf").read_text(encoding="utf-8")

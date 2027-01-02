@@ -6,8 +6,11 @@
 # to secret payloads under `kv/data/*`.
 #
 # Rotation: increment the corresponding `*_version` local (1 -> 2 -> ...) and apply.
-# `cas` is derived as `<version> - 1` so writes satisfy `kv/`'s `cas_required = true`
-# while failing closed if a path is modified out-of-band.
+# `options.cas` is derived as `<version> - 1` so writes satisfy `kv/`'s
+# `cas_required = true` while failing closed if a path is modified out-of-band.
+# Note: `opentofu/vault` v5.14.0 maps the top-level `cas` argument to a top-level
+# JSON field ignored by KV v2 instead of nesting it under `options`
+# (hashicorp/terraform-provider-vault#1727), so pass `cas` via `options`.
 
 locals {
   zot_s3_secret_version   = 1
@@ -28,11 +31,13 @@ ephemeral "random_password" "zot_pull_token" {
 }
 
 resource "vault_kv_secret_v2" "zot_s3" {
-  mount                = vault_mount.kv.path
-  name                 = "services/zot/s3"
-  cas                  = local.zot_s3_secret_version - 1
-  disable_read         = true
-  delete_all_versions  = false
+  mount               = vault_mount.kv.path
+  name                = "services/zot/s3"
+  disable_read        = true
+  delete_all_versions = false
+  options = {
+    cas = tostring(local.zot_s3_secret_version - 1)
+  }
   data_json_wo_version = local.zot_s3_secret_version
   data_json_wo = jsonencode({
     access_key = ephemeral.random_bytes.zot_s3_access_key.hex
@@ -50,11 +55,13 @@ resource "vault_kv_secret_v2" "zot_s3" {
 }
 
 resource "vault_kv_secret_v2" "zot_pull" {
-  mount                = vault_mount.kv.path
-  name                 = "services/zot/pull"
-  cas                  = local.zot_pull_secret_version - 1
-  disable_read         = true
-  delete_all_versions  = false
+  mount               = vault_mount.kv.path
+  name                = "services/zot/pull"
+  disable_read        = true
+  delete_all_versions = false
+  options = {
+    cas = tostring(local.zot_pull_secret_version - 1)
+  }
   data_json_wo_version = local.zot_pull_secret_version
   data_json_wo = jsonencode({
     username = "zot-pull"
